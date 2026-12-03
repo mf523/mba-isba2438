@@ -64,7 +64,7 @@ The run file **is** the meeting — agenda, minutes, and action register in one.
 1. **Agenda:** the template's section list *is* the agenda — no open-ended additions; anything new must cite a run file, PR, or risk row, else it's parked in "for weekly rollup".
 2. **Timebox:** per-section limits are in §2; a section that overruns becomes a parked decision item, not an overrun meeting.
 3. **Conclusions:** every decision is written the same session as `DECISION: <what> — <owner hat> · <date>` in the run file; undebated facts go to the evidence line, not prose. If it's not in the run file, it didn't happen.
-4. **Todos:** never left in prose — each exits the meeting as exactly one of: an **increment** in the next daily (do ≤1 day), a **scope-lock item** (next week), or a **retro action** (process change) — always with owner tag + due date + destination.
+4. **Todos:** never left in prose — each exits the meeting as exactly one of: a **work order** in `tpm/work-queue.md` (engineer-bound), an **increment** in the next daily (human, ≤1 day), a **scope-lock item** (next week), or a **retro action** (process change) — always with owner tag + due date + destination.
 5. **Minutes:** none separately produced; runs are append-only within a day (Run 1/2/3), never edited after the day closes.
 6. **Gate reviews** additionally require: exit criteria checked live against evidence (PRs, CI, demo), and the go/no-go recorded in the weekly run + PRD §8 before the meeting ends.
 
@@ -80,6 +80,8 @@ Rules:
 
 ## 3. Build-session working agreement *(retro action 3)*
 
+0. **The engineer session starts by reading `tpm/work-queue.md`** — it claims an OPEN order by flipping status to `CLAIMED` (one session per increment — this is the coordination lock), and reports completion back to the queue + devlog. Meeting todos for the engineer **only travel as work orders in the queue**; anything assigned in a run file but not queued is not work, it's a wish.
+
 1. **One session = one increment** from the current daily refresh — never a scope beyond it.
 2. Session opens by citing the **FR + TDD decision** it implements; if neither exists, stop and define first.
 3. Session closes only with: PR open (trunk is PR-only), tests green, **devlog entry written**.
@@ -90,6 +92,7 @@ Rules:
 ## 4. Devlog evidence standard *(retro action 2 — submission.md #10)*
 
 Each session logs to `docs/ai-devlog/YYYY-MM-DD-<slug>.md`: date · increment ID · prompt intent (1–2 lines) · what the agent produced · review verdict (accepted / fixed / rejected + why) · PR link. Weekly refresh spot-checks one entry; M3 curates these into the submission evidence package.
+**Lane rule:** the devlog records **engineering sessions only** — entries are written by the session that did the build work, never authored or merged by TPM. TPM process evidence lives in `tpm/runs/`; PM/PE/TPM session prompt evidence lives in `prompts/`. A devlog file created out-of-lane is deleted, not merged (evidence is never edited to fit — it is removed and the run file tells the story).
 
 ## 5. Escalation & conflict rules
 

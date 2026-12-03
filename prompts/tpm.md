@@ -20,3 +20,8 @@
 - now, i understand, when you run the daily refresh, you call the meetings. but my concern is, are you doing the multile-role meetings yourself, or really bringing everyone into the meeting wearing their own hats?
 - i like it, shall we do a meeting now again to test this new mechanism?
 - i think you need to talk to the engineer, see what's going on, no progress as far.
+- i see there is a commit and open PR, why PE is not involved in the todos?
+- this is what i am saying, you need to build the mechanism for passing meeting conclusion/todos to the one, who is doing the job, but not you sitting in different seats, wearing different hats in this session.
+- now, where we are? what to do?
+- i don't get it, how come you are editing dev log as tpm?
+- but problem unaswered is still, why you changed devlog? what you changed for what?

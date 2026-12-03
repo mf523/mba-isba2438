@@ -1,11 +1,11 @@
 import type { PrismaClient } from "../../generated/prisma/client";
-import { prisma } from "../prisma";
+import { getPrisma } from "../prisma";
 
 export const STALE_CLAIM_MS = 60_000;
 
 export async function claimNextJob(
   workerId: string,
-  client: PrismaClient = prisma,
+  client: PrismaClient = getPrisma(),
 ): Promise<string | null> {
   const now = new Date();
   const candidate = await client.crawlJob.findFirst({
@@ -21,7 +21,7 @@ export async function claimNextJob(
   return claimed.count === 1 ? candidate.id : null;
 }
 
-export async function heartbeat(jobId: string, client: PrismaClient = prisma): Promise<void> {
+export async function heartbeat(jobId: string, client: PrismaClient = getPrisma()): Promise<void> {
   await client.crawlJob.updateMany({
     where: { id: jobId, status: "RUNNING" },
     data: { heartbeatAt: new Date() },
@@ -30,7 +30,7 @@ export async function heartbeat(jobId: string, client: PrismaClient = prisma): P
 
 export async function requeueStaleJobs(
   staleMs: number = STALE_CLAIM_MS,
-  client: PrismaClient = prisma,
+  client: PrismaClient = getPrisma(),
 ): Promise<number> {
   const cutoff = new Date(Date.now() - staleMs);
   const requeued = await client.crawlJob.updateMany({
@@ -43,7 +43,7 @@ export async function requeueStaleJobs(
 export async function failJob(
   jobId: string,
   error: string,
-  client: PrismaClient = prisma,
+  client: PrismaClient = getPrisma(),
 ): Promise<void> {
   await client.crawlJob.updateMany({
     where: { id: jobId, status: "RUNNING" },
