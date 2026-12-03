@@ -119,3 +119,22 @@ Failure of any signal for 2 consecutive weeks → becomes the top retro item wit
 ## 8. Deliberately absent (and why)
 
 - No status meetings (daily refresh replaces them) · no separate decision log (run files + TDD ADRs serve) · no token/process ceremonies beyond the cadence stack — the solo human's attention is the scarcest program resource; every mechanism must earn its time-box.
+
+## 9. Branch & workspace schema (role isolation)
+
+**Problem this solves:** role sessions share one working directory → uncommitted files collide on branch switches → pull failures; engineering commits sweep up program files (lane bleed).
+
+**Schema:** each role owns a **branch lane** and (for any session that writes files) its own **git worktree** — git forbids the same branch checked out in two worktrees, so role isolation is machine-enforced, not discipline-enforced.
+
+| Role | Branch lane | Workspace (worktree) | Writes | Merge path |
+|---|---|---|---|---|
+| Human + **[TPM]** | `docs/tpm` (long-lived) | `mba-isba2438/` (main checkout) | tpm/*, prompts/* | PR → main, merged daily |
+| **[AGENT]/SE** engineer | `feat/wo-<id>-<slug>` (one per work order, from origin/main) | `../mba-isba2438-se` | claimatlas/* + own devlog entries | PR → main, PE-gated |
+| **[PM]/[PE]** hatted sessions | none — recommendation-only | whichever dir hosts them, **never commits** | DECISION RECOMMENDATIONs | land via TPM run files / PE ADRs |
+| Red-hat session | none — read-only | same | nothing | findings → PR comments |
+
+**Rules:**
+1. Compose runs **only** in the SE worktree (dir name = compose project name → separate ports/volumes; TPM dir never runs the stack).
+2. **Single-writer artifacts:** work queue written by [TPM] only (SE claims via PR description + devlog, TPM flips status at PR merge); devlog entries written only by the session that did the work (§4 lane rule).
+3. **Session start (SE):** `git fetch` → rebase feat branch on `origin/main` → read queue from merged state. **Session start (TPM):** read queue + PR states → update register/runs on `docs/tpm`.
+4. A session never switches another role's branch in its own worktree; role hand-off happens through merged PRs on main, never through shared working trees.

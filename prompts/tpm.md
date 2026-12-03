@@ -26,3 +26,4 @@
 - i don't get it, how come you are editing dev log as tpm?
 - but problem unaswered is still, why you changed devlog? what you changed for what?
 - follow the RACI, on course_requirement side, review the project, find out gaps and make mitigation plan.
+- we have documents updated in different branches, then failed git pull when we switch braches. let's define a schema of branch and working dir for different roles.
