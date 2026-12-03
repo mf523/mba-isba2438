@@ -67,7 +67,7 @@
 |---|---|
 | ~~Deadline unknown~~ | **CLOSED Dec 3 — Dec 15; re-baselined v3.0** |
 | 🔴 Compression: 9 days vs 16-wk scope | Mitigated by §2 course-bar cut; first slip → cut stretch, never func 3.x |
-| User panel: 20 interviews by Dec 10 | Recruitment launched Dec 3 (guide: [tpm/interview-guide.md](tpm/interview-guide.md)) |
+| User panel: 20 interviews by Dec 10 | Recruitment launched Dec 3 (guide: [pm/interview-guide.md](pm/interview-guide.md)) |
 | T1 no structured outputs | MockProvider default for demos; hosted behind contract tests (P1) |
 | T5 two-column PDF parse quality | P1 probe; FAILED state is honest (FR-8) |
 | Demo-day fragility | MockProvider mode rehearsed from P2 |

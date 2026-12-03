@@ -1,6 +1,7 @@
 # Work Queue — TPM → Engineer handoff
 
-**The contract:** this file is the **only** channel by which meeting conclusions/todos reach the engineer (SE-hat session). TPM writes work orders here at meeting close; the engineer session **starts every session by reading this file**, claims work by flipping status, and reports back here + in the devlog. Nothing travels through chat memory or any session's "role-playing" — the repo is the message.
+**The contract:** this file is the **only** channel by which meeting conclusions/todos reach the engineer (SE-hat session). TPM writes work orders here at meeting close; the engineer session **starts every session by reading this file**, and reports back via its **PR description + devlog** — TPM flips queue statuses when PRs merge. Nothing travels through chat memory or any session's "role-playing" — the repo is the message.
+**Workspace (§9 schema):** SE session works in the `../mba-isba2438-se` worktree on `feat/wo-<id>-<slug>` branches; TPM session works in `mba-isba2438/` on `docs/tpm`. Never switch another role's branch.
 
 **Statuses:** `OPEN` → `CLAIMED` (engineer edits: claimed-by, session ref) → `DONE` (+PR link) → `REVIEW` (PE gate) → `CLOSED` (TPM verifies at next daily).
 **Rules:** one engineer session active per increment (claim = lock) · an order without acceptance criteria is invalid — TPM must fix, not the engineer guess.

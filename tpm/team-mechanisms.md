@@ -129,12 +129,13 @@ Failure of any signal for 2 consecutive weeks → becomes the top retro item wit
 | Role | Branch lane | Workspace (worktree) | Writes | Merge path |
 |---|---|---|---|---|
 | Human + **[TPM]** | `docs/tpm` (long-lived) | `mba-isba2438/` (main checkout) | tpm/*, prompts/* | PR → main, merged daily |
+| **[PM]** hat | none (artifacts land on `docs/tpm` PRs) | shares main checkout | **pm/** only: recommendations, product artifacts (interview guide, positioning) | artifacts merge via docs/tpm PRs |
+| **[PE]** hat | none (artifacts land on `docs/tpm` PRs) | shares main checkout | **pe/** only: ADR addenda, review records | artifacts merge via docs/tpm PRs |
 | **[AGENT]/SE** engineer | `feat/wo-<id>-<slug>` (one per work order, from origin/main) | `../mba-isba2438-se` | claimatlas/* + own devlog entries | PR → main, PE-gated |
-| **[PM]/[PE]** hatted sessions | none — recommendation-only | whichever dir hosts them, **never commits** | DECISION RECOMMENDATIONs | land via TPM run files / PE ADRs |
 | Red-hat session | none — read-only | same | nothing | findings → PR comments |
 
 **Rules:**
 1. Compose runs **only** in the SE worktree (dir name = compose project name → separate ports/volumes; TPM dir never runs the stack).
-2. **Single-writer artifacts:** work queue written by [TPM] only (SE claims via PR description + devlog, TPM flips status at PR merge); devlog entries written only by the session that did the work (§4 lane rule).
+2. **Single-writer artifacts:** work queue written by [TPM] only (SE claims via PR description + devlog, TPM flips status at PR merge); devlog entries written only by the session that did the work (§4 lane rule); **doc lanes are single-hat:** `tpm/` ← TPM, `pm/` ← PM hat, `pe/` ← PE hat — no cross-hat writes, ever.
 3. **Session start (SE):** `git fetch` → rebase feat branch on `origin/main` → read queue from merged state. **Session start (TPM):** read queue + PR states → update register/runs on `docs/tpm`.
 4. A session never switches another role's branch in its own worktree; role hand-off happens through merged PRs on main, never through shared working trees.
