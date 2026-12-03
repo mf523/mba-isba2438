@@ -1,6 +1,7 @@
 # Course-Requirements Audit — 2026-12-03 (day 1 of 9)
 
-**Reviewer:** [TPM] · **Method:** RACI §1.1 course-requirement rows; evidence = committed code (`1cec5f9`, `2759b22`), not plans. **A-hats ratify findings at next daily.**
+**Reviewer:** [TPM] · **Method:** RACI §1.1 course-requirement rows; evidence = committed code, not plans. **A-hats ratify findings at next daily.**
+**v1.2 delta (14:22):** SE session closed G3 (MIT LICENSE at repo root) and G2 (branch pushed to origin — CI now executes; result to verify), and landed func-3.6 infrastructure (Zod + uniform error envelope + 9 tests incl. integration via compose test profile). Living requirement-level statuses: [requirement-register.md](requirement-register.md).
 
 ## 1. Findings per requirement doc
 
