@@ -1,0 +1,39 @@
+:root {
+  --ink: #1a1d29;
+  --accent: #5b4bdb;
+  --muted: #6b7086;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  color: var(--ink);
+  background: #f7f7fb;
+}
+
+.landing {
+  max-width: 42rem;
+  margin: 18vh auto 0;
+  padding: 0 1.5rem;
+}
+
+.landing h1 {
+  font-size: 2rem;
+  letter-spacing: -0.02em;
+  color: var(--accent);
+}
+
+.landing p {
+  margin-top: 0.75rem;
+  color: var(--muted);
+  line-height: 1.6;
+}
+
+.landing a {
+  color: var(--accent);
+}

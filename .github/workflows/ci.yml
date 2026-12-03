@@ -1,0 +1,19 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  compose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Docker Compose config (grows with P1)
+        run: |
+          if [ -f docker-compose.yml ]; then
+            docker compose config -q
+          else
+            echo "docker-compose.yml not yet present (P1 deliverable) — skipped"
+          fi

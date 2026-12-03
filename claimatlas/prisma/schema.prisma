@@ -1,0 +1,198 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Plan {
+  FREE
+  PAYG
+  PRO
+}
+
+enum PaperSource {
+  UPLOAD
+  CORPUS
+  CRAWL
+}
+
+enum ParseStatus {
+  PENDING
+  OK
+  FAILED
+}
+
+enum Relation {
+  SUPPORTS
+  CONTRADICTS
+  EXTENDS
+  BACKGROUND
+}
+
+enum EdgeVerifyState {
+  UNREVIEWED
+  VERIFIED
+  REJECTED
+}
+
+enum CreditKind {
+  TOPUP
+  USAGE
+  GRANT
+}
+
+enum JobStatus {
+  QUEUED
+  RUNNING
+  DONE
+  FAILED
+  CANCELLED
+}
+
+enum VerifyAction {
+  VERIFIED
+  REJECTED
+}
+
+model User {
+  id                 String              @id @default(cuid())
+  email              String?             @unique
+  plan               Plan                @default(FREE)
+  creditBalance      Int                 @default(0)
+  isAnonymous        Boolean             @default(false)
+  mergedIntoUserId   String?
+  mergedInto         User?               @relation("UserMerge", fields: [mergedIntoUserId], references: [id])
+  mergedFrom         User[]              @relation("UserMerge")
+  maps               Map[]
+  creditEntries      CreditEntry[]
+  verificationEvents VerificationEvent[]
+  createdAt          DateTime            @default(now())
+}
+
+model Paper {
+  id           String      @id @default(cuid())
+  source       PaperSource
+  arxivId      String?
+  title        String
+  fullText     String      @db.Text
+  storagePath  String?
+  parseStatus  ParseStatus @default(PENDING)
+  parseReason  String?
+  claims       Claim[]
+  edges        Edge[]      @relation("EdgeEvidence")
+  references   Paper[]     @relation("PaperReferences")
+  referencedBy Paper[]     @relation("PaperReferences")
+
+  @@unique([source, arxivId])
+  @@index([source, parseStatus])
+}
+
+model Claim {
+  id             String     @id @default(cuid())
+  paperId        String?
+  paper          Paper?     @relation(fields: [paperId], references: [id])
+  text           String
+  strengthScore  Int?
+  isUserAuthored Boolean    @default(false)
+  edges          Edge[]
+  mapClaims      MapClaim[]
+  rootClaimOf    Map[]      @relation("MapRootClaim")
+
+  @@index([paperId])
+}
+
+model Edge {
+  id                 String              @id @default(cuid())
+  claimId            String
+  claim              Claim               @relation(fields: [claimId], references: [id])
+  evidencePaperId    String
+  evidencePaper      Paper               @relation("EdgeEvidence", fields: [evidencePaperId], references: [id])
+  relation           Relation
+  confidence         Float?
+  quote              String              @db.Text
+  quoteNormalized    String              @db.Text
+  pageRef            String?
+  verifyState        EdgeVerifyState     @default(UNREVIEWED)
+  gateExplanation    String?
+  deletedAt          DateTime?
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+  verificationEvents VerificationEvent[]
+
+  @@unique([claimId, evidencePaperId])
+  @@index([verifyState])
+}
+
+model Map {
+  id          String     @id @default(cuid())
+  ownerId     String
+  owner       User       @relation(fields: [ownerId], references: [id])
+  title       String
+  rootClaimId String?
+  rootClaim   Claim?     @relation("MapRootClaim", fields: [rootClaimId], references: [id])
+  mapClaims   MapClaim[]
+  crawlJobs   CrawlJob[]
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  @@index([ownerId])
+}
+
+model MapClaim {
+  mapId    String
+  claimId  String
+  position Int
+  map      Map    @relation(fields: [mapId], references: [id])
+  claim    Claim  @relation(fields: [claimId], references: [id])
+
+  @@unique([mapId, claimId])
+  @@index([mapId])
+}
+
+model CrawlJob {
+  id           String    @id @default(cuid())
+  mapId        String
+  map          Map       @relation(fields: [mapId], references: [id])
+  status       JobStatus @default(QUEUED)
+  budget       Int
+  papersDone   Int       @default(0)
+  papersFailed Int       @default(0)
+  claimedBy    String?
+  claimedAt    DateTime?
+  heartbeatAt  DateTime?
+  error        String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([status])
+  @@index([mapId])
+}
+
+model CreditEntry {
+  id             String     @id @default(cuid())
+  userId         String
+  user           User       @relation(fields: [userId], references: [id])
+  kind           CreditKind
+  amountCents    Int
+  balanceAfter   Int
+  idempotencyKey String     @unique
+  createdAt      DateTime   @default(now())
+
+  @@index([userId, createdAt])
+}
+
+model VerificationEvent {
+  id        String       @id @default(cuid())
+  edgeId    String
+  edge      Edge         @relation(fields: [edgeId], references: [id])
+  userId    String
+  user      User         @relation(fields: [userId], references: [id])
+  action    VerifyAction
+  createdAt DateTime     @default(now())
+
+  @@index([edgeId])
+  @@index([userId, createdAt])
+}
