@@ -58,6 +58,21 @@ services:
       migrate:
         condition: service_completed_successfully
 
+  postgres-test:
+    image: postgres:16-alpine
+    profiles: [test]
+    environment:
+      POSTGRES_USER: claimatlas
+      POSTGRES_PASSWORD: claimatlas
+      POSTGRES_DB: claimatlas
+    ports:
+      - "5433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U claimatlas -d claimatlas"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
 volumes:
   pgdata:
   uploads:

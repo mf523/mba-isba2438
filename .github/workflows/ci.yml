@@ -1,4 +1,4 @@
-name: ci
+name: CI
 
 on:
   push:
@@ -6,14 +6,39 @@ on:
   pull_request:
 
 jobs:
-  compose:
+  claimatlas:
+    name: Lint, typecheck, test
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: claimatlas
+    env:
+      DATABASE_URL: postgresql://claimatlas:claimatlas@localhost:5432/claimatlas
+      TEST_DATABASE_URL: postgresql://claimatlas:claimatlas@localhost:5432/claimatlas
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: claimatlas
+          POSTGRES_PASSWORD: claimatlas
+          POSTGRES_DB: claimatlas
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U claimatlas -d claimatlas"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
     steps:
       - uses: actions/checkout@v4
-      - name: Validate Docker Compose config (grows with P1)
-        run: |
-          if [ -f docker-compose.yml ]; then
-            docker compose config -q
-          else
-            echo "docker-compose.yml not yet present (P1 deliverable) — skipped"
-          fi
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: claimatlas/package-lock.json
+      - run: npm ci
+      - run: npx prisma migrate deploy
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run test:integration

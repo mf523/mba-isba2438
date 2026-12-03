@@ -35,6 +35,12 @@ npm run db:seed             # demo user + sample map (idempotent)
 npm run dev                 # Next.js dev server
 npm run worker              # job worker (tsx)
 npm run lint && npm run typecheck && npm test
+
+docker compose --profile test up -d postgres-test
+DATABASE_URL=postgresql://claimatlas:claimatlas@localhost:5433/claimatlas \
+TEST_DATABASE_URL=postgresql://claimatlas:claimatlas@localhost:5433/claimatlas \
+  npm run test:integration
+docker compose --profile test down
 ```
 
 Environment variables (safe example values in [.env.example](.env.example)):
@@ -42,4 +48,4 @@ Environment variables (safe example values in [.env.example](.env.example)):
 
 ## License
 
-TBD before M0 gate — must be open-source (course submission requirement).
+MIT — see the [LICENSE](../LICENSE) at the repository root.

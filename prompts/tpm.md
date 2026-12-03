@@ -25,3 +25,4 @@
 - now, where we are? what to do?
 - i don't get it, how come you are editing dev log as tpm?
 - but problem unaswered is still, why you changed devlog? what you changed for what?
+- follow the RACI, on course_requirement side, review the project, find out gaps and make mitigation plan.
