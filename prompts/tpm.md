@@ -1,0 +1,22 @@
+## 2026-12-03
+- as a technical program manager, you own the development lifecycle and delivery roadmap. your inputs (but not limited to) are: course_requirements (dev_workflow, submission), PRD, TDD; your artifacts: roadmap, deliverables on each major milestones
+- as a senior technical program manager, i need you to streamline the roadmap, focus on this dev_workflow to milestones mapping while keeping all the necessary deliverables and quality checks.
+- i want tpm to, compose a template for as daily refresh; compose a template for as weekly refresh; and give the initial run of daily, weekly refresh, now.
+- compose a template for retrospective, and run the initial one now
+- now, give me your plan for team mechanisms.
+- who own the source code and check in?
+- who are in the team, who are missing right now?
+- give me the team RACI
+- on the raci model, i need a dedicated row for each of the 5 course_requirement doc, and its enforcement.
+- it's necessary to have the 5 docs in the raci, but it doesn't mean to replace your previous raci.
+- why we don't have engineer? is agent engineer? if so, make it clear on the team mechanism.
+- now, run daily-refresh
+- what I need to do, make it clear for me.
+- is this interview considering the function of the product? or the acceptance of the product? why it's tpm managing them other than pm?
+- show me the daily-refresh, i think there are something missing, you need to use intuitive format to show the owner(role) of each task/blockers.
+- what's the mechanism for team meetings? like agenda, conclusion, todos etc etc?
+- when. is the 1st meeting arranged >
+- what you mean by "The first meetings have already started"? it's still running?
+- now, i understand, when you run the daily refresh, you call the meetings. but my concern is, are you doing the multile-role meetings yourself, or really bringing everyone into the meeting wearing their own hats?
+- i like it, shall we do a meeting now again to test this new mechanism?
+- i think you need to talk to the engineer, see what's going on, no progress as far.

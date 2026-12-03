@@ -1,0 +1,13 @@
+## 2026-12-03
+- let's develop a PR/FAQ together by grilling me
+- now, build pure static UX storyboard/wireframe
+- now, write PRD
+- as a senior product manager, review PRD, see what you can improve
+- add in PRD below points,
+  - non-registered user can use free tier only
+  - 5 papers free trial and all other tiers/ functions require registration
+  - the fastest registration is openid, with minimum input requirements for the end user
+  - payment info only required when user select pay-as-you-go or professional tier
+- as a senior product manager, review PRD, see what you can improve
+- as a senior product manager, review storyboard, see what you can improve
+- as a senior product manager, propose 3 product names for this initiative
