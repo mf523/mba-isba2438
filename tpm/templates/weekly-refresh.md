@@ -9,10 +9,10 @@
 **1. Demo recap** *(link artifact; what worked / what broke — MockProvider fallback used?)*
 -
 
-**2. Deliverables vs plan** *(ROADMAP items scheduled this week)*
+**2. Deliverables vs plan** *(ROADMAP items scheduled this week; 🚦 = col-2 standard §2.3)*
 
-| Item | Plan | Actual | Evidence |
-|---|---|---|---|
+| Item | 🚦 | Plan | Actual | Evidence |
+|---|---|---|---|---|
 
 **3. Loop check** *(one line each: done / gap)*
 - Define: · Build: · Review/test: · Resolve: · Refine:

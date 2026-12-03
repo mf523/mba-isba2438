@@ -10,27 +10,27 @@
 
 ## OPEN work orders
 
-### WO-001 — P1 remainder: corpus seed + provider contract test
+### WO-001 🔴 — P1 remainder: corpus seed + provider contract test → **DL-1** (visible sample map)
 - **Assignee:** SE-hat session · **Increment:** M0.4 (TDD §13) · **Blocked by:** PE review of `1cec5f9` (unpushed)
 - **Scope:** expand seed from 2-paper sample map to 20-paper arXiv corpus (TDD §10: real metadata+text, licensed, attribution); `HostedOllamaProvider` + `MockProvider` contract test with fixture papers (TDD §11 provider-parity gate)
 - **Acceptance:** `docker compose up` on clean machine → seeded 20-paper corpus queryable via Prisma; `npm run test` green incl. contract test with MockProvider; devlog entry per §4
 
-### WO-002 — P1: upload → parse → extract (honest failure states)
+### WO-002 🔴 — P1: upload → parse → extract (honest failure states) → **DL-2**
 - **Assignee:** SE-hat session · **Increment:** M1.2 first half · **Blocked by:** WO-001
 - **Scope:** `POST /papers` multipart upload (≤50 MB validation, FR-2), `unpdf` parse + `textNormalized` (TDD §7.1), extraction enqueue via job claimer (D9), `parseStatus=FAILED` with user-visible reason (FR-8), anonymous rate limits (NFR-9)
 - **Acceptance:** route integration tests (400/413/422 envelope per §6); upload of a real arXiv PDF produces Paper + normalized text; failure path test green; devlog entry
 
-### WO-003 — CRUD API surface + validation envelope *(audit M3)*
+### WO-003 🔴 — CRUD API surface + validation envelope *(audit M3)* → **DL-3 backend**
 - **Assignee:** SE-hat session · **Increment:** covers func 3.3/3.6 · **Blocked by:** WO-002
 - **Scope:** TDD §6 routes with real handlers — papers GET/DELETE, maps full CRUD (+MapClaim), claims U/D, edges GET/PATCH-verify, billing stubs (plan field + simulated top-up only, per ROADMAP §2 cut); Zod validation + uniform error envelope `{error:{code,message,fieldErrors?}}` with 400/401/402/403/404/409/422; cursor pagination on lists; `Idempotency-Key` on mutations
 - **Acceptance:** route integration tests per TDD §11 (incl. ledger concurrency, idempotent PATCH); `GET /maps/:id` single-query multi-model retrieval (func 3.4); devlog entry
 
-### WO-004 — Workflows W1+W2 UI *(audit M4 — the graded core)*
+### WO-004 🔴 — Workflows W1+W2 UI *(audit M4 — the graded core)* → **DL-3 + DL-4**
 - **Assignee:** SE-hat session · **Increment:** covers func 3.1/3.4 · **Blocked by:** WO-003
 - **Scope:** W1 upload→extract→claim-pick→corpus expansion→SSE-less progress→canvas map→inspector→verify/reject→export Markdown; W2 claim-first map (user-authored Claim root, prune, promote-from-tray); client canvas per D4 minus SSE (poll-based fallback acceptable v1, flagged in PR)
 - **Acceptance:** Playwright W1 + W2 + one failure path green (TDD §11); UI reachable at :3000 without console errors; devlog entry
 
-### WO-005 — Persistence restart demo *(audit M5)*
+### WO-005 🔴 — Persistence restart demo *(audit M5)* → **DL-4**
 - **Assignee:** SE-hat session · **Increment:** covers func 3.5 · **Blocked by:** WO-003
 - **Scope:** scripted demo: create map → `docker compose down` (keep volume) → `up` → records intact; captured as asciinema/script + README section
 - **Acceptance:** demo script runs green twice consecutively; README updated; devlog entry

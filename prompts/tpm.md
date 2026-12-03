@@ -27,3 +27,12 @@
 - but problem unaswered is still, why you changed devlog? what you changed for what?
 - follow the RACI, on course_requirement side, review the project, find out gaps and make mitigation plan.
 - we have documents updated in different branches, then failed git pull when we switch braches. let's define a schema of branch and working dir for different roles.
+- give PM and PE their dedicated docs folders too, they share the same workspace as TPM.
+- show me the roadmap and deliverables
+- follow the RACI model, take TPM role, on course_requirement side, review the project, find out gaps and make mitigation plan.
+- your report style is not consistent. put the traffic light on the 2nd column (new column), make this a persistent format moving forward.
+- on dev_workflow [TPM], explain to me, where we are.
+- one "Implement incrementally", how many incrementals do you have?
+- i think you need to map those incrementals to deployable/demoable deliverables, but not engineer commits.
+- on "Implement incrementally", how many incrementals do you have?
+- on dev_workflow [TPM], explain to me, where we are.

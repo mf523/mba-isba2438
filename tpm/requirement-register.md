@@ -1,7 +1,7 @@
 # Requirement Register — living gap register (all 5 course_requirement docs)
 
 **Instrument owner:** [TPM] · statuses flip at each daily refresh against evidence (commits, CI, runs) · mitigation refs = [audit](course-requirements-audit.md) M1–M9 · A-hat per RACI §1.1.
-**Last sync:** 14:22 Dec 3 · HEAD `38ab889` · branch `feat/m0.3-tests-license-envelope` pushed.
+**Last sync:** 15:47 Dec 3 · **`feat/m0.3-tests-license-envelope` merged → `main` at `d56d6c8` (skeleton+tests+license on trunk)** · `docs/tpm` = main + 2 TPM commits (local, push pending)
 
 ## tech_arch.md — A:[PE]
 
@@ -48,6 +48,22 @@
 | Req | Status | Evidence |
 |---|---|---|
 | Viber-driven incremental dev (define→scope→arch→models→implement→review→resolve→refine) | ✅ | queue, runs, daily cadence, red-hat rule, lane rule — operating day 1 |
+
+## Demo ledger — increments mapped to demoable deliverables *(the metric that counts)*
+
+**Demo ladder (what a grader/user can SEE, in order):**
+
+| DL | Demoable deliverable | 🚦 | Shipped by | Evidence a grader sees |
+|---|---|---|---|---|
+| DL-0 | Stack runs: `compose up` → app at :3000, `/api/health` green | 🟢 | inc 1–2 (`1cec5f9`, `2759b22`) | running container + health JSON |
+| DL-1 | Seeded sample map **visible** (render of `GET /maps/:id`) | 🔴 | WO-001 remainder | browsable map page |
+| DL-2 | Upload a PDF → extracted claims appear (honest failures) | 🔴 | WO-002 | upload flow demo |
+| DL-3 | Map canvas + edge inspector (quote+page) + verify/reject + CRUD-backed | 🔴 | WO-003/004 | interactive workflow W1 |
+| DL-4 | W2 claim-first map + persistence across restart | 🔴 | WO-004/005 | workflow W2 + restart demo |
+| DL-5 | Exports + final demo recording | 🔴 | P3 (M6–M9) | recording artifact |
+| — | CI + test suite (process infrastructure, grader sees badge/logs) | 🟢 | inc 3 (`38ab889`) | repo CI history |
+
+**Rule (§3 addendum): every work order names its DL target; an increment that ships no DL step is process work and is labeled as such.** Landed today: 3 increments → **1 of 6 demoable deliverables** (DL-0). Seed data exists but is grader-invisible until DL-1 renders it — that's why WO-001's remainder is the critical unblock.
 
 ## submission.md — A:[TPM]
 

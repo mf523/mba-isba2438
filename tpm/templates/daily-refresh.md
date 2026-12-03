@@ -2,7 +2,7 @@
 
 *Save runs as `tpm/runs/daily-YYYY-MM-DD.md`. Time-box: 10 min. Source of truth for status: this file; scope source: [ROADMAP.md](../../ROADMAP.md).*
 
-***Tag every task/blocker with its owner:** **[PM]** / **[PE]** / **[TPM]** = you in that hat · **[AGENT]** = Viber Coding Agent · combine as **[PE→AGENT]** (directs) or **[PM]→[TPM]** (hands off) when an item moves between owners.*
+***Tag every task/blocker with its owner:** **[PM]** / **[PE]** / **[TPM]** = you in that hat · **[AGENT]** = Viber Coding Agent · combine as **[PE→AGENT]** (directs) or **[PM]→[TPM]** (hands off) when an item moves between owners. Status tables follow the col-2 traffic-light standard (§2.3): 🟢 on-track · 🟡 partial/at-risk · 🔴 missing/blocked · ⚪ n/a.*
 
 ---
 

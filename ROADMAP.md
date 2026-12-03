@@ -42,18 +42,18 @@
 - **Build:** failure-path polish · persistence-across-restart demo (func 3.5) · **diagrams regenerated from final code** · README final · demo recording (W1 + W2 + restart + failure) · devlog curated.
 - **Gate:** submission checklist (§4) 100% → tag repo → **pin commit SHA → submit via portal (Dec 15)**.
 
-## 4. Submission checklist → phase
+## 4. Submission checklist → phase *(🚦 live per [requirement-register](tpm/requirement-register.md), Run 15)*
 
-| item | Produced | Final |
-|---|---|---|
-| Public repo (`mba-isba2438`) | P1 | P3 (tag + SHA) |
-| Dockerfile + Compose | P1 | P2 (hardened) |
-| Prisma schema/migrations/seed | P1 | P2 |
-| API endpoints | P2 | P2 |
-| README | P3 | P3 |
-| Architecture + ER diagrams | P1 v1 | P3 (from code) |
-| Demo recording | P3 | P3 |
-| Viber devlog evidence | continuous | P3 (curated) |
+| item | 🚦 | Produced | Final |
+|---|---|---|---|
+| Public repo (`mba-isba2438`) | 🟢 | P1 | P3 (tag + SHA) |
+| Dockerfile + Compose | 🟢 | P1 | P2 (hardened) |
+| Prisma schema/migrations/seed | 🟢 | P1 | P2 |
+| API endpoints | 🔴 | P2 | P2 |
+| README | 🟡 | P3 | P3 |
+| Architecture + ER diagrams | 🔴 | P1 v1 | P3 (from code) |
+| Demo recording | 🔴 | P3 | P3 |
+| Viber devlog evidence | 🟢 | continuous | P3 (curated) |
 
 ## 5. Quality gates (uniform)
 
@@ -63,11 +63,11 @@
 
 ## 6. Risk register
 
-| Risk | Answer by |
-|---|---|
-| ~~Deadline unknown~~ | **CLOSED Dec 3 — Dec 15; re-baselined v3.0** |
-| 🔴 Compression: 9 days vs 16-wk scope | Mitigated by §2 course-bar cut; first slip → cut stretch, never func 3.x |
-| User panel: 20 interviews by Dec 10 | Recruitment launched Dec 3 (guide: [pm/interview-guide.md](pm/interview-guide.md)) |
-| T1 no structured outputs | MockProvider default for demos; hosted behind contract tests (P1) |
-| T5 two-column PDF parse quality | P1 probe; FAILED state is honest (FR-8) |
-| Demo-day fragility | MockProvider mode rehearsed from P2 |
+| Risk | 🚦 | Answer by |
+|---|---|---|
+| ~~Deadline unknown~~ | 🟢 | **CLOSED Dec 3 — Dec 15; re-baselined v3.0** |
+| Compression: 9 days vs 16-wk scope | 🔴 | Mitigated by §2 course-bar cut; first slip → cut stretch, never func 3.x |
+| User panel: 20 interviews by Dec 10 | 🔴 | Recruitment launched Dec 3 (guide: [pm/interview-guide.md](pm/interview-guide.md)) |
+| T1 no structured outputs | 🟡 | MockProvider default for demos; hosted behind contract tests (P1) |
+| T5 two-column PDF parse quality | 🟡 | P1 probe; FAILED state is honest (FR-8) |
+| Demo-day fragility | 🟡 | MockProvider mode rehearsed from P2 |

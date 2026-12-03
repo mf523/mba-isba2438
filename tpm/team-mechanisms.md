@@ -78,6 +78,11 @@ Rules:
 3. **The value is a second perspective, not an independent mind** — same model, fresh context. Use PM-agent to argue user value against TPM logistics bias, PE-agent to argue technical risk. Never let two agent hats negotiate with each other without you in the loop; that's role theater.
 4. This is how the PRD and TDD were produced on Dec 3 (see `prompts/pm.md`, `prompts/pe.md`) — the pattern is proven, it just wasn't formalized until now.
 
+### 2.3 Report format standard (persistent)
+
+Every table that reports state — register, audits, roadmap checklist/risk tables, work-queue orders, weekly deliverables, retro actions — uses **🚦 as column 2**: `| Item | 🚦 | …details… |`.
+🟢 done / on-track · 🟡 partial / at-risk · 🔴 missing / blocked · ⚪ not applicable. Traffic lights appear only in column 2 (never inline in text columns), so any table is scannable down one edge. Run files are append-only history — their older tables are not retro-edited.
+
 ## 3. Build-session working agreement *(retro action 3)*
 
 0. **The engineer session starts by reading `tpm/work-queue.md`** — it claims an OPEN order by flipping status to `CLAIMED` (one session per increment — this is the coordination lock), and reports completion back to the queue + devlog. Meeting todos for the engineer **only travel as work orders in the queue**; anything assigned in a run file but not queued is not work, it's a wish.

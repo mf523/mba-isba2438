@@ -26,8 +26,8 @@
 
 **6. Actions** *(≤3, each: action · owner · due · lands in which weekly scope-lock)*
 
-| # | Action | Owner | Due | Feeds |
-|---|---|---|---|---|
+| # | 🚦 | Action | Owner | Due | Feeds |
+|---|---|---|---|---|---|
 
 **7. Process debt** *(anything owed to evidence/quality gates — devlog, diagrams, metrics)*
 -
