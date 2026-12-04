@@ -40,3 +40,5 @@ export async function PATCH(request: Request, { params }: Params) {
     return handleApiError(error);
   }
 }
+
+export const dynamic = "force-dynamic";

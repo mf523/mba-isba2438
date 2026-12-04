@@ -10,6 +10,7 @@
     "lint": "eslint",
     "typecheck": "next typegen && tsc --noEmit",
     "test": "vitest run tests/unit --passWithNoTests",
+    "test:e2e": "playwright test",
     "test:integration": "vitest run tests/integration",
     "worker": "tsx src/worker.ts",
     "db:migrate": "prisma migrate deploy",
@@ -27,6 +28,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "@types/node": "^22.20.7",
     "@types/pg": "^8.23.1",
     "@types/react": "^19",

@@ -59,8 +59,10 @@ export async function GET(request: Request) {
       ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
       select: { id: true, title: true, rootClaimId: true, createdAt: true, updatedAt: true },
     });
-    return Response.json(pageResponse(maps, limit));
+    return Response.json(pageResponse(maps, limit), { headers: { "cache-control": "no-store" } });
   } catch (error) {
     return handleApiError(error);
   }
 }
+
+export const dynamic = "force-dynamic";

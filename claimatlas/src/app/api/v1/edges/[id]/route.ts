@@ -17,8 +17,10 @@ export async function GET(request: Request, { params }: Params) {
       },
     });
     if (!edge) throw new ApiError("NOT_FOUND", "edge not found");
-    return Response.json({ edge });
+    return Response.json({ edge }, { headers: { "cache-control": "no-store" } });
   } catch (error) {
     return handleApiError(error);
   }
 }
+
+export const dynamic = "force-dynamic";

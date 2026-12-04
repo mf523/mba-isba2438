@@ -19,7 +19,7 @@ export async function GET(request: Request) {
       ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
       select: { id: true, arxivId: true, title: true, source: true, parseStatus: true, createdAt: true },
     });
-    return Response.json(pageResponse(papers, limit));
+    return Response.json(pageResponse(papers, limit), { headers: { "cache-control": "no-store" } });
   } catch (error) {
     return handleApiError(error);
   }
@@ -35,9 +35,9 @@ async function extractPdfText(file: File): Promise<string> {
 
 export async function POST(request: Request) {
   try {
-    const deviceId = deviceIdFrom(request);
+    let deviceId = deviceIdFrom(request);
     if (!deviceId) {
-      throw new ApiError("UNAUTHORIZED", "missing device cookie");
+      deviceId = crypto.randomUUID();
     }
     const user = await getOrCreateAnonymousUser(deviceId);
 
@@ -115,3 +115,5 @@ export async function POST(request: Request) {
     return handleApiError(error);
   }
 }
+
+export const dynamic = "force-dynamic";

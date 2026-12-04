@@ -1,0 +1,55 @@
+"use client";
+
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { api, ApiClientError } from "@/lib/client";
+
+export default function NewClaimMapPage() {
+  const router = useRouter();
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function create() {
+    if (!text.trim()) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const { claim } = await api<{ claim: { id: string } }>("/api/v1/claims", {
+        method: "POST",
+        body: JSON.stringify({ text: text.trim() }),
+      });
+      const { map } = await api<{ map: { id: string } }>("/api/v1/maps", {
+        method: "POST",
+        body: JSON.stringify({
+          title: text.trim().slice(0, 80),
+          rootClaimId: claim.id,
+          mapClaims: [{ claimId: claim.id, position: 0 }],
+        }),
+      });
+      await api(`/api/v1/maps/${map.id}/expand`, { method: "POST" });
+      router.push(`/maps/${map.id}`);
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : "Could not create the map.");
+      setBusy(false);
+    }
+  }
+
+  return (
+    <main className="workspace">
+      <h1>Start from your own claim</h1>
+      <p className="muted">State the claim you want evidence for — ClaimAtlas assembles a corpus map around it.</p>
+      <textarea
+        className="text-area"
+        placeholder="e.g. Pre-training on domain-specific corpora beats fine-tuning for low-resource tasks."
+        value={text}
+        maxLength={500}
+        onChange={(e) => setText(e.target.value)}
+      />
+      {error && <p className="error-box" role="alert">{error}</p>}
+      <button className="btn primary" onClick={create} disabled={busy || !text.trim()}>
+        {busy ? "Assembling map…" : "Create claim map"}
+      </button>
+    </main>
+  );
+}

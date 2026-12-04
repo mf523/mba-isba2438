@@ -30,6 +30,7 @@ export async function GET(request: Request, { params }: Params) {
               include: {
                 edges: {
                   where: { deletedAt: null },
+                  orderBy: { id: "asc" },
                   include: {
                     evidencePaper: { select: { id: true, arxivId: true, title: true } },
                     verificationEvents: { orderBy: { createdAt: "desc" }, take: 1 },
@@ -43,7 +44,18 @@ export async function GET(request: Request, { params }: Params) {
       },
     });
     if (!map) throw new ApiError("NOT_FOUND", "map not found");
-    return Response.json({ map });
+
+    const tray = await getPrisma().claim.findMany({
+      where: {
+        isUserAuthored: false,
+        mapClaims: { none: { mapId: id } },
+        edges: { some: { deletedAt: null } },
+      },
+      orderBy: [{ strengthScore: { sort: "desc", nulls: "last" } }, { id: "asc" }],
+      take: 10,
+      select: { id: true, text: true, strengthScore: true },
+    });
+    return Response.json({ map, tray }, { headers: { "cache-control": "no-store" } });
   } catch (error) {
     return handleApiError(error);
   }
@@ -114,3 +126,5 @@ export async function DELETE(request: Request, { params }: Params) {
     return handleApiError(error);
   }
 }
+
+export const dynamic = "force-dynamic";
