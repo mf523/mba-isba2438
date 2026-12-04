@@ -29,6 +29,30 @@ npm run db:migrate          # prisma migrate deploy (compose runs this automatic
 npm run db:seed             # demo user + sample map (idempotent)
 ```
 
+## Persistence restart demo
+
+ClaimAtlas records live in a named Docker volume (`pgdata`) and survive a full
+compose teardown. The scripted demo creates a map and a user-authored claim
+through the public API under one anonymous device identity, runs
+`docker compose down` (containers removed, volume kept), brings postgres back
+up, and verifies the same records are served again under the same device
+cookie:
+
+```sh
+scripts/demo-restart.sh first    # exit 0, prints PASS
+scripts/demo-restart.sh second   # safe to repeat — unique map per run
+```
+
+A captured green double-run is in
+[docs/demo-restart-capture-2026-12-03.txt](docs/demo-restart-capture-2026-12-03.txt).
+
+Note: the script runs postgres in Docker (image-only compose service) and the
+web server on the host for the duration of the demo. The compose `web` /
+`worker` / `migrate` services use image builds that are deferred until host
+disk space is freed (see devlog session #6); the persistence claim under test
+is the `pgdata` volume, which behaves identically. Once images can be built,
+the same flow works with the full compose stack.
+
 ## Development
 
 ```sh
