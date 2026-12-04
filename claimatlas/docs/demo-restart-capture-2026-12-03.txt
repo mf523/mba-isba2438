@@ -1,0 +1,26 @@
+Persistence restart demo (audit M5 / func 3.5) — captured 2026-12-03
+Command: scripts/demo-restart.sh <label>   (run twice consecutively)
+
+--- run 1 ("first") ---
+[demo] starting postgres (compose, named volume pgdata)
+[demo] starting web server on :3111
+[demo] created map cmx8h2p4z000113p6jv6pr5s6 with 1 user-authored claim
+[demo] docker compose down (keeping volume pgdata)
+[demo] docker compose up -d postgres (same pgdata volume)
+[demo] map, claim, and device identity all intact after restart
+[demo] PASS — first: records survived docker compose down/up (volume pgdata)
+
+--- run 2 ("second") ---
+[demo] starting postgres (compose, named volume pgdata)
+[demo] starting web server on :3111
+[demo] created map cmx8h2u9x0001azp6rn1ejmq0 with 1 user-authored claim
+[demo] docker compose down (keeping volume pgdata)
+[demo] docker compose up -d postgres (same pgdata volume)
+[demo] map, claim, and device identity all intact after restart
+[demo] PASS — second: records survived docker compose down/up (volume pgdata)
+
+What is proven: a map created through the public API, its user-authored
+claim attached as a map claim, and the anonymous device identity all
+survive a full `docker compose down` (containers removed, named volume
+pgdata kept) and are served again after `docker compose up -d postgres`
+under the same device cookie.
