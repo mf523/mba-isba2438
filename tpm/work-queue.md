@@ -10,6 +10,23 @@
 
 ## OPEN work orders
 
+### WO-007 🔴 — D2 fix: home-page cold-start link → seeded sample map *(PM D2, REVIEW-gate item)*
+- **Assignee:** SE-hat session · **Increment:** small · **Unblocked**
+- **Scope:** home page (`page.tsx`, workspace list) gains a prominent cold-start entry linking the seeded sample map (`/maps/<demo-id>`) — PM decision D2, verified by PM-2/PE-3 at REVIEW
+- **Acceptance:** fresh `compose up` → home shows the link → target renders the canvas with real corpus quotes; e2e assertion added; devlog entry
+
+### WO-008 🔴 — README refresh + architecture diagram *(audit M7/M8)*
+- **Assignee:** SE-hat session · **Increment:** P3 · **Unblocked** (structure only — PM-3 persona section merges into it by Dec 10)
+- **Scope:** README updated past "M0 skeleton" status: quickstart (`docker compose up`), W1+W2 walkthrough with screenshots, persistence-restart section (links WO-005 script), mandated bullets (features, stack, run instructions); one architecture diagram (from TDD §3/§4, mermaid or PNG) — submission.md bullet
+- **Acceptance:** clean-machine quickstart follows README verbatim; diagram renders in GitHub; devlog entry
+
+### WO-009 🔴 — Evidence curation for submission *(audit M9 groundwork)*
+- **Assignee:** SE-hat session · **Increment:** P3 · **Unblocked**
+- **Scope:** curate `docs/ai-devlog/` per §4 (CI run URL per merged PR), collect PR links + e2e/integration outputs into `claimatlas/docs/evidence/`; WO-005 restart script copied there
+- **Acceptance:** evidence index page lists every DL-0…DL-4 artifact with a link; devlog entry
+
+### WO-005 🟢 CLOSED — Persistence restart demo *(audit M5)* → **DL-4 partial** *(PR #11 → `main` `b0fe487`; restart script + README section; PE REVIEW pending — twice-green run evidence at gate)*
+
 ### WO-006 🔴 — static map render: `GET /maps/:id` visible page → **DL-1** *(PE G4 thin slice — TOP PRIORITY)*
 - **Assignee:** SE-hat session · **Increment:** closes P1 exit · **Unblocked:** WO-001 corpus + sample map are on `main`
 - **Scope:** `GET /maps/:id` route handler (single Prisma query: Map → MapClaims → Claims → Edges → evidence Papers — func 3.4 related-data retrieval) + server-rendered page showing claim nodes, evidence edges with quote + page, confidence styling; home page links the sample map (PM R-2)

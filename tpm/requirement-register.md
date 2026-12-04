@@ -1,7 +1,7 @@
 # Requirement Register — living gap register (all 5 course_requirement docs)
 
 **Instrument owner:** [TPM] · statuses flip at each daily refresh against evidence (commits, CI, runs) · mitigation refs = [audit](course-requirements-audit.md) M1–M9 · A-hat per RACI §1.1.
-**Last sync:** 20:15 Dec 3 · **WO-004 DONE: PR #8 merged — W1+W2 UI (upload/canvas/inspector/verify-reject/export) + extraction orchestrator on trunk** · **DL-1 → 🟢 (first grader-visible artifact)** · DL-3 🟡, DL-4 partial (export ✅; restart demo = WO-005) · func 3.1/3.4 → 🟡 (PE REVIEW + tool-parity check pending) · design_arch → 🟡 (UI exists; PE-3 queued) · **REVIEW-gate fix: PM D2 home→sample-map link missing**
+**Last sync:** 20:25 Dec 3 · **WO-005 DONE: PR #11 merged — persistence restart demo on trunk; ENGINEER QUEUE DRAINED (WO-001…005 + WO-006-fold all shipped day 1)** · P3 wave seeded (WO-007 D2 fix · WO-008 README+diagram · WO-009 evidence curation) · **critical path = combined PE REVIEW gate (WO-003/004/005) + asks (push · adr-001 · invites)**
 **Cross-map:** PE review gaps [G1–G11](../pe/review-2026-12-03-raci.md) ≡ audit M1–M9: G1≈M1 ✅ · G2=M2 ✅ · G3/G4≈M4 · G5≈M6 · G6≈M3 · G7≈M7 · G8≈M8 · G9=devlog standard ✅ (§4) · G10=interviews · G11=new (fake-job E2E, WO-002 scope)
 
 ## tech_arch.md — A:[PE]
