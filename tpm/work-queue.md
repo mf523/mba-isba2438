@@ -16,12 +16,12 @@
 - **Acceptance:** `docker compose up` on clean machine → seeded 20-paper corpus queryable via Prisma; `npm run test` green incl. contract test with MockProvider; devlog entry per §4
 
 ### WO-002 — P1: upload → parse → extract (honest failure states)
-- **Assignee:** SE-hat session · **Increment:** M1.2 first half · **Blocked by:** ~~WO-001~~ **none — WO-001 merged (`ce2222b`); WO-002 is next in line**
+- **Status:** DONE 2026-12-03 — PR #4 merged to main as `280ca37` (CI green). PE REVIEW PENDING (next session). **Delivered:** see devlog session #4 (upload route 401/413/422/403 + happy path; FR-8 FAILED path; D9 extraction enqueue; real-PDF acceptance 39,575-char normalized text). **WO-003 unblocked.**
 - **Scope:** `POST /papers` multipart upload (≤50 MB validation, FR-2), `unpdf` parse + `textNormalized` (TDD §7.1), extraction enqueue via job claimer (D9), `parseStatus=FAILED` with user-visible reason (FR-8), anonymous rate limits (NFR-9)
 - **Acceptance:** route integration tests (400/413/422 envelope per §6); upload of a real arXiv PDF produces Paper + normalized text; failure path test green; devlog entry
 
 ### WO-003 — CRUD API surface + validation envelope *(audit M3)*
-- **Assignee:** SE-hat session · **Increment:** covers func 3.3/3.6 · **Blocked by:** WO-002
+- **Assignee:** SE-hat session · **Increment:** covers func 3.3/3.6 · **Blocked by:** ~~WO-002~~ **none — WO-002 merged (`280ca37`); WO-003 is next in line**
 - **Scope:** TDD §6 routes with real handlers — papers GET/DELETE, maps full CRUD (+MapClaim), claims U/D, edges GET/PATCH-verify, billing stubs (plan field + simulated top-up only, per ROADMAP §2 cut); Zod validation + uniform error envelope `{error:{code,message,fieldErrors?}}` with 400/401/402/403/404/409/422; cursor pagination on lists; `Idempotency-Key` on mutations
 - **Acceptance:** route integration tests per TDD §11 (incl. ledger concurrency, idempotent PATCH); `GET /maps/:id` single-query multi-model retrieval (func 3.4); devlog entry
 
