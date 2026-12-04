@@ -1,4 +1,5 @@
 import { getPrisma } from "./prisma";
+import { ApiError } from "./http/errors";
 
 const DEVICE_COOKIE = "claimatlas_device";
 const COOKIE_MAX_AGE = 60 * 60 * 24 * 365;
@@ -26,4 +27,12 @@ export async function getOrCreateAnonymousUser(deviceId: string) {
   return prisma.user.create({
     data: { email, plan: "FREE", isAnonymous: true },
   });
+}
+
+export async function requireUser(request: Request) {
+  const deviceId = deviceIdFrom(request);
+  if (!deviceId) {
+    throw new ApiError("UNAUTHORIZED", "missing device cookie");
+  }
+  return getOrCreateAnonymousUser(deviceId);
 }

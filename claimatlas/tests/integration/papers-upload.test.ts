@@ -49,8 +49,16 @@ async function callUpload(bytes: Uint8Array, filename: string, deviceId: string)
 
 d("POST /api/v1/papers", () => {
   afterEach(async () => {
+    await prisma.verificationEvent.deleteMany();
+    await prisma.edge.deleteMany();
+    await prisma.mapClaim.deleteMany();
+    await prisma.crawlJob.deleteMany();
+    await prisma.map.deleteMany();
+    await prisma.claim.deleteMany();
     await prisma.extractionJob.deleteMany();
     await prisma.paper.deleteMany();
+    await prisma.creditEntry.deleteMany();
+    await prisma.idempotencyRecord.deleteMany();
     await prisma.user.deleteMany();
   });
 

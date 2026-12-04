@@ -38,3 +38,4 @@
 - on dev_workflow [TPM], explain to me, where we are.
 - why those PE and PM owned requirements calibration are unhealthy?
 - i think PM has unblocked the team, why still unhealthy?
+- do a retro with team.

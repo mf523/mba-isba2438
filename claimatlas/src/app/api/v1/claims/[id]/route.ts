@@ -1,0 +1,70 @@
+import { z } from "zod";
+import { getPrisma } from "@/lib/prisma";
+import { requireUser } from "@/lib/identity";
+import { ApiError, handleApiError } from "@/lib/http/errors";
+import { withIdempotency } from "@/lib/http/idempotency";
+
+type Params = { params: Promise<{ id: string }> };
+
+const patchSchema = z.object({
+  text: z.string().min(1).optional(),
+  strengthScore: z.number().int().min(0).max(100).nullable().optional(),
+});
+
+export async function PATCH(request: Request, { params }: Params) {
+  try {
+    const user = await requireUser(request);
+    const { id } = await params;
+    const prisma = getPrisma();
+
+    const claim = await prisma.claim.findUnique({ where: { id }, select: { id: true, isUserAuthored: true } });
+    if (!claim) throw new ApiError("NOT_FOUND", "claim not found");
+    if (!claim.isUserAuthored) throw new ApiError("FORBIDDEN", "only user-authored claims can be edited");
+
+    const body = await request.json().catch(() => {
+      throw new ApiError("BAD_REQUEST", "request body must be valid JSON");
+    });
+    const input = patchSchema.parse(body);
+    if (Object.keys(input).length === 0) {
+      throw new ApiError("BAD_REQUEST", "nothing to update");
+    }
+
+    return withIdempotency(request, user.id, async () => {
+      const updated = await prisma.claim.update({ where: { id }, data: input });
+      return { status: 200, body: { claim: updated } };
+    });
+  } catch (error) {
+    return handleApiError(error);
+  }
+}
+
+export async function DELETE(request: Request, { params }: Params) {
+  try {
+    const user = await requireUser(request);
+    const { id } = await params;
+    const prisma = getPrisma();
+
+    const claim = await prisma.claim.findUnique({
+      where: { id },
+      select: { id: true, isUserAuthored: true, rootClaimOf: { select: { id: true } } },
+    });
+    if (!claim) throw new ApiError("NOT_FOUND", "claim not found");
+    if (!claim.isUserAuthored) throw new ApiError("FORBIDDEN", "only user-authored claims can be deleted");
+    if (claim.rootClaimOf.length > 0) {
+      throw new ApiError("CONFLICT", "claim is the root of a map — remove it as root first");
+    }
+
+    return withIdempotency(request, user.id, async () => {
+      await prisma.$transaction(async (tx) => {
+        const edgeIds = (await tx.edge.findMany({ where: { claimId: id }, select: { id: true } })).map((e) => e.id);
+        await tx.verificationEvent.deleteMany({ where: { edgeId: { in: edgeIds } } });
+        await tx.edge.deleteMany({ where: { id: { in: edgeIds } } });
+        await tx.mapClaim.deleteMany({ where: { claimId: id } });
+        await tx.claim.delete({ where: { id } });
+      });
+      return { status: 200, body: { deleted: id } };
+    });
+  } catch (error) {
+    return handleApiError(error);
+  }
+}
