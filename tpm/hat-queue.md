@@ -18,7 +18,8 @@
 
 | # | 🚦 | Task | Due | Evidence of done |
 |---|---|---|---|---|
-| PE-1 | 🟡 | **File `pe/adr-001` TONIGHT** (golden-set ≥95% waived, VerificationEvent logging preserved; PM co-signs) — evening ratification G-4 | tonight Dec 3 | `pe/adr-001-*.md` |
+| PE-1 | 🟡 | **File `pe/adr-001`** (golden-set ≥95% waived, VerificationEvent preserved; PM co-sign) — STILL UNFILED | tonight | `pe/adr-001-*.md` |
+| PE-6 | 🔴 | **D5 ADR addendum** (email+PIN auth) + **re-gate auth-touched PRs** (WO-002 identity, WO-004 sign-in UI, WO-011) — gate BEFORE recording | with WO-011 | verdict in run file |
 | PE-2 | 🔴 | **Run the combined PE REVIEW gate on WO-001..005** — BEFORE the recording (G-1); package ready: `tpm/pe-review-checklist.md` | Dec 4 AM | verdicts in run file |
 | PE-3 | 🟡 | design_arch audit of WO-004 UI (Tailwind/shadcn conformance, layouts vs design_arch.md + D4) — rides PE-2 | Dec 4 AM | verdict in run file |
 | PE-5 | 🟡 | **Clean-clone compose repro (F5) folded into the recording session** — one artifact proves both; runs when WO-007 merges + clean clone is green (backstop Dec 11) | backstop Dec 11 | recording + clone log |

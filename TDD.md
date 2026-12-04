@@ -88,8 +88,10 @@ A seeded corpus of ~20 real CS papers (arXiv metadata + full text) lives in Post
 Crawl/extraction progress streams to the map canvas via Server-Sent Events from a route handler (`/api/v1/crawls/:id/events`). SSE is one-way, survives Next.js route handlers without extra infra, and matches the one-directional "watch it build" UX (storyboard frames 3/6).
 **Replay semantics:** progress events are *derived, not logged* — on (re)connect the stream sends a catch-up snapshot built from `CrawlJob` + Paper/Edge state, then live deltas; `Last-Event-ID` is honored by re-snapshotting, not by event replay. Heartbeat comment every 15s; `X-Accel-Buffering: no` and flushed headers to survive proxy buffering.
 
-**D5 — Auth: Auth.js (NextAuth v5) with OIDC; anonymous = synthetic User.**
-Google provider + a demo OIDC provider for the "university SSO" story; JWT sessions (no adapter tables for v1 — documented trade-off). Anonymous identity is a **synthetic `User` row with `isAnonymous=true`** keyed by a signed device-cookie (one ownership model everywhere: every Map/Edge FK points at a real `User` — no nullable-owner special cases). **Registration upgrade:** the signed-in real user claims the device session; the synthetic user's maps/ledger grants are reassigned via `mergedIntoUserId` and the synthetic row is retained for audit. P0 FRs FR-31/32 land here.
+**D5 — Auth: email + 6-digit login PIN (magic code); OAuth/OpenID disabled.** *(ADR addendum 2026-12-03: replaces the original OIDC decision; Google OAuth implementation removed.)*
+Sign-up/sign-in = email address → server generates a 6-digit PIN, emails it, user enters it to complete registration/login. **PIN security rules:** hashed at rest (same one-way hashing as passwords), 10-minute expiry, single-use, max 5 attempts per code, 60-second resend cooldown, per-email + per-IP rate limits (NFR-9). Sessions are JWTs (no adapter tables — documented trade-off). Anonymous identity remains a synthetic `User` row with `isAnonymous=true` keyed by a signed device-cookie; **registration upgrade merges device-owned maps into the account** (verified by matching the emailed address).
+**Email delivery:** a **Mailpit container in Compose** catches all mail locally (no external SMTP in the demo path — deliverability is a demo-flake risk we refuse); `SMTP_URL` env points at real SMTP only in deployment. A `Mailer` interface separates PIN generation/sending from transport; in `MOCK` mode the PIN is logged server-side instead of emailed.
+*Alternatives rejected:* Google OAuth (already shipped, removed) — external IdP dependency, requires presenters to have accounts, flake risk in graded demos; university SSO was a mock story anyway.
 
 **D6 — Payments: simulated billing with a real ledger; balance integrity is transactional.**
 Full pay-as-you-go flow: plans, checkout page, `CreditEntry` ledger (TOPUP/USAGE/GRANT), prepayment-before-compute (FR-33, PRD §7.1). A `PaymentGateway` interface with a `SimulatedGateway` impl (no card data ever collected or stored); swapping in Stripe is an adapter away but out of scope.
@@ -139,6 +141,7 @@ Core models (full schema in `prisma/schema.prisma`, ≥3-course-req satisfied ma
 | `MapClaim` | mapId, claimId, position, **`@@unique([mapId, claimId])`** | which claims a map includes |
 | `CrawlJob` | id, mapId, status, **budget (single source of truth, default from entitlements at enqueue)**, papersDone, papersFailed, claimedBy, claimedAt, heartbeatAt, partial-unique: one active job per map | budget enforcement + SSE progress source (D4/D9) |
 | `CreditEntry` | id, userId, kind, amountCents, balanceAfter, **idempotencyKey (unique)** | simulated billing ledger (D6) |
+| `LoginCode` | id, email, codeHash, expiresAt, attempts, usedAt | email+PIN auth state (D5); single-use, attempt-capped |
 | `VerificationEvent` | id, edgeId, userId, action, createdAt | live-eval feed for the north-star metric (PRD §3); one row per state transition (PATCH is idempotent) |
 
 ---
@@ -212,9 +215,9 @@ eval/golden/            # labeled pairs, eval runner
 docker-compose.yml      # web :3000, worker, postgres:16 (volume pgdata), migrate (one-shot), test profile
 ```
 
-**Env:** `DATABASE_URL` · `OLLAMA_API_KEY` (server-only, never `NEXT_PUBLIC_`) · `AUTH_SECRET` · `AUTH_GOOGLE_ID/SECRET` · `STORAGE_PATH=/data/uploads`.
+**Env:** `DATABASE_URL` · `OLLAMA_API_KEY` (server-only, never `NEXT_PUBLIC_`) · `AUTH_SECRET` · `SMTP_URL` (optional; Mailpit default in dev) · `STORAGE_PATH=/data/uploads`. *(Removed: `AUTH_GOOGLE_ID/SECRET`.)*
 **Seed (course req 3.2):** 20 corpus papers (real arXiv metadata+text, licensed for redistribution with attribution), demo user with PRO plan + credits, one pre-built sample map (= FR-17a sample map).
-**Compose:** `postgres` (`pg_isready` healthcheck, `pgdata` volume) → `migrate` (one-shot, `prisma migrate deploy` + seed) → `web` (Next standalone, `/api/health` healthcheck) → `worker` (same image, `tsx src/worker.ts` entry, shares the volume mount for `/data/uploads`).
+**Compose:** `postgres` (`pg_isready` healthcheck, `pgdata` volume) → `migrate` (one-shot, `prisma migrate deploy` + seed) → `web` (Next standalone, `/api/health` healthcheck) → `worker` (same image, `tsx src/worker.ts` entry, shares the volume mount for `/data/uploads`) → `mailpit` (SMTP catcher, UI at `:8025`).
 
 ## 11. Testing strategy
 
@@ -237,7 +240,7 @@ docker-compose.yml      # web :3000, worker, postgres:16 (volume pgdata), migrat
 | T4 | Ollama Cloud model deprecations | model name pinned in config, not code |
 | T5 | PDF text extraction quality on two-column CS papers | unpdf + section heuristics; FAILED state is honest (FR-8) |
 | T6 | Edge-stable re-extraction (D10) matching by claim-text similarity can mis-bind | conservative threshold: unmatched old edges soft-delete rather than guess; VerificationEvent history preserved |
-| Q | Whether demo SSO provider should be a local Keycloak container instead of mocked OIDC | decide at implementation start |
+| ~~Q~~ | ~~Demo SSO provider (Keycloak vs mocked OIDC)~~ | **OBSOLETE** — D5 superseded by email+PIN (ADR addendum, 2026-12-03) |
 
 ## 13. Milestone → code mapping (course timeline)
 

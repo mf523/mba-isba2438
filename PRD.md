@@ -84,7 +84,7 @@ Storyboard frames are referenced as [SB1–SB8].
 | FR-3 | Free-tier counter ("N of 5 free hosted papers remaining") visible on upload screen | P0 | 2 |
 | FR-4 | arXiv ID / URL input as alternative to file upload | P1 | 2 |
 | FR-31 | **Anonymous access:** non-registered visitors can use free-tier features (WebLLM pipeline, per §5.1) without an account; hosted-model trial features are locked behind registration | P0 | 2 |
-| FR-32 | **Registration gate:** the 5-paper hosted trial and every other tier/function require a registered account. Fastest path is **federated OpenID sign-in** (Google / Apple / university SSO) with minimum input: identity and email come from the IdP — no password creation, no profile fields beyond what the IdP returns | P0 | 1 |
+| FR-32 | **Registration gate:** the 5-paper hosted trial and every other tier/function require a registered account. Sign-up/sign-in is **email + 6-digit login PIN** (code sent to the user's mailbox; expires, single-use, attempt-capped). No OAuth/OpenID providers. Minimum input: an email address — no password, no profile fields | P0 | 1 |
 | FR-33 | **Payment gate:** payment information is collected only when the user selects a paid tier (pay-as-you-go or Professional); never during registration and never for free-tier usage | P0 | 5 |
 
 ### 4.2 Extraction & the magic moment
@@ -184,7 +184,7 @@ Free-tier WebLLM output is watermarked in-product ("on-device model — upgrade 
 | Tier | Price | Includes |
 |---|---|---|
 | Anonymous | $0, no account | Free tier via WebLLM pipeline only (FR-31); no hosted trial, no crawl |
-| Free (registered) | $0, OpenID sign-in only (FR-32) | 5 hosted-model papers (single-paper maps, **no crawl**), then unlimited in-browser WebLLM processing |
+| Free (registered) | $0, email + 6-digit PIN sign-in (FR-32) | 5 hosted-model papers (single-paper maps, **no crawl**), then unlimited in-browser WebLLM processing |
 | Pay-as-you-go | prepaid credits, **payment info collected at selection (FR-33)** | Hosted extraction + reference crawl, metered |
 | Professional | ~$12/mo *(validate)*, **payment info collected at selection (FR-33)** | Unlimited hosted extraction, crawl depth, exports |
 

@@ -10,6 +10,19 @@
 
 ## OPEN work orders
 
+### WO-011 🔴 — **remove Google OAuth → email + 6-digit PIN auth** *(PM decision 2026-12-03 evening, FR-32/D5 addendum)* — **TOP PRIORITY**
+- **Assignee:** SE-hat session · **Unblocked** · **Replaces** the ungated OAuth increment (`95b785f`) on `main`
+- **Scope:** remove `src/app/api/auth/google/*` + `src/lib/oauth.ts`; email + 6-digit login PIN per D5 addendum: hashed, 10-min expiry, single-use, 5-attempt cap, 60s resend cooldown, per-email/IP rate limits (NFR-9 pattern); **Mailpit** service in compose (`SMTP_URL` in, `AUTH_GOOGLE_*` out); registration-upgrade merge preserved; **WO-007's D2 home→sample-map link ships in this PR** (third request — it's demo shot 1)
+- **Acceptance:** registration/sign-in via email+PIN e2e; PIN never logged outside MOCK; regression: device-cookie identity paths (WO-002 uploads, NFR-9 limits) green; **PE re-gate before recording**; devlog entry
+
+### WO-010 🔴 — README mandated bullets + diagrams *(real WO-008 scope — closure claim rejected)*
+- **Assignee:** SE-hat session · **Unblocked**
+- **Scope:** README refreshed past "M0 skeleton": quickstart, W1+W2 walkthrough, persistence section, mandated bullets; ERD from `schema.prisma` + architecture diagram (M7); include email+PIN auth setup (Mailpit) once WO-011 merges
+- **Acceptance:** clean-machine quickstart verbatim; diagrams render in GitHub; devlog entry
+
+### WO-007 🔴 — D2 home→sample-map link *(folded into WO-011 — ships there)*
+- **Status:** still unshipped after 3 passes; folds into WO-011's PR; acceptance unchanged (fresh compose → home link → canvas with real quotes; e2e assertion)
+
 ### WO-007 🔴 — D2 fix: home-page cold-start link → seeded sample map *(PM D2, REVIEW-gate item)*
 - **Assignee:** SE-hat session · **Increment:** small · **Unblocked**
 - **Scope:** home page (`page.tsx`, workspace list) gains a prominent cold-start entry linking the seeded sample map (`/maps/<demo-id>`) — PM decision D2, verified by PM-2/PE-3 at REVIEW
