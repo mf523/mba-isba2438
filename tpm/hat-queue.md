@@ -10,7 +10,7 @@
 |---|---|---|---|---|
 | PM-1 | 🟡 | **Send 25 interview invites TONIGHT** (buffer for ~75% acceptance → 20 by Dec 10; question set stands as written) — evening ratification G-2 | tonight Dec 3 | invite log in `pm/` |
 | PM-2 | 🟡 | design-arch func input: re-verify WO-004 acceptance carries the UI intent (inspector real-quote + page, reject strike, **home→sample-map link = WO-007**) | with PE gate Dec 4 AM | line in `pm/` + gate verdict |
-| PM-5 | 🔴 | **Eyes-on signoff of the draft demo recording** (Dec 4, clean clone, `pm/demo-outline-3min.md`; re-record at P3 only on UX change) — evening ratification G-5 | Dec 4 | signoff line in `pm/` |
+| PM-5 | 🟡 | **Eyes-on signoff of the draft demo recording** — triggered by deliverable readiness (PE gate ✅ + WO-007 merged + clean-clone green), not a date; backstop Dec 11; re-record at P3 only on UX change | backstop Dec 11 | signoff line in `pm/` |
 | PM-3 | 🟡 | README "intended users and use cases" (Priya persona + 2 use cases) | Dec 10 (merge) | section draft in `pm/` |
 | PM-4 | 🟡 | Interview gate read (≥8/20 unprompted pain?) | Dec 10 | read-out in `pm/` |
 
@@ -21,7 +21,7 @@
 | PE-1 | 🟡 | **File `pe/adr-001` TONIGHT** (golden-set ≥95% waived, VerificationEvent logging preserved; PM co-signs) — evening ratification G-4 | tonight Dec 3 | `pe/adr-001-*.md` |
 | PE-2 | 🔴 | **Run the combined PE REVIEW gate on WO-001..005** — BEFORE the recording (G-1); package ready: `tpm/pe-review-checklist.md` | Dec 4 AM | verdicts in run file |
 | PE-3 | 🟡 | design_arch audit of WO-004 UI (Tailwind/shadcn conformance, layouts vs design_arch.md + D4) — rides PE-2 | Dec 4 AM | verdict in run file |
-| PE-5 | 🔴 | **Clean-clone compose repro (F5) folded into the recording session** — one artifact proves both (G-3) | Dec 4 | recording + clone log |
+| PE-5 | 🟡 | **Clean-clone compose repro (F5) folded into the recording session** — one artifact proves both; runs when WO-007 merges + clean clone is green (backstop Dec 11) | backstop Dec 11 | recording + clone log |
 
 *(Sequence fixed by PM evening ratification: tonight → invites + adr-001 · Dec 4 AM → PE gate · Dec 4 → clean-clone demo recording · Dec 10 → interview read + README merge.)*
 

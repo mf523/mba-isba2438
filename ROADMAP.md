@@ -52,7 +52,7 @@
 | API endpoints | 🔴 | P2 | P2 |
 | README | 🟡 | P3 | P3 |
 | Architecture + ER diagrams | 🔴 | P1 v1 | P3 (from code) |
-| Demo recording | 🟡 | draft Dec 4 (clean clone, gate-first — PM evening ratification) | P3 re-record only on UX change |
+| Demo recording | 🟡 | trigger = deliverables: PE gate ✅ + WO-007 merged + clean-clone green + PM signoff ready · backstops: draft ≤ Dec 11, final ≤ Dec 14 | re-record only on UX change |
 | Viber devlog evidence | 🟢 | continuous | P3 (curated) |
 
 ## 5. Quality gates (uniform)
