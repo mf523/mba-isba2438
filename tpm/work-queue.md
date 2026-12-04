@@ -43,7 +43,7 @@
 - **Acceptance:** integration **23/23** (+2 regressions) · e2e **3/3** · SSE stream verified live (`event: map` payload) · lint/typecheck/build green.
 
 ### WO-008 — Google OAuth sign-in + registration upgrade *(peer request: make "register to continue" real)*
-- **Status:** CLAIMED 2026-12-04 — claimed-by: SE-hat session (this session)
+- **Status:** DONE 2026-12-04 — PR #18 merged as `95b785f` (CI green both jobs). **Delivered:** hand-rolled OIDC Google flow (start/callback/signout; deviation from TDD's Auth.js documented — next-auth v5 doesn't target Next 16), HMAC-signed session cookie (AUTH_SECRET), registration upgrade merge (maps/papers/claims/ledger reassigned, synthetic row retained via mergedIntoUserId), registered users bypass the anon upload cap, SiteHeader sign-in/out + honest authError surfacing, `scripts/e2e-local.sh` CI-parity runner (caught the hosted-vs-mock e2e drift). **Acceptance:** vitest 44/44 (+11) · e2e 5/5 (+2) · lint/typecheck/build green.
 - **Scope:** OIDC sign-in with Google (TDD §2: JWT-style signed session, no adapter tables) + **registration upgrade**: signed-in real user claims the device session — synthetic anonymous user's maps/papers/claims/credit ledger reassigned via `mergedIntoUserId`, synthetic row retained (TDD §2 D5). Registered users (`isAnonymous=false`) bypass the anonymous upload cap (NFR-9 message becomes true). Header sign-in/sign-out.
 - **Acceptance:** integration tests (callback happy path with mocked Google token+userinfo endpoints: user upserted, anon merged, session cookie honored by `requireUser`, cap bypass; tampered/expired session + state rejected); e2e: sign-in affordance renders; lint/typecheck/build green; devlog entry; README "Enable Google sign-in" with exact console steps.
 
