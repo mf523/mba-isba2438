@@ -38,6 +38,10 @@
 - **Scope:** close the two CI gaps flagged in PR #8: run the Playwright suite and `next build` on every push/PR
 - **Acceptance:** e2e job green on this PR (self-validating); artifacts uploaded on failure
 
+### WO-007 — Hardening follow-ups from PE review *(F3 + rate limit + SSE v2)*
+- **Status:** DONE 2026-12-03 — PE-hat directive "fix them now". **Delivered:** `Claim.userId` (migration `20261204120000_claim_user`; claim PATCH/DELETE now 403 unless the caller is the creator — foreign-creator regression test), map-creation rate limit (20/hour/user → 403, mirrors NFR-9 pattern), SSE canvas upgrade: `GET /api/v1/maps/[id]/events` (ownership-checked stream, sha1 change signature, keepalive + heartbeat, `deleted` event on map removal) with `EventSource` client + 2s poll fallback on stream error.
+- **Acceptance:** integration **23/23** (+2 regressions) · e2e **3/3** · SSE stream verified live (`event: map` payload) · lint/typecheck/build green.
+
 ## DONE / REVIEW / CLOSED
 
 *(All queued WOs CLOSED by PE review 2026-12-03 — verdicts + findings in [pe-review-2026-12-03.md](pe-review-2026-12-03.md); accepted-as-written follow-ups listed there: Claim.userId ownership, map-creation rate limit, SSE v2. `1cec5f9` predates this queue; treat as pre-queue work pending PE review.)*
