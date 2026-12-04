@@ -75,7 +75,7 @@ export async function PATCH(request: Request, { params }: Params) {
     });
     const input = patchSchema.parse(body);
 
-    return withIdempotency(request, user.id, async () => {
+    return await withIdempotency(request, user.id, async () => {
       const updated = await prisma.$transaction(async (tx) => {
         if (input.rootClaimId) {
           const claim = await tx.claim.findUnique({ where: { id: input.rootClaimId }, select: { id: true } });
@@ -114,7 +114,7 @@ export async function DELETE(request: Request, { params }: Params) {
     const map = await prisma.map.findFirst({ where: { id, ownerId: user.id }, select: { id: true } });
     if (!map) throw new ApiError("NOT_FOUND", "map not found");
 
-    return withIdempotency(request, user.id, async () => {
+    return await withIdempotency(request, user.id, async () => {
       await prisma.$transaction(async (tx) => {
         await tx.crawlJob.deleteMany({ where: { mapId: id } });
         await tx.mapClaim.deleteMany({ where: { mapId: id } });
