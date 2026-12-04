@@ -21,8 +21,7 @@
 - **Acceptance:** route integration tests (400/413/422 envelope per §6); upload of a real arXiv PDF produces Paper + normalized text; failure path test green; devlog entry
 
 ### WO-003 — CRUD API surface + validation envelope *(audit M3)*
-- **Status:** CLAIMED 2026-12-03 · **Claimed-by:** SE-hat session (Viber) · **Branch:** `feat/m1-wo003`
-- **Assignee:** SE-hat session · **Increment:** covers func 3.3/3.6 · **Was blocked by:** WO-002 (merged `280ca37`)
+- **Status:** DONE 2026-12-03 — PR #6 merged to main as `af1050a` (CI green). PE REVIEW PENDING (next session). **Delivered:** see devlog session #5 (papers GET/DELETE w/ ownership + manual cascade; maps full CRUD + single-query multi-model retrieval func 3.4; claims U/D user-authored only; edges GET + idempotent verify w/ VerificationEvent; billing top-up race-safe via Idempotency-Key + ledger; cursor pagination; 8 new integration tests incl. parallel same-key top-up → one ledger entry). **WO-004 and WO-005 unblocked.**
 - **Scope:** TDD §6 routes with real handlers — papers GET/DELETE, maps full CRUD (+MapClaim), claims U/D, edges GET/PATCH-verify, billing stubs (plan field + simulated top-up only, per ROADMAP §2 cut); Zod validation + uniform error envelope `{error:{code,message,fieldErrors?}}` with 400/401/402/403/404/409/422; cursor pagination on lists; `Idempotency-Key` on mutations
 - **Acceptance:** route integration tests per TDD §11 (incl. ledger concurrency, idempotent PATCH); `GET /maps/:id` single-query multi-model retrieval (func 3.4); devlog entry
 
