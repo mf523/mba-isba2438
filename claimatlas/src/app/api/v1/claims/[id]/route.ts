@@ -29,7 +29,7 @@ export async function PATCH(request: Request, { params }: Params) {
       throw new ApiError("BAD_REQUEST", "nothing to update");
     }
 
-    return withIdempotency(request, user.id, async () => {
+    return await withIdempotency(request, user.id, async () => {
       const updated = await prisma.claim.update({ where: { id }, data: input });
       return { status: 200, body: { claim: updated } };
     });
@@ -54,7 +54,7 @@ export async function DELETE(request: Request, { params }: Params) {
       throw new ApiError("CONFLICT", "claim is the root of a map — remove it as root first");
     }
 
-    return withIdempotency(request, user.id, async () => {
+    return await withIdempotency(request, user.id, async () => {
       await prisma.$transaction(async (tx) => {
         const edgeIds = (await tx.edge.findMany({ where: { claimId: id }, select: { id: true } })).map((e) => e.id);
         await tx.verificationEvent.deleteMany({ where: { edgeId: { in: edgeIds } } });
