@@ -15,12 +15,9 @@
 - **Scope:** `GET /maps/:id` route handler (single Prisma query: Map → MapClaims → Claims → Edges → evidence Papers — func 3.4 related-data retrieval) + server-rendered page showing claim nodes, evidence edges with quote + page, confidence styling; home page links the sample map (PM R-2)
 - **Acceptance:** visit `/maps/<seeded-id>` at :3000 → real quotes from the 20-paper corpus visible; integration test for the route; devlog entry
 
-### WO-002 🔴 — upload → parse → extract (honest failure states) → **DL-2**
-- **Assignee:** SE-hat session · **Increment:** M1.2 first half · **Unblocked** (WO-001 merged)
-- **Scope:** `POST /papers` multipart upload (≤50 MB validation, FR-2), `unpdf` parse + `textNormalized` (TDD §7.1), extraction enqueue via job claimer (D9), `parseStatus=FAILED` with user-visible reason (FR-8), anonymous rate limits (NFR-9); fake-job E2E for enqueue→claim→DONE path (PE G11)
-- **Acceptance:** route integration tests (400/413/422 envelope per §6); upload of a real arXiv PDF produces Paper + normalized text; failure path test green; devlog entry
+### WO-002 🟢 CLOSED — upload → parse → extract → **DL-2 backend** *(PR #4 → `main` `280ca37`; POST /papers + mock/hosted providers + normalize + ratelimit + identity; devlog updated)*
 
-### WO-003 🔴 — CRUD API surface + validation envelope *(audit M3)* → **DL-3 backend**
+### WO-003 🟡 UNBLOCKED — CRUD API surface + validation envelope *(audit M3)* → **DL-3 backend**
 - **Assignee:** SE-hat session · **Increment:** covers func 3.3/3.6 · **Blocked by:** WO-002
 - **Scope:** pre-step (PM row-3): drop `--passWithNoTests` (real vitest config), add Playwright + auth deps. Routes per TDD §6 — papers GET/DELETE, maps full CRUD (+MapClaim), claims U/D, edges GET/PATCH-verify. **Acceptance frozen to func 3.3/3.6 text verbatim (PM row-5).** Stretch, cut-on-slip in order: `Idempotency-Key` on mutations → cursor pagination on lists → billing depth beyond plan field + simulated top-up
 - **Acceptance:** route integration tests per TDD §11 (ledger concurrency + idempotent PATCH only while their features exist); error envelope statuses 400/401/402/403/404/409/422; devlog entry
@@ -41,6 +38,7 @@
 | WO | 🚦 | Evidence |
 |---|---|---|
 | WO-001 | 🟢 | PR #2 → `main` (`ce2222b`/`35a3569`): 20-paper corpus seed + provider contract test; devlog session #3 |
+| WO-002 | 🟢 | PR #4 → `main` (`280ca37`/`96f701b`): POST /papers, unpdf parse + textNormalized, extraction enqueue (D9), rate limits (NFR-9); mock+hosted providers |
 
 ---
 
