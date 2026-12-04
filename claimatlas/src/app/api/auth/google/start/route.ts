@@ -1,4 +1,4 @@
-import { ApiError } from "@/lib/http/errors";
+import { ApiError, handleApiError } from "@/lib/http/errors";
 import { newOauthState, oauthStateCookie } from "@/lib/identity";
 import { googleAuthorizeUrl, googleConfig } from "@/lib/oauth";
 
@@ -22,7 +22,6 @@ export async function GET(request: Request) {
       },
     });
   } catch (error) {
-    const { handleApiError } = await import("@/lib/http/errors");
     return handleApiError(error);
   }
 }
