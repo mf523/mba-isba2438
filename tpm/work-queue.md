@@ -29,8 +29,7 @@
 - **Status:** DONE 2026-12-03 — PR #8 merged to main as `d480a74` (CI green). PE REVIEW PENDING (next session). **Delivered:** see devlog session #6 (extraction orchestrator wired to worker; POST /claims, /maps/[id]/expand, /maps/[id]/export, /session; device-cookie bootstrap in POST /papers; tray in GET /maps/[id]; /upload W1 flow, /maps/new W2 claim-first, canvas with inspector/verify/reject/prune/promote/export + 2s polling; Playwright e2e W1+W2+failure-path 3/3; e2e caught & fixed: stale-UI heuristic caching (no-store), non-deterministic edge order, inspector covering Export link; wo004 integration suite; FK-safe test cleanups). **WO-005 unblocked.**
 
 ### WO-005 — Persistence restart demo *(audit M5)*
-- **Status:** CLAIMED 2026-12-03 · **Claimed-by:** SE-hat session (Viber) · **Branch:** `demo/m1-wo005`
-- **Assignee:** SE-hat session · **Increment:** covers func 3.5 · **Was blocked by:** WO-003 (now unblocked)
+- **Status:** DONE 2026-12-03 — PR #11 merged to main as `b0fe487` (CI green). PE REVIEW PENDING (next session). **Delivered:** see devlog session #7 (`scripts/demo-restart.sh`: map + user-authored claim via API → `docker compose down` keeping `pgdata` → `up -d postgres` → map, claim, and device identity verified intact; **green twice consecutively**, capture committed as `docs/demo-restart-capture-2026-12-03.txt`; README "Persistence restart demo" section; arrangement divergence for deferred image builds documented in README + script header). **Queue empty — all WOs DONE, backlog clear.**
 - **Scope:** scripted demo: create map → `docker compose down` (keep volume) → `up` → records intact; captured as asciinema/script + README section
 - **Acceptance:** demo script runs green twice consecutively; README updated; devlog entry
 
