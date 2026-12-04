@@ -18,20 +18,25 @@ async function main(): Promise<void> {
   console.log(`[${workerId}] polling for jobs`);
 
   while (running) {
-    const requeued = await requeueStaleJobs();
-    if (requeued > 0) {
-      console.log(`[${workerId}] requeued ${requeued} stale job(s)`);
-    }
+    try {
+      const requeued = await requeueStaleJobs();
+      if (requeued > 0) {
+        console.log(`[${workerId}] requeued ${requeued} stale job(s)`);
+      }
 
-    const jobId = await claimNextJob(workerId);
-    if (jobId) {
-      console.log(`[${workerId}] claimed job ${jobId}`);
-      await failJob(jobId, "no handler registered in M0 skeleton (extraction orchestrator lands M0.5)");
-      console.log(`[${workerId}] job ${jobId} marked FAILED: no handler`);
-      continue;
-    }
+      const jobId = await claimNextJob(workerId);
+      if (jobId) {
+        console.log(`[${workerId}] claimed job ${jobId}`);
+        await failJob(jobId, workerId, "no handler registered in M0 skeleton (extraction orchestrator lands M0.5)");
+        console.log(`[${workerId}] job ${jobId} marked FAILED: no handler`);
+        continue;
+      }
 
-    await sleep(POLL_INTERVAL_MS);
+      await sleep(POLL_INTERVAL_MS);
+    } catch (error) {
+      console.error(`[${workerId}] loop error:`, error);
+      await sleep(POLL_INTERVAL_MS);
+    }
   }
 
   console.log(`[${workerId}] shut down cleanly`);

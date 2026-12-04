@@ -47,6 +47,7 @@ services:
     build:
       context: .
       target: worker
+    restart: unless-stopped
     environment:
       DATABASE_URL: postgresql://claimatlas:claimatlas@postgres:5432/claimatlas
       STORAGE_PATH: /data/uploads
