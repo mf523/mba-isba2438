@@ -10,7 +10,7 @@
 ## OPEN work orders
 
 ### WO-001 — P1 remainder: corpus seed + provider contract test
-- **Assignee:** SE-hat session · **Increment:** M0.4 (TDD §13) · **Blocked by:** ~~PE review of `1cec5f9`~~ → **PE review done; F1/F5 fixed + verified 2026-12-03** ([review](../pe/review-2026-12-03-m0.3-wo001-unblock.md), [devlog session #2](../claimatlas/docs/ai-devlog/2026-12-03.md)): compose build+up+seed+health green from clean builder cache, unit 6/6 + integration 3/3. **Remaining gate: F2 — open PR, CI green on it** (needs `gh auth login`); two new minor findings logged in devlog (test-profile migrate step, `TEST_DATABASE_URL` vs `prisma.config.ts`)
+- **Assignee:** SE-hat session · **Increment:** M0.4 (TDD §13) · **Blocked by:** **none — WO-001 is CLAIMED-ready.** PE review done; F1/F5/F3a/F4 fixed; F2 evidence: PR #1 (https://github.com/mf523/mba-isba2438/pull/1) CI green (`Lint, typecheck, test: success`, 2026-12-03). Devlog session #2 has full verification + two minor findings (test-profile migrate step, `TEST_DATABASE_URL` vs `prisma.config.ts`) to fold into WO-001's test work
 - **Scope:** expand seed from 2-paper sample map to 20-paper arXiv corpus (TDD §10: real metadata+text, licensed, attribution); `HostedOllamaProvider` + `MockProvider` contract test with fixture papers (TDD §11 provider-parity gate)
 - **Acceptance:** `docker compose up` on clean machine → seeded 20-paper corpus queryable via Prisma; `npm run test` green incl. contract test with MockProvider; devlog entry per §4
 
