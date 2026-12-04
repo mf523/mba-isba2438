@@ -1,8 +1,8 @@
 import {
   claimNextExtractionJob,
-  failExtractionJob,
   requeueStaleExtractionJobs,
 } from "./lib/jobs/extraction-claimer";
+import { runExtractionJob } from "./lib/jobs/extraction-orchestrator";
 import { claimNextJob, failJob, requeueStaleJobs } from "./lib/jobs/claimer";
 
 const POLL_INTERVAL_MS = 5_000;
@@ -43,11 +43,7 @@ async function main(): Promise<void> {
       const extractionJobId = await claimNextExtractionJob(workerId);
       if (extractionJobId) {
         console.log(`[${workerId}] claimed extraction job ${extractionJobId}`);
-        await failExtractionJob(
-          extractionJobId,
-          workerId,
-          "no handler registered in M1.2 (extraction orchestrator lands M1.2b)",
-        );
+        await runExtractionJob(extractionJobId, workerId);
         continue;
       }
 

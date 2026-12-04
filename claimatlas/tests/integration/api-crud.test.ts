@@ -40,10 +40,6 @@ function req(method: string, path: string, opts: { deviceId?: string; body?: unk
   });
 }
 
-async function route(method: string, path: string, handler: (r: Request, c: { params: Promise<unknown> }) => Promise<Response>, opts: { deviceId?: string; body?: unknown; key?: string; id?: string } = {}) {
-  return handler(req(method, path, opts), { params: Promise.resolve(opts.id ? { id: opts.id } : {}) });
-}
-
 let userId: string;
 let paperId: string;
 let claimId: string;

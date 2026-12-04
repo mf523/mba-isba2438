@@ -1,5 +1,3 @@
-import { ApiError } from "@/lib/http/errors";
-
 export const DEFAULT_PAGE_SIZE = 20;
 
 export function cursorParams(request: Request): { cursor?: string; limit: number } {

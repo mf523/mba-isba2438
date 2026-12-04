@@ -6,6 +6,7 @@ const MAX_CLAIMS = 3;
 
 function splitSentences(text: string): string[] {
   return text
+    .replace(/([.!?])(?=[A-Z][a-z])/g, "$1 ")
     .split(/(?<=[.!?])\s+/)
     .map((s) => s.trim())
     .filter(Boolean);

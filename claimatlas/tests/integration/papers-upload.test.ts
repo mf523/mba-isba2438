@@ -6,7 +6,9 @@ const TEST_DATABASE_URL = process.env.TEST_DATABASE_URL;
 const d = TEST_DATABASE_URL ? describe : describe.skip;
 
 function buildPdf(lines: string[]): Uint8Array {
-  const content = lines.map((line) => `BT /F1 12 Tf 72 720 Td (${line}) Tj ET`).join("\n");
+  const content = lines
+    .map((line, i) => `BT /F1 12 Tf 72 ${720 - i * 16} Td (${line}) Tj ET`)
+    .join("\n");
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
     "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
@@ -62,12 +64,13 @@ d("POST /api/v1/papers", () => {
     await prisma.user.deleteMany();
   });
 
-  it("rejects a missing device cookie with 401", async () => {
+  it("bootstraps a device cookie when uploading without one", async () => {
     const { POST } = await import("../../src/app/api/v1/papers/route");
-    const response = await POST(new Request("http://x/", { method: "POST" }));
-    expect(response.status).toBe(401);
-    const body = await response.json();
-    expect(body.error.code).toBe("UNAUTHORIZED");
+    const form = new FormData();
+    form.append("file", new File([new Uint8Array(250)], "boot.pdf", { type: "application/pdf" }));
+    const response = await POST(new Request("http://x/", { method: "POST", body: form }));
+    expect([201, 422]).toContain(response.status);
+    expect(response.headers.get("set-cookie")).toContain("claimatlas_device=");
   });
 
   it("rejects a form without a file with 422 and a field error", async () => {
@@ -96,9 +99,11 @@ d("POST /api/v1/papers", () => {
 
   it("stores an uploaded PDF with normalized text and queues extraction", async () => {
     const bytes = buildPdf([
-      "Transformers replace recurrence with attention mechanisms entirely in modern sequence transduction models.",
-      "The architecture trains significantly faster than recurrent baselines on contemporary machine learning hardware.",
-      "Experiments on large translation benchmarks demonstrate state of the art quality with far less computation.",
+      "Attention mechanisms replace recurrence in modern models.",
+      "Attention layers focus on relevant positions in sequences.",
+      "Transformer training is faster than recurrent baselines.",
+      "Experiments show state of the art translation quality.",
+      "Long documents benefit from improved context handling.",
     ]);
     const response = await callUpload(bytes, "attention-study.pdf", "dev-happy");
     expect(response.status).toBe(201);
@@ -130,9 +135,11 @@ d("POST /api/v1/papers", () => {
 
   it("blocks the 4th upload within an hour from the same anonymous device (NFR-9)", async () => {
     const bytes = buildPdf([
-      "A sufficiently long sentence about attention mechanisms in modern deep learning models.",
-      "Another sufficiently long sentence so the parse gate accepts this generated fixture content.",
-      "A third sentence keeping the extracted text comfortably above the minimum parseable length.",
+      "A sufficiently long sentence about attention in models.",
+      "Another sufficiently long sentence for this fixture.",
+      "A third sentence keeping the parse gate satisfied.",
+      "A fourth sentence about attention and context here.",
+      "A fifth sentence padding the extracted text length.",
     ]);
     const deviceId = "dev-ratelimit";
     const statuses: number[] = [];

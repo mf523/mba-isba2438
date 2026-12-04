@@ -8,3 +8,5 @@ export async function GET() {
     return Response.json({ status: "error", database: "unreachable" }, { status: 503 });
   }
 }
+
+export const dynamic = "force-dynamic";
