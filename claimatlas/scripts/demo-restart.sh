@@ -43,6 +43,10 @@ $COMPOSE exec -T postgres sh -c 'until pg_isready -U claimatlas -d claimatlas >/
 DATABASE_URL="$DB" npx prisma migrate deploy >/dev/null 2>&1 || fail "migrate deploy"
 
 # 2. Web server on the host (no image build needed).
+LOCK_PID="$(cat .next/dev/dev-server-info.json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("pid",""))' 2>/dev/null || true)"
+if [ -n "$LOCK_PID" ] && kill -0 "$LOCK_PID" 2>/dev/null; then
+  fail "another next dev server for this project is running (pid ${LOCK_PID}) — stop it first: kill ${LOCK_PID}"
+fi
 log "starting web server on :${PORT}"
 DATABASE_URL="$DB" npx next dev -p "$PORT" >/tmp/demo-restart-web.log 2>&1 &
 WEB_PID=$!

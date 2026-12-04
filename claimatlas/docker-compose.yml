@@ -37,6 +37,7 @@ services:
       DATABASE_URL: postgresql://claimatlas:claimatlas@postgres:5432/claimatlas
       STORAGE_PATH: /data/uploads
       AUTH_SECRET: dev-only-change-me
+      OLLAMA_API_KEY: ${OLLAMA_API_KEY:-}
     volumes:
       - uploads:/data/uploads
     depends_on:
@@ -53,6 +54,7 @@ services:
     environment:
       DATABASE_URL: postgresql://claimatlas:claimatlas@postgres:5432/claimatlas
       STORAGE_PATH: /data/uploads
+      OLLAMA_API_KEY: ${OLLAMA_API_KEY:-}
     volumes:
       - uploads:/data/uploads
     depends_on:

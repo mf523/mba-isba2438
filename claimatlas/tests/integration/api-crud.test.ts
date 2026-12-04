@@ -58,7 +58,7 @@ beforeAll(async () => {
     data: { source: "UPLOAD", ownerId: userId, title: "crud test paper", fullText: "x".repeat(250), parseStatus: "OK" },
   });
   paperId = paper.id;
-  const claim = await prisma.claim.create({ data: { paperId, text: "crud claim", isUserAuthored: true } });
+  const claim = await prisma.claim.create({ data: { paperId, text: "crud claim", isUserAuthored: true, userId } });
   claimId = claim.id;
   const evidence = await prisma.paper.create({
     data: { source: "CORPUS", arxivId: "9999.00001", title: "evidence", fullText: "x".repeat(250), parseStatus: "OK" },
@@ -143,6 +143,33 @@ d("WO-003 CRUD API surface", () => {
     expect(claim.strengthScore).toBe(77);
 
     expect((await mod.DELETE(req("DELETE", `/api/v1/claims/${extracted.id}`, { deviceId: "crud" }), { params: Promise.resolve({ id: extracted.id }) })).status).toBe(403);
+  });
+
+  it("refuses claim edits by anyone but the creator (PE follow-up F3)", async () => {
+    const mod = await import("../../src/app/api/v1/claims/[id]/route");
+    const foreignUser = await prisma.user.create({ data: { email: "foreign-creator@example.com" } });
+    const foreignClaim = await prisma.claim.create({
+      data: { text: "not yours", isUserAuthored: true, userId: foreignUser.id },
+    });
+
+    expect((await mod.PATCH(req("PATCH", `/api/v1/claims/${foreignClaim.id}`, { deviceId: "crud", body: { text: "hijacked" } }), { params: Promise.resolve({ id: foreignClaim.id }) })).status).toBe(403);
+    expect((await mod.DELETE(req("DELETE", `/api/v1/claims/${foreignClaim.id}`, { deviceId: "crud" }), { params: Promise.resolve({ id: foreignClaim.id }) })).status).toBe(403);
+
+    await prisma.claim.delete({ where: { id: foreignClaim.id } });
+    await prisma.user.delete({ where: { id: foreignUser.id } });
+  });
+
+  it("rate-limits map creation (PE follow-up)", async () => {
+    const mod = await import("../../src/app/api/v1/maps/route");
+    const { MAP_CREATION_LIMIT_PER_HOUR } = await import("../../src/lib/ratelimit");
+    await prisma.map.createMany({
+      data: Array.from({ length: MAP_CREATION_LIMIT_PER_HOUR }, (_, i) => ({ ownerId: userId, title: `rate map ${i}` })),
+    });
+
+    const response = await mod.POST(req("POST", "/api/v1/maps", { deviceId: "crud", body: { title: "one too many" } }));
+    expect(response.status).toBe(403);
+    const { error } = await response.json();
+    expect(error.code).toBe("FORBIDDEN");
   });
 
   it("verifies an owned edge idempotently, refuses foreign edges (PE review F1/F2)", async () => {

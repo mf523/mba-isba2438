@@ -17,9 +17,10 @@ export async function PATCH(request: Request, { params }: Params) {
     const { id } = await params;
     const prisma = getPrisma();
 
-    const claim = await prisma.claim.findUnique({ where: { id }, select: { id: true, isUserAuthored: true } });
+    const claim = await prisma.claim.findUnique({ where: { id }, select: { id: true, isUserAuthored: true, userId: true } });
     if (!claim) throw new ApiError("NOT_FOUND", "claim not found");
     if (!claim.isUserAuthored) throw new ApiError("FORBIDDEN", "only user-authored claims can be edited");
+    if (claim.userId !== user.id) throw new ApiError("FORBIDDEN", "only the claim's creator can edit it");
 
     const body = await request.json().catch(() => {
       throw new ApiError("BAD_REQUEST", "request body must be valid JSON");
@@ -46,10 +47,11 @@ export async function DELETE(request: Request, { params }: Params) {
 
     const claim = await prisma.claim.findUnique({
       where: { id },
-      select: { id: true, isUserAuthored: true, rootClaimOf: { select: { id: true } } },
+      select: { id: true, isUserAuthored: true, userId: true, rootClaimOf: { select: { id: true } } },
     });
     if (!claim) throw new ApiError("NOT_FOUND", "claim not found");
     if (!claim.isUserAuthored) throw new ApiError("FORBIDDEN", "only user-authored claims can be deleted");
+    if (claim.userId !== user.id) throw new ApiError("FORBIDDEN", "only the claim's creator can delete it");
     if (claim.rootClaimOf.length > 0) {
       throw new ApiError("CONFLICT", "claim is the root of a map — remove it as root first");
     }
