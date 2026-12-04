@@ -10,7 +10,8 @@
 ## OPEN work orders
 
 ### WO-001 — P1 remainder: corpus seed + provider contract test
-- **Assignee:** SE-hat session · **Increment:** M0.4 (TDD §13) · **Blocked by:** **none — WO-001 is CLAIMED-ready.** PE review done; F1/F5/F3a/F4 fixed; F2 evidence: PR #1 (https://github.com/mf523/mba-isba2438/pull/1) CI green (`Lint, typecheck, test: success`, 2026-12-03). Devlog session #2 has full verification + two minor findings (test-profile migrate step, `TEST_DATABASE_URL` vs `prisma.config.ts`) to fold into WO-001's test work
+- **Status:** CLAIMED 2026-12-03 · **Claimed-by:** SE-hat session (Viber) · **Session ref:** devlog session #3 · **Branch:** `feat/m0.4-wo001`
+- **Assignee:** SE-hat session · **Increment:** M0.4 (TDD §13) · **Blocked by:** **none — claimed.** PE review done; F1/F5/F3a/F4 fixed; F2 evidence: PR #1 (https://github.com/mf523/mba-isba2438/pull/1) merged to main as `e12131a` (CI green). Devlog session #2 has two minor findings to fold in here (test-profile migrate step, `TEST_DATABASE_URL` vs `prisma.config.ts`)
 - **Scope:** expand seed from 2-paper sample map to 20-paper arXiv corpus (TDD §10: real metadata+text, licensed, attribution); `HostedOllamaProvider` + `MockProvider` contract test with fixture papers (TDD §11 provider-parity gate)
 - **Acceptance:** `docker compose up` on clean machine → seeded 20-paper corpus queryable via Prisma; `npm run test` green incl. contract test with MockProvider; devlog entry per §4
 
