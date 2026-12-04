@@ -28,6 +28,7 @@ d("prisma + postgres (compose test profile)", () => {
     await prisma.map.deleteMany();
     await prisma.edge.deleteMany();
     await prisma.claim.deleteMany();
+    await prisma.extractionJob.deleteMany();
     await prisma.paper.deleteMany();
     await prisma.user.deleteMany();
   });

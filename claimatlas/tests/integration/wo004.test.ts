@@ -15,7 +15,19 @@ beforeAll(() => {
 });
 
 afterAll(async () => {
-  if (prisma) await prisma.$disconnect();
+  if (prisma) {
+    await prisma.verificationEvent.deleteMany();
+    await prisma.edge.deleteMany();
+    await prisma.mapClaim.deleteMany();
+    await prisma.map.deleteMany();
+    await prisma.claim.deleteMany();
+    await prisma.extractionJob.deleteMany();
+    await prisma.paper.deleteMany();
+    await prisma.creditEntry.deleteMany();
+    await prisma.idempotencyRecord.deleteMany();
+    await prisma.user.deleteMany();
+    await prisma.$disconnect();
+  }
 });
 
 function req(method: string, path: string, opts: { deviceId?: string; body?: unknown; key?: string } = {}) {
