@@ -136,6 +136,44 @@ d("Google OAuth registration upgrade", () => {
     });
     expect(anonUser.isAnonymous).toBe(true);
 
+    const anonPaper = await prisma.paper.create({
+      data: {
+        source: "UPLOAD",
+        ownerId: anonUser.id,
+        title: "anon paper for merge audit",
+        fullText: "filler",
+        parseStatus: "FAILED",
+        parseReason: "test fixture",
+      },
+    });
+    const anonClaim = await prisma.claim.create({
+      data: { userId: anonUser.id, text: "claim used to audit the merge" },
+    });
+    const anonEdge = await prisma.edge.create({
+      data: {
+        claimId: anonClaim.id,
+        evidencePaperId: anonPaper.id,
+        relation: "SUPPORTS",
+        quote: "supporting quote for merge audit",
+        quoteNormalized: "supporting quote for merge audit",
+        verifyState: "VERIFIED",
+      },
+    });
+    const anonVerification = await prisma.verificationEvent.create({
+      data: { edgeId: anonEdge.id, userId: anonUser.id, action: "VERIFIED" },
+    });
+    await prisma.idempotencyRecord.create({
+      data: {
+        key: "oauth-merge-replay-key",
+        userId: anonUser.id,
+        method: "POST",
+        path: "/api/v1/maps",
+        status: 201,
+        responseBody: "{}",
+        expiresAt: new Date(Date.now() + 60_000),
+      },
+    });
+
     const startResponse = await startSignIn();
     const state = cookieValue(startResponse.headers.get("set-cookie"), "claimatlas_oauth_state");
     expect(state).toBeTruthy();
@@ -163,6 +201,11 @@ d("Google OAuth registration upgrade", () => {
 
     const reassignedMap = await prisma.map.findUniqueOrThrow({ where: { id: anonMapId } });
     expect(reassignedMap.ownerId).toBe(registered.id);
+
+    expect(await prisma.verificationEvent.findUniqueOrThrow({ where: { id: anonVerification.id } }))
+      .toMatchObject({ userId: registered.id });
+    expect(await prisma.idempotencyRecord.findUniqueOrThrow({ where: { key: "oauth-merge-replay-key" } }))
+      .toMatchObject({ userId: registered.id });
 
     const { GET: sessionGet } = await import("../../src/app/api/v1/session/route");
     const sessionResponse = await sessionGet(
@@ -213,6 +256,37 @@ d("Google OAuth registration upgrade", () => {
     const signout = await signoutPost();
     expect(signout.status).toBe(302);
     expect(signout.headers.get("set-cookie") ?? "").toContain("Max-Age=0");
+  });
+
+  it("callback: rejects unverified email (F1 regression)", async () => {
+    startMockFetch();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url === GOOGLE_TOKEN_URL) {
+          return new Response(JSON.stringify({ access_token: "ya29.test-token" }), { status: 200 });
+        }
+        if (url === GOOGLE_USERINFO_URL) {
+          return new Response(
+            JSON.stringify({ email: "unverified@example.com", email_verified: false }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        throw new Error(`unexpected fetch: ${url}`);
+      }),
+    );
+    const startResponse = await startSignIn();
+    const state = cookieValue(startResponse.headers.get("set-cookie"), "claimatlas_oauth_state");
+    const { GET: callbackGet } = await import("../../src/app/api/auth/google/callback/route");
+    const callback = await callbackGet(
+      new Request(`http://localhost:3000/api/auth/google/callback?code=auth-code&state=${state}`, {
+        headers: { cookie: `claimatlas_oauth_state=${state}` },
+      }),
+    );
+    expect(callback.status).toBe(302);
+    expect(callback.headers.get("location")).toContain("not%20verified");
+    expect(await prisma.user.findUnique({ where: { email: "unverified@example.com" } })).toBeNull();
   });
 
   it("callback: token exchange failure redirects with honest error", async () => {
