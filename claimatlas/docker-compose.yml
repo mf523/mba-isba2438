@@ -5,6 +5,8 @@ services:
       POSTGRES_USER: claimatlas
       POSTGRES_PASSWORD: claimatlas
       POSTGRES_DB: claimatlas
+    ports:
+      - "5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -47,6 +49,7 @@ services:
     build:
       context: .
       target: worker
+    restart: unless-stopped
     environment:
       DATABASE_URL: postgresql://claimatlas:claimatlas@postgres:5432/claimatlas
       STORAGE_PATH: /data/uploads
@@ -72,6 +75,18 @@ services:
       interval: 5s
       timeout: 3s
       retries: 12
+
+  migrate-test:
+    build:
+      context: .
+      target: migrate-test
+    profiles: [test]
+    environment:
+      DATABASE_URL: postgresql://claimatlas:claimatlas@postgres-test:5432/claimatlas
+    depends_on:
+      postgres-test:
+        condition: service_healthy
+    restart: "no"
 
 volumes:
   pgdata:

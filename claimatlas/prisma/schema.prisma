@@ -58,36 +58,43 @@ enum VerifyAction {
 }
 
 model User {
-  id                 String              @id @default(cuid())
-  email              String?             @unique
-  plan               Plan                @default(FREE)
-  creditBalance      Int                 @default(0)
-  isAnonymous        Boolean             @default(false)
+  id                 String               @id @default(cuid())
+  email              String?              @unique
+  plan               Plan                 @default(FREE)
+  creditBalance      Int                  @default(0)
+  isAnonymous        Boolean              @default(false)
   mergedIntoUserId   String?
-  mergedInto         User?               @relation("UserMerge", fields: [mergedIntoUserId], references: [id])
-  mergedFrom         User[]              @relation("UserMerge")
+  mergedInto         User?                @relation("UserMerge", fields: [mergedIntoUserId], references: [id])
+  mergedFrom         User[]               @relation("UserMerge")
   maps               Map[]
+  papers             Paper[]
   creditEntries      CreditEntry[]
   verificationEvents VerificationEvent[]
-  createdAt          DateTime            @default(now())
+  createdAt          DateTime             @default(now())
 }
 
 model Paper {
-  id           String      @id @default(cuid())
-  source       PaperSource
-  arxivId      String?
-  title        String
-  fullText     String      @db.Text
-  storagePath  String?
-  parseStatus  ParseStatus @default(PENDING)
-  parseReason  String?
-  claims       Claim[]
-  edges        Edge[]      @relation("EdgeEvidence")
-  references   Paper[]     @relation("PaperReferences")
-  referencedBy Paper[]     @relation("PaperReferences")
+  id             String      @id @default(cuid())
+  source         PaperSource
+  arxivId        String?
+  ownerId        String?
+  owner          User?       @relation(fields: [ownerId], references: [id])
+  title          String
+  fullText       String      @db.Text
+  textNormalized String?     @db.Text
+  storagePath    String?
+  parseStatus    ParseStatus @default(PENDING)
+  parseReason    String?
+  extractionJobs ExtractionJob[]
+  claims         Claim[]
+  edges          Edge[]      @relation("EdgeEvidence")
+  references     Paper[]     @relation("PaperReferences")
+  referencedBy   Paper[]     @relation("PaperReferences")
 
   @@unique([source, arxivId])
   @@index([source, parseStatus])
+  @@index([ownerId, createdAt])
+  createdAt DateTime @default(now())
 }
 
 model Claim {
@@ -169,6 +176,22 @@ model CrawlJob {
 
   @@index([status])
   @@index([mapId])
+}
+
+model ExtractionJob {
+  id          String    @id @default(cuid())
+  paperId     String
+  paper       Paper     @relation(fields: [paperId], references: [id])
+  status      JobStatus @default(QUEUED)
+  claimedBy   String?
+  claimedAt   DateTime?
+  heartbeatAt DateTime?
+  error       String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([status])
+  @@index([paperId])
 }
 
 model CreditEntry {

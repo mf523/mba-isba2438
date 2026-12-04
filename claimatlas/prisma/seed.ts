@@ -1,5 +1,6 @@
 import { PrismaClient } from "../src/generated/prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
+import corpusManifest from "./corpus/manifest.json";
 
 const prisma = new PrismaClient({
   adapter: new PrismaPg({
@@ -10,6 +11,27 @@ const prisma = new PrismaClient({
 });
 
 const DEMO_EMAIL = "demo@claimatlas.local";
+const ATTENTION_ARXIV_ID = "1706.03762";
+const BERT_ARXIV_ID = "1810.04805";
+
+async function seedCorpus(): Promise<Map<string, string>> {
+  const ids = new Map<string, string>();
+  for (const paper of corpusManifest.papers) {
+    const row = await prisma.paper.upsert({
+      where: { source_arxivId: { source: "CORPUS", arxivId: paper.arxivId } },
+      update: { title: paper.title, fullText: paper.abstract, parseStatus: "OK" },
+      create: {
+        source: "CORPUS",
+        arxivId: paper.arxivId,
+        title: paper.title,
+        fullText: paper.abstract,
+        parseStatus: "OK",
+      },
+    });
+    ids.set(paper.arxivId, row.id);
+  }
+  return ids;
+}
 
 async function main(): Promise<void> {
   const owner = await prisma.user.upsert({
@@ -30,44 +52,26 @@ async function main(): Promise<void> {
     },
   });
 
-  const seedPaper = await prisma.paper.upsert({
-    where: { source_arxivId: { source: "CORPUS", arxivId: "1706.03762" } },
-    update: {},
-    create: {
-      source: "CORPUS",
-      arxivId: "1706.03762",
-      title: "Attention Is All You Need",
-      fullText:
-        "We propose a new simple network architecture, the Transformer, based solely on attention mechanisms, dispensing with recurrence and convolutions entirely.",
-      parseStatus: "OK",
-    },
-  });
+  const paperIds = await seedCorpus();
 
-  const bertPaper = await prisma.paper.upsert({
-    where: { source_arxivId: { source: "CORPUS", arxivId: "1810.04805" } },
-    update: {},
-    create: {
-      source: "CORPUS",
-      arxivId: "1810.04805",
-      title: "BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding",
-      fullText:
-        "We introduce a new language representation model, BERT, designed to pre-train deep bidirectional representations from unlabeled text.",
-      parseStatus: "OK",
-    },
-  });
+  const seedPaperId = paperIds.get(ATTENTION_ARXIV_ID);
+  const bertPaperId = paperIds.get(BERT_ARXIV_ID);
+  if (!seedPaperId || !bertPaperId) {
+    throw new Error("corpus seed did not produce the sample-map anchor papers");
+  }
 
   const existingMap = await prisma.map.findFirst({
     where: { ownerId: owner.id, title: "Sample map — attention mechanisms" },
   });
 
   if (existingMap) {
-    console.log("Sample map already present; seed skipped");
+    console.log(`Corpus seeded (${corpusManifest.papers.length} papers); sample map already present, seed skipped`);
     return;
   }
 
   const claim = await prisma.claim.create({
     data: {
-      paperId: seedPaper.id,
+      paperId: seedPaperId,
       text: "Self-attention alone, without recurrence or convolution, is sufficient for sequence transduction.",
       strengthScore: 92,
     },
@@ -76,7 +80,7 @@ async function main(): Promise<void> {
   await prisma.edge.create({
     data: {
       claimId: claim.id,
-      evidencePaperId: bertPaper.id,
+      evidencePaperId: bertPaperId,
       relation: "EXTENDS",
       confidence: 0.9,
       quote:
@@ -98,7 +102,7 @@ async function main(): Promise<void> {
   });
 
   console.log(
-    `Seeded demo user ${owner.email}, papers ${seedPaper.arxivId} + ${bertPaper.arxivId}, map ${map.id}`,
+    `Seeded demo user ${owner.email}, ${corpusManifest.papers.length}-paper corpus, map ${map.id}`,
   );
 }
 
