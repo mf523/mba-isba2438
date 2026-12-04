@@ -47,6 +47,11 @@
 - **Scope:** OIDC sign-in with Google (TDD §2: JWT-style signed session, no adapter tables) + **registration upgrade**: signed-in real user claims the device session — synthetic anonymous user's maps/papers/claims/credit ledger reassigned via `mergedIntoUserId`, synthetic row retained (TDD §2 D5). Registered users (`isAnonymous=false`) bypass the anonymous upload cap (NFR-9 message becomes true). Header sign-in/sign-out.
 - **Acceptance:** integration tests (callback happy path with mocked Google token+userinfo endpoints: user upserted, anon merged, session cookie honored by `requireUser`, cap bypass; tampered/expired session + state rejected); e2e: sign-in affordance renders; lint/typecheck/build green; devlog entry; README "Enable Google sign-in" with exact console steps.
 
+### WO-009 — Entitlements module: tier matrix + registered 5-paper hosted trial *(D2, FR-31/32; resolves PE F4 note)*
+- **Status:** CLAIMED 2026-12-04 — claimed-by: SE-hat session (this session)
+- **Scope:** `src/lib/entitlements/` as the single owner of the PRD §5.1 tier matrix: hosted extraction = paid tiers + registered FREE 5-paper trial (uploads only); anonymous & post-trial = WebLLM (mock stands in for WebLLM until the in-browser pipeline lands — interim, documented); corpus expansion = all tiers (unchanged). Trial consumption rows in `CreditEntry` (kind GRANT, NFR-4), charged on extraction success only. Orchestrator selects provider by paper-owner tier. Session route + header surface trial remaining.
+- **Acceptance:** unit matrix tests (all tiers × configured/unconfigured hosted); integration: anonymous extraction writes no GRANT row, registered user's 6th extraction is demoted to the WebLLM stand-in, PRO user never charged a GRANT; vitest + e2e + lint/typecheck/build green; devlog entry.
+
 ## DONE / REVIEW / CLOSED
 
 *(All queued WOs CLOSED — PE review 2026-12-03 (WO-001…006) and 2026-12-04 (WO-007, WO-008, pre-queue verdict) — verdicts + findings in [pe-review-2026-12-03.md](pe-review-2026-12-03.md); accepted-as-written follow-ups listed there: Claim.userId ownership, map-creation rate limit, SSE v2. `1cec5f9` predates this queue; treat as pre-queue work pending PE review.)*
