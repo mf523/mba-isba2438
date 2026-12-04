@@ -53,6 +53,33 @@ disk space is freed (see devlog session #6); the persistence claim under test
 is the `pgdata` volume, which behaves identically. Once images can be built,
 the same flow works with the full compose stack.
 
+## Enable Google sign-in
+
+Sign-in is optional — the app works anonymously (device cookie) with a 3
+uploads/hour cap. Registered users bypass the cap, and signing in merges the
+anonymous session's maps, papers, claims, and credit ledger into the real
+account.
+
+1. Open <https://console.cloud.google.com/apis/credentials> →
+   **Create credentials → OAuth client ID → Web application**.
+2. Add authorized redirect URI:
+   `http://localhost:3000/api/auth/google/callback`
+   (add one per port you serve on, e.g. `:3111` for the demo script).
+3. Copy the client ID and secret into `claimatlas/.env`:
+
+   ```sh
+   AUTH_GOOGLE_ID=xxxx.apps.googleusercontent.com
+   AUTH_GOOGLE_SECRET=GOCSPX-xxxx
+   ```
+
+4. Restart the dev server. The header's **Sign in with Google** button now
+   runs the real flow.
+
+Unconfigured installs return an honest `501 NOT_IMPLEMENTED` envelope instead
+of crashing. The session cookie is HMAC-signed with `AUTH_SECRET` (7-day
+expiry); no adapter tables — the anonymous `User` row is retained with
+`mergedIntoUserId` for audit (TDD §2, D5).
+
 ## Development
 
 ```sh

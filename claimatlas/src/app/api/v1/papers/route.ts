@@ -41,7 +41,7 @@ export async function POST(request: Request) {
     }
     const user = await getOrCreateAnonymousUser(deviceId);
 
-    if ((await uploadsInLastHour(user.id)) >= ANON_UPLOAD_LIMIT_PER_HOUR) {
+    if (user.isAnonymous && (await uploadsInLastHour(user.id)) >= ANON_UPLOAD_LIMIT_PER_HOUR) {
       throw new ApiError(
         "FORBIDDEN",
         `anonymous upload limit reached (${ANON_UPLOAD_LIMIT_PER_HOUR}/hour) — register to continue`,

@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { api } from "@/lib/client";
+import AuthErrorNote from "@/components/AuthErrorNote";
 
 interface MapRow {
   id: string;
@@ -27,6 +28,8 @@ export default function WorkspacePage() {
           <p className="tagline">Turn one paper into a verifiable map of supporting and contradicting evidence.</p>
         </div>
       </header>
+
+      <AuthErrorNote />
 
       <div className="actions">
         <Link className="btn primary" href="/upload">Upload a paper (W1)</Link>

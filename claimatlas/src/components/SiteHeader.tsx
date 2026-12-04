@@ -1,0 +1,41 @@
+import { cookies } from "next/headers";
+import { getPrisma } from "@/lib/identity";
+import { sessionUserIdFrom } from "@/lib/identity";
+
+export default async function SiteHeader() {
+  let email: string | null = null;
+  try {
+    const jar = await cookies();
+    const token = jar.get("claimatlas_session")?.value;
+    if (token) {
+      const request = new Request("http://local", { headers: { cookie: `claimatlas_session=${token}` } });
+      const userId = sessionUserIdFrom(request);
+      if (userId) {
+        const user = await getPrisma().user.findUnique({ where: { id: userId } });
+        if (user && !user.isAnonymous) email = user.email;
+      }
+    }
+  } catch {
+    email = null;
+  }
+  return (
+    <header className="site-header">
+      <span className="muted">
+        {email ? (
+          <>
+            Signed in as {email}
+          </>
+        ) : (
+          <>Anonymous mode — uploads are capped at 3/hour.</>
+        )}
+      </span>
+      {email ? (
+        <form action="/api/auth/signout" method="post">
+          <button type="submit" className="btn small">Sign out</button>
+        </form>
+      ) : (
+        <a className="btn small primary" href="/api/auth/google/start">Sign in with Google</a>
+      )}
+    </header>
+  );
+}
