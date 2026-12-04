@@ -35,6 +35,9 @@ export async function GET(request: Request) {
     if (!profile.email) {
       return fail("Google account did not share an email address");
     }
+    if (profile.email_verified !== true) {
+      return fail("Google account email is not verified — verify it at accounts.google.com and retry");
+    }
     const realUser = await getOrCreateRegisteredUser(profile.email);
     const deviceId = deviceIdFrom(request);
     if (deviceId) {

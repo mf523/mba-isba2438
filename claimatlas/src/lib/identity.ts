@@ -130,6 +130,14 @@ export async function mergeAnonymousUser(anonUserId: string, realUserId: string)
     prisma.paper.updateMany({ data: { ownerId: realUserId }, where: { ownerId: anonUserId } }),
     prisma.claim.updateMany({ data: { userId: realUserId }, where: { userId: anonUserId } }),
     prisma.creditEntry.updateMany({ data: { userId: realUserId }, where: { userId: anonUserId } }),
+    prisma.verificationEvent.updateMany({
+      data: { userId: realUserId },
+      where: { userId: anonUserId },
+    }),
+    prisma.idempotencyRecord.updateMany({
+      data: { userId: realUserId },
+      where: { userId: anonUserId },
+    }),
     prisma.user.update({
       where: { id: anonUserId },
       data: { mergedIntoUserId: realUserId },
