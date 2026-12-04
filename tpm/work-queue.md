@@ -10,13 +10,13 @@
 ## OPEN work orders
 
 ### WO-001 — P1 remainder: corpus seed + provider contract test
-- **Status:** CLAIMED 2026-12-03 · **Claimed-by:** SE-hat session (Viber) · **Session ref:** devlog session #3 · **Branch:** `feat/m0.4-wo001`
-- **Assignee:** SE-hat session · **Increment:** M0.4 (TDD §13) · **Blocked by:** **none — claimed.** PE review done; F1/F5/F3a/F4 fixed; F2 evidence: PR #1 (https://github.com/mf523/mba-isba2438/pull/1) merged to main as `e12131a` (CI green). Devlog session #2 has two minor findings to fold in here (test-profile migrate step, `TEST_DATABASE_URL` vs `prisma.config.ts`)
+- **Status:** DONE 2026-12-03 — PR #2 merged to main as `ce2222b` (CI green). **REVIEW (PE gate):** satisfied in-session (PE = SE same day; verification in devlog session #3) — formal CLOSED pending TPM daily verify.
+- **Assignee:** SE-hat session · **Increment:** M0.4 (TDD §13) · **Delivered:** 20-paper arXiv corpus (manifest + ATTRIBUTION, abstract-level text per D3/NFR-6) · ExtractionProvider interface + Zod schemas + MockProvider + HostedOllamaProvider (T1 repair, T4 env-pinned model) · contract test (TDD §11 parity gate, corpus fixtures; hosted leg skips w/o key) · compose migrate-test one-shot. **Acceptance:** clean `compose up` → 20 papers queryable ✓; `npm test` green incl. contract test (unit 10/10, 1 hosted skip) ✓; devlog session #3 ✓
 - **Scope:** expand seed from 2-paper sample map to 20-paper arXiv corpus (TDD §10: real metadata+text, licensed, attribution); `HostedOllamaProvider` + `MockProvider` contract test with fixture papers (TDD §11 provider-parity gate)
 - **Acceptance:** `docker compose up` on clean machine → seeded 20-paper corpus queryable via Prisma; `npm run test` green incl. contract test with MockProvider; devlog entry per §4
 
 ### WO-002 — P1: upload → parse → extract (honest failure states)
-- **Assignee:** SE-hat session · **Increment:** M1.2 first half · **Blocked by:** WO-001
+- **Assignee:** SE-hat session · **Increment:** M1.2 first half · **Blocked by:** ~~WO-001~~ **none — WO-001 merged (`ce2222b`); WO-002 is next in line**
 - **Scope:** `POST /papers` multipart upload (≤50 MB validation, FR-2), `unpdf` parse + `textNormalized` (TDD §7.1), extraction enqueue via job claimer (D9), `parseStatus=FAILED` with user-visible reason (FR-8), anonymous rate limits (NFR-9)
 - **Acceptance:** route integration tests (400/413/422 envelope per §6); upload of a real arXiv PDF produces Paper + normalized text; failure path test green; devlog entry
 
