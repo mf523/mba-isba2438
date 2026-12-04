@@ -52,7 +52,7 @@
 | API endpoints | 🔴 | P2 | P2 |
 | README | 🟡 | P3 | P3 |
 | Architecture + ER diagrams | 🔴 | P1 v1 | P3 (from code) |
-| Demo recording | 🔴 | P3 | P3 |
+| Demo recording | 🟡 | draft Dec 4 (clean clone, gate-first — PM evening ratification) | P3 re-record only on UX change |
 | Viber devlog evidence | 🟢 | continuous | P3 (curated) |
 
 ## 5. Quality gates (uniform)

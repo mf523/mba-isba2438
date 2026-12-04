@@ -1,6 +1,7 @@
 # PM Review v3 — Delta: queue drained, gates now lead
 
 **Role:** [PM] · **Date:** Dec 3, 2026, 20:30 (day 1, evening) · **Method:** RACI, evidence = `main` through `42e6b9b`. **Extends** the 13-row ratification sheet + PE findings F1–F5 — no new register. Supersedes v1/v2 statuses where they overlap.
+**G-1–G-5 dispositions ratified same evening** → [decisions-ratified-2026-12-03-evening.md](decisions-ratified-2026-12-03-evening.md): gate-first, 25 invites tonight, clean-clone folded into recording, adr-001 to file, recording pulled to Dec 4.
 
 ---
 

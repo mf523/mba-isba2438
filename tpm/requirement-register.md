@@ -23,16 +23,16 @@
 
 | Req | Status | Evidence | Gap → mitigation (due) |
 |---|---|---|---|
-| 3.1 UI: identifiable actions, navigation, feedback | 🔴 | default `page.tsx` only | WO-004 W1+W2 UI (Dec 11) |
+| 3.1 UI: identifiable actions, navigation, feedback | 🟡 | W1+W2 UI on trunk (WO-004, PR #8); PE gate pending | PE gate Dec 4 AM; D2 link WO-007 |
 | 3.2a ≥3 meaningfully related models | ✅ | 9 models, FK relations, every relation used | — |
 | 3.2b migrations + usable seed | ✅ | 20-paper arXiv corpus + sample map seeded (WO-001, PR #2); migration ✓ | — |
 | 3.3a CRUD via API | 🟢 | full CRUD + GET /maps/[id] on trunk (WO-003, PR #6); PE verify pending | — |
 | 3.3b UI never touches PG directly | ✅(by construction) | server-only route handlers; client has no PG access | keep enforced in review |
 | 3.3c validation + proper responses | 🟡 | Zod + envelope + status-map tests ✅; no endpoints use them yet | WO-003 (Dec 9) |
-| 3.4a ≥2 meaningful workflows | 🔴 | none | WO-004 (Dec 11) |
+| 3.4a ≥2 meaningful workflows | 🟡 | W1 upload→map + W2 claim-first built (Playwright e2e in CI); PE gate pending | PE gate Dec 4 AM |
 | 3.4b UI→API→Prisma→PG communication | 🟡 | chain exists for health only | WO-004 |
 | 3.4c related-data retrieval across models | 🟡 | integration test "related-data consistency" ✓; no UI rendering yet | WO-004 |
-| 3.5 persistence across restart + demo | 🟡 | pgdata volume ✓; stack verified; no restart demo | WO-005 (Dec 11) |
+| 3.5 persistence across restart + demo | 🟡 | restart demo script merged (WO-005, PR #11); twice-green evidence at PE gate | PE gate Dec 4 AM; recording Dec 4 |
 | 3.6 invalid input → meaningful feedback, no bad records | 🟡 | envelope + validation tests + unique-rejection test ✓ | wire into all endpoints (WO-003) |
 
 ## design_arch.md — A:[PE]
@@ -61,7 +61,7 @@
 | DL-2 | Upload a PDF → extracted claims appear (honest failures) | 🟡 | API complete (WO-002, PR #4); user-visible flow lands with WO-004 | upload flow demo via API; UI demo pending |
 | DL-3 | Map canvas + edge inspector (quote+page) + verify/reject + CRUD-backed | 🔴 | WO-003/004 | interactive workflow W1 |
 | DL-4 | W2 claim-first map + persistence across restart | 🔴 | WO-004/005 | workflow W2 + restart demo |
-| DL-5 | Exports + final demo recording | 🔴 | P3 (M6–M9) | recording artifact |
+| DL-5 | Exports + final demo recording | 🟡 | markdown export on trunk (WO-004); **draft recording pulled forward to Dec 4** (clean clone, gate-first — PM evening ratification); re-record at P3 only on UX change | recording artifact |
 | — | CI + test suite (process infrastructure, grader sees badge/logs) | 🟢 | inc 3 (`38ab889`) | repo CI history |
 
 **Rule (§3 addendum): every work order names its DL target; an increment that ships no DL step is process work and is labeled as such.** Landed today: 3 increments → **1 of 6 demoable deliverables** (DL-0). Seed data exists but is grader-invisible until DL-1 renders it — that's why WO-001's remainder is the critical unblock.
