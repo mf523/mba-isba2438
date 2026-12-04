@@ -24,3 +24,16 @@ claim attached as a map claim, and the anonymous device identity all
 survive a full `docker compose down` (containers removed, named volume
 pgdata kept) and are served again after `docker compose up -d postgres`
 under the same device cookie.
+
+--- live PE run (post-PE-review, PR #15 code) ---
+[demo] starting postgres (compose, named volume pgdata)
+[demo] starting web server on :3111
+[demo] created map cmx8iuvlu00018qp6gg1fbbvd with 1 user-authored claim
+[demo] docker compose down (keeping volume pgdata)
+[demo] docker compose up -d postgres (same pgdata volume)
+[demo] map, claim, and device identity all intact after restart
+[demo] PASS — pe-live: records survived docker compose down/up (volume pgdata)
+[demo] PASS — pe-live-2: records survived docker compose down/up (volume pgdata)
+
+Note: script now preflights the Next.js dev-server lock (Next 16 allows one
+dev server per project dir) and fails fast with the pid to kill.
