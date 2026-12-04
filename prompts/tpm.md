@@ -39,3 +39,4 @@
 - why those PE and PM owned requirements calibration are unhealthy?
 - i think PM has unblocked the team, why still unhealthy?
 - do a retro with team.
+- your report format is not consistent, are you aware of this?
