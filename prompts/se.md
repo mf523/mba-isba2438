@@ -12,3 +12,4 @@
 - as PE, give me the results, don't just comment
 - as PE, i need your plan for a quick, lightweight, troubleshooting process, we have been blocked here for more than 2 hrs on colima.
 - as PE, you complete a job and show the result.
+- as PE, do you know, you are blocking the team work?

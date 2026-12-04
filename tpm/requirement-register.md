@@ -1,7 +1,8 @@
 # Requirement Register — living gap register (all 5 course_requirement docs)
 
 **Instrument owner:** [TPM] · statuses flip at each daily refresh against evidence (commits, CI, runs) · mitigation refs = [audit](course-requirements-audit.md) M1–M9 · A-hat per RACI §1.1.
-**Last sync:** 15:47 Dec 3 · **`feat/m0.3-tests-license-envelope` merged → `main` at `d56d6c8` (skeleton+tests+license on trunk)** · `docs/tpm` = main + 2 TPM commits (local, push pending)
+**Last sync:** 17:30 Dec 3 · **fix pass + CI-green evidence merged to `main` (`e12131a`)** — trunk carries skeleton, tests, license, envelope, PE fixes · WO-001 UNBLOCKED · `docs/tpm` ahead of main by 5 (push pending — PM-G6)
+**Cross-map:** PE review gaps [G1–G11](../pe/review-2026-12-03-raci.md) ≡ audit M1–M9: G1≈M1 ✅ · G2=M2 ✅ · G3/G4≈M4 · G5≈M6 · G6≈M3 · G7≈M7 · G8≈M8 · G9=devlog standard ✅ (§4) · G10=interviews · G11=new (fake-job E2E, WO-002 scope)
 
 ## tech_arch.md — A:[PE]
 
@@ -14,7 +15,7 @@
 | Prisma | ✅ | 7.10.1, adapter-pg, 9 models, migration | — |
 | PostgreSQL | ✅ | PG16 in compose, pgdata volume | — |
 | Docker | ✅ | Dockerfile + compose, verified E2E on Colima | — |
-| Git + GitHub | ✅ | public repo, feat branch pushed, PR flow live | verify CI green on PR (Dec 4) |
+| Git + GitHub | 🟢 | public repo, PR flow + PE-review loop operating (fix pass `8382b84`), CI green verified (PR #1) | merge fix pass to main (Dec 4) |
 | Viber agent | ✅ | devlog, prompts/, work queue | — |
 | Coherent integration | 🟡 | worker skeleton claims jobs; extraction not wired | WO-002 → WO-004 (Dec 8–11) |
 

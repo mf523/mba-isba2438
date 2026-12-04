@@ -10,9 +10,9 @@
 
 ## OPEN work orders
 
-### WO-001 🔴 — P1 remainder: corpus seed + provider contract test → **DL-1** (visible sample map)
-- **Assignee:** SE-hat session · **Increment:** M0.4 (TDD §13) · **Blocked by:** PE review of `1cec5f9` (unpushed)
-- **Scope:** expand seed from 2-paper sample map to 20-paper arXiv corpus (TDD §10: real metadata+text, licensed, attribution); `HostedOllamaProvider` + `MockProvider` contract test with fixture papers (TDD §11 provider-parity gate)
+### WO-001 🟡 — P1 remainder: corpus seed + provider contract test → **DL-1** (visible sample map)
+- **Assignee:** SE-hat session · **Increment:** M0.4 (TDD §13) · **Status: CLAIMED** — SE session on `feat/m0.4-wo001` (claim commit `9a5e441`); awaiting PR + devlog
+- **Scope:** expand seed from 2-paper sample map to 20-paper arXiv corpus (TDD §10: real metadata+text, licensed, attribution); `HostedOllamaProvider` + `MockProvider` contract test with fixture papers (TDD §11 provider-parity gate) — **keep real unit tests flowing into `tests/unit/`** (PM-G7: `--passWithNoTests` must stay honest)
 - **Acceptance:** `docker compose up` on clean machine → seeded 20-paper corpus queryable via Prisma; `npm run test` green incl. contract test with MockProvider; devlog entry per §4
 
 ### WO-002 🔴 — P1: upload → parse → extract (honest failure states) → **DL-2**
