@@ -29,3 +29,6 @@ CMD ["./node_modules/.bin/tsx", "src/worker.ts"]
 
 FROM worker AS migrate
 CMD ["sh", "-c", "./node_modules/.bin/prisma migrate deploy && ./node_modules/.bin/tsx prisma/seed.ts"]
+
+FROM deps AS migrate-test
+CMD ["./node_modules/.bin/prisma", "migrate", "deploy"]

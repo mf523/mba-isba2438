@@ -74,6 +74,18 @@ services:
       timeout: 3s
       retries: 12
 
+  migrate-test:
+    build:
+      context: .
+      target: migrate-test
+    profiles: [test]
+    environment:
+      DATABASE_URL: postgresql://claimatlas:claimatlas@postgres-test:5432/claimatlas
+    depends_on:
+      postgres-test:
+        condition: service_healthy
+    restart: "no"
+
 volumes:
   pgdata:
   uploads:
