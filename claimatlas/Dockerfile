@@ -25,7 +25,7 @@ WORKDIR /app
 COPY prisma.config.ts tsconfig.json next.config.ts ./
 COPY src ./src
 ENV NODE_ENV=production
-CMD ["npx", "tsx", "src/worker.ts"]
+CMD ["./node_modules/.bin/tsx", "src/worker.ts"]
 
 FROM worker AS migrate
-CMD ["sh", "-c", "npx prisma migrate deploy && npx tsx prisma/seed.ts"]
+CMD ["sh", "-c", "./node_modules/.bin/prisma migrate deploy && ./node_modules/.bin/tsx prisma/seed.ts"]

@@ -21,9 +21,13 @@ export async function claimNextJob(
   return claimed.count === 1 ? candidate.id : null;
 }
 
-export async function heartbeat(jobId: string, client: PrismaClient = getPrisma()): Promise<void> {
+export async function heartbeat(
+  jobId: string,
+  workerId: string,
+  client: PrismaClient = getPrisma(),
+): Promise<void> {
   await client.crawlJob.updateMany({
-    where: { id: jobId, status: "RUNNING" },
+    where: { id: jobId, status: "RUNNING", claimedBy: workerId },
     data: { heartbeatAt: new Date() },
   });
 }
@@ -42,11 +46,12 @@ export async function requeueStaleJobs(
 
 export async function failJob(
   jobId: string,
+  workerId: string,
   error: string,
   client: PrismaClient = getPrisma(),
 ): Promise<void> {
   await client.crawlJob.updateMany({
-    where: { id: jobId, status: "RUNNING" },
+    where: { id: jobId, status: "RUNNING", claimedBy: workerId },
     data: { status: "FAILED", error },
   });
 }
