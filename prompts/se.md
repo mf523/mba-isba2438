@@ -13,3 +13,6 @@
 - as PE, i need your plan for a quick, lightweight, troubleshooting process, we have been blocked here for more than 2 hrs on colima.
 - as PE, you complete a job and show the result.
 - as PE, do you know, you are blocking the team work?
+- as PE, you need to run the demo, so that PM can validate the functions implemented.
+- the UI that I see is different than the design, any clue why is that?
+- but, on the ratification of WO-004, don't you need UI, how can you accept it without seeing it?

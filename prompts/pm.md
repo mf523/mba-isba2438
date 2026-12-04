@@ -13,3 +13,6 @@
 - as a senior product manager, propose 3 product names for this initiative
 - follow the RACI model, take PM role, on course_requirement side, review the project, find out gaps and make mitigation plan.
 - as PM, do you know, you are blocking the team work?
+- as PM, you need to tell me what exactly I need to ratify and what's the consequences after that.
+- but that's all PE/TPM things, where are those that you as PM is waiting for my ratifications?
+- so, we need to see the demo and confirm the implementation satisfiying the requirements, right?

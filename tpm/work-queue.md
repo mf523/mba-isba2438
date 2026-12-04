@@ -1,44 +1,46 @@
 # Work Queue — TPM → Engineer handoff
 
-**The contract:** this file is the **only** channel by which meeting conclusions/todos reach the engineer (SE-hat session). TPM writes work orders here at meeting close; the engineer session **starts every session by reading this file**, and reports back via its **PR description + devlog** — TPM flips queue statuses when PRs merge. Nothing travels through chat memory or any session's "role-playing" — the repo is the message.
+**The contract:** this file is the **only** channel by which meeting conclusions/todos reach the engineer (SE-hat session). TPM writes work orders (scope + acceptance) here; the engineer **starts every session by reading this file**, claims by branch + commit, and reports via **PR + devlog**. Status-line flips may be done by SE or TPM; **scope text is single-writer [TPM]**. Nothing travels through chat memory — the repo is the message.
 **Workspace (§9 schema):** SE session works in the `../mba-isba2438-se` worktree on `feat/wo-<id>-<slug>` branches; TPM session works in `mba-isba2438/` on `docs/tpm`. Never switch another role's branch.
 
-**Statuses:** `OPEN` → `CLAIMED` (engineer edits: claimed-by, session ref) → `DONE` (+PR link) → `REVIEW` (PE gate) → `CLOSED` (TPM verifies at next daily).
-**Rules:** one engineer session active per increment (claim = lock) · an order without acceptance criteria is invalid — TPM must fix, not the engineer guess.
+**Statuses:** `OPEN` → `CLAIMED` → `DONE` (+PR) → `REVIEW` (PE gate) → `CLOSED` (TPM verifies at next daily).
+**Rules:** one engineer session per work order (claim = lock) · an order without acceptance criteria is invalid · **every order names its DL target** (demo ledger, requirement-register).
 
 ---
 
 ## OPEN work orders
 
-### WO-001 🟡 — P1 remainder: corpus seed + provider contract test → **DL-1** (visible sample map)
-- **Assignee:** SE-hat session · **Increment:** M0.4 (TDD §13) · **Status: CLAIMED** — SE session on `feat/m0.4-wo001` (claim commit `9a5e441`); awaiting PR + devlog
-- **Scope:** expand seed from 2-paper sample map to 20-paper arXiv corpus (TDD §10: real metadata+text, licensed, attribution); `HostedOllamaProvider` + `MockProvider` contract test with fixture papers (TDD §11 provider-parity gate) — **keep real unit tests flowing into `tests/unit/`** (PM-G7: `--passWithNoTests` must stay honest)
-- **Acceptance:** `docker compose up` on clean machine → seeded 20-paper corpus queryable via Prisma; `npm run test` green incl. contract test with MockProvider; devlog entry per §4
+### WO-006 🔴 — static map render: `GET /maps/:id` visible page → **DL-1** *(PE G4 thin slice — TOP PRIORITY)*
+- **Assignee:** SE-hat session · **Increment:** closes P1 exit · **Unblocked:** WO-001 corpus + sample map are on `main`
+- **Scope:** `GET /maps/:id` route handler (single Prisma query: Map → MapClaims → Claims → Edges → evidence Papers — func 3.4 related-data retrieval) + server-rendered page showing claim nodes, evidence edges with quote + page, confidence styling; home page links the sample map (PM R-2)
+- **Acceptance:** visit `/maps/<seeded-id>` at :3000 → real quotes from the 20-paper corpus visible; integration test for the route; devlog entry
 
-### WO-002 🔴 — P1: upload → parse → extract (honest failure states) → **DL-2**
-- **Assignee:** SE-hat session · **Increment:** M1.2 first half · **Blocked by:** WO-001
-- **Scope:** `POST /papers` multipart upload (≤50 MB validation, FR-2), `unpdf` parse + `textNormalized` (TDD §7.1), extraction enqueue via job claimer (D9), `parseStatus=FAILED` with user-visible reason (FR-8), anonymous rate limits (NFR-9)
+### WO-002 🔴 — upload → parse → extract (honest failure states) → **DL-2**
+- **Assignee:** SE-hat session · **Increment:** M1.2 first half · **Unblocked** (WO-001 merged)
+- **Scope:** `POST /papers` multipart upload (≤50 MB validation, FR-2), `unpdf` parse + `textNormalized` (TDD §7.1), extraction enqueue via job claimer (D9), `parseStatus=FAILED` with user-visible reason (FR-8), anonymous rate limits (NFR-9); fake-job E2E for enqueue→claim→DONE path (PE G11)
 - **Acceptance:** route integration tests (400/413/422 envelope per §6); upload of a real arXiv PDF produces Paper + normalized text; failure path test green; devlog entry
 
 ### WO-003 🔴 — CRUD API surface + validation envelope *(audit M3)* → **DL-3 backend**
 - **Assignee:** SE-hat session · **Increment:** covers func 3.3/3.6 · **Blocked by:** WO-002
-- **Scope:** TDD §6 routes with real handlers — papers GET/DELETE, maps full CRUD (+MapClaim), claims U/D, edges GET/PATCH-verify, billing stubs (plan field + simulated top-up only, per ROADMAP §2 cut); Zod validation + uniform error envelope `{error:{code,message,fieldErrors?}}` with 400/401/402/403/404/409/422; cursor pagination on lists; `Idempotency-Key` on mutations
-- **Acceptance:** route integration tests per TDD §11 (incl. ledger concurrency, idempotent PATCH); `GET /maps/:id` single-query multi-model retrieval (func 3.4); devlog entry
+- **Scope:** TDD §6 routes with real handlers — papers GET/DELETE, maps full CRUD (+MapClaim), claims U/D, edges GET/PATCH-verify, billing stubs (plan field + simulated top-up only, per ROADMAP §2 cut); Zod validation + uniform error envelope with 400/401/402/403/404/409/422; cursor pagination on lists; `Idempotency-Key` on mutations
+- **Acceptance:** route integration tests per TDD §11 (incl. ledger concurrency, idempotent PATCH); devlog entry
 
 ### WO-004 🔴 — Workflows W1+W2 UI *(audit M4 — the graded core)* → **DL-3 + DL-4**
 - **Assignee:** SE-hat session · **Increment:** covers func 3.1/3.4 · **Blocked by:** WO-003
-- **Scope:** W1 upload→extract→claim-pick→corpus expansion→SSE-less progress→canvas map→inspector→verify/reject→export Markdown; W2 claim-first map (user-authored Claim root, prune, promote-from-tray); client canvas per D4 minus SSE (poll-based fallback acceptable v1, flagged in PR)
-- **Acceptance:** Playwright W1 + W2 + one failure path green (TDD §11); UI reachable at :3000 without console errors; devlog entry
+- **Scope:** W1 upload→extract→claim-pick→corpus expansion→progress→canvas map→inspector→verify/reject→export Markdown; W2 claim-first map (user-authored Claim root, prune, promote-from-tray); poll-based progress acceptable v1 (flag in PR)
+- **Acceptance:** Playwright W1 + W2 + one failure path green (TDD §11); **inspector renders a real quote + page from the corpus** (PM R-1); UI reachable at :3000 without console errors; devlog entry
 
 ### WO-005 🔴 — Persistence restart demo *(audit M5)* → **DL-4**
 - **Assignee:** SE-hat session · **Increment:** covers func 3.5 · **Blocked by:** WO-003
-- **Scope:** scripted demo: create map → `docker compose down` (keep volume) → `up` → records intact; captured as asciinema/script + README section
+- **Scope:** scripted demo: create map → `docker compose down` (keep volume) → `up` → records intact; captured as script/asciinema + README section
 - **Acceptance:** demo script runs green twice consecutively; README updated; devlog entry
 
-## DONE / REVIEW / CLOSED
+## DONE / CLOSED
 
-*(none yet — `1cec5f9` predates this queue; treat as pre-queue work pending PE review)*
+| WO | 🚦 | Evidence |
+|---|---|---|
+| WO-001 | 🟢 | PR #2 → `main` (`ce2222b`/`35a3569`): 20-paper corpus seed + provider contract test; devlog session #3 |
 
 ---
 
-**Queue maintained by [TPM] · last sync: Run 7, 2026-12-03**
+**Queue maintained by [TPM] (scope) · last sync: Run 30, 2026-12-03**
