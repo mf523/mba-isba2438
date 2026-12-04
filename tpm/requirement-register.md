@@ -1,7 +1,7 @@
 # Requirement Register — living gap register (all 5 course_requirement docs)
 
 **Instrument owner:** [TPM] · statuses flip at each daily refresh against evidence (commits, CI, runs) · mitigation refs = [audit](course-requirements-audit.md) M1–M9 · A-hat per RACI §1.1.
-**Last sync:** 18:20 Dec 3 · **WO-002 DONE: PR #4 merged (`280ca37`/`96f701b`) — POST /papers + extraction pipeline (mock+hosted providers, normalize, ratelimit, D9 enqueue) on trunk** · **DL-2 = 🟡 (API complete, UI demo pending WO-004)** · WO-003 UNBLOCKED · WO-006 (DL-1 render) still top priority
+**Last sync:** 18:45 Dec 3 · **WO-003 DONE: PR #6 merged (`af1050a`) — full CRUD API + GET /maps/[id] related-data + idempotency/pagination + 197-line integration suite on trunk** · func 3.3a → 🟢 (API complete), 3.6 → 🟡 (PE verify pending), 3.4c API half → done · **WO-004/005 UNBLOCKED · WO-006 (DL-1 render) still UNCLAIMED — tripwire Dec 4 noon**
 **Cross-map:** PE review gaps [G1–G11](../pe/review-2026-12-03-raci.md) ≡ audit M1–M9: G1≈M1 ✅ · G2=M2 ✅ · G3/G4≈M4 · G5≈M6 · G6≈M3 · G7≈M7 · G8≈M8 · G9=devlog standard ✅ (§4) · G10=interviews · G11=new (fake-job E2E, WO-002 scope)
 
 ## tech_arch.md — A:[PE]
@@ -26,7 +26,7 @@
 | 3.1 UI: identifiable actions, navigation, feedback | 🔴 | default `page.tsx` only | WO-004 W1+W2 UI (Dec 11) |
 | 3.2a ≥3 meaningfully related models | ✅ | 9 models, FK relations, every relation used | — |
 | 3.2b migrations + usable seed | ✅ | 20-paper arXiv corpus + sample map seeded (WO-001, PR #2); migration ✓ | — |
-| 3.3a CRUD via API | 🟡 | `POST /papers` shipped (WO-002); remaining routes in WO-003 | WO-003 (Dec 9) |
+| 3.3a CRUD via API | 🟢 | full CRUD + GET /maps/[id] on trunk (WO-003, PR #6); PE verify pending | — |
 | 3.3b UI never touches PG directly | ✅(by construction) | server-only route handlers; client has no PG access | keep enforced in review |
 | 3.3c validation + proper responses | 🟡 | Zod + envelope + status-map tests ✅; no endpoints use them yet | WO-003 (Dec 9) |
 | 3.4a ≥2 meaningful workflows | 🔴 | none | WO-004 (Dec 11) |
