@@ -1,10 +1,29 @@
 import { getPrisma } from "@/lib/prisma";
-import { deviceIdFrom, deviceCookie, getOrCreateAnonymousUser } from "@/lib/identity";
+import { deviceIdFrom, deviceCookie, getOrCreateAnonymousUser, requireUser } from "@/lib/identity";
 import { ANON_UPLOAD_LIMIT_PER_HOUR, uploadsInLastHour } from "@/lib/ratelimit";
 import { normalizeText, isParseable } from "@/lib/parse/normalize";
 import { ApiError, handleApiError } from "@/lib/http/errors";
+import { cursorParams, pageResponse } from "@/lib/pagination";
 
 const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
+
+export async function GET(request: Request) {
+  try {
+    await requireUser(request);
+    const { cursor, limit } = cursorParams(request);
+    const prisma = getPrisma();
+    const papers = await prisma.paper.findMany({
+      where: { parseStatus: "OK" },
+      orderBy: { id: "asc" },
+      take: limit,
+      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+      select: { id: true, arxivId: true, title: true, source: true, parseStatus: true, createdAt: true },
+    });
+    return Response.json(pageResponse(papers, limit));
+  } catch (error) {
+    return handleApiError(error);
+  }
+}
 
 async function extractPdfText(file: File): Promise<string> {
   const { extractText, getDocumentProxy } = await import("unpdf");
