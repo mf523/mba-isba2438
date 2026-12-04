@@ -1,3 +1,8 @@
+import {
+  claimNextExtractionJob,
+  failExtractionJob,
+  requeueStaleExtractionJobs,
+} from "./lib/jobs/extraction-claimer";
 import { claimNextJob, failJob, requeueStaleJobs } from "./lib/jobs/claimer";
 
 const POLL_INTERVAL_MS = 5_000;
@@ -21,14 +26,28 @@ async function main(): Promise<void> {
     try {
       const requeued = await requeueStaleJobs();
       if (requeued > 0) {
-        console.log(`[${workerId}] requeued ${requeued} stale job(s)`);
+        console.log(`[${workerId}] requeued ${requeued} stale crawl job(s)`);
+      }
+      const requeuedExtraction = await requeueStaleExtractionJobs(60_000);
+      if (requeuedExtraction > 0) {
+        console.log(`[${workerId}] requeued ${requeuedExtraction} stale extraction job(s)`);
       }
 
-      const jobId = await claimNextJob(workerId);
-      if (jobId) {
-        console.log(`[${workerId}] claimed job ${jobId}`);
-        await failJob(jobId, workerId, "no handler registered in M0 skeleton (extraction orchestrator lands M0.5)");
-        console.log(`[${workerId}] job ${jobId} marked FAILED: no handler`);
+      const crawlJobId = await claimNextJob(workerId);
+      if (crawlJobId) {
+        console.log(`[${workerId}] claimed crawl job ${crawlJobId}`);
+        await failJob(crawlJobId, workerId, "no handler registered in M0 skeleton (crawl orchestrator lands M1)");
+        continue;
+      }
+
+      const extractionJobId = await claimNextExtractionJob(workerId);
+      if (extractionJobId) {
+        console.log(`[${workerId}] claimed extraction job ${extractionJobId}`);
+        await failExtractionJob(
+          extractionJobId,
+          workerId,
+          "no handler registered in M1.2 (extraction orchestrator lands M1.2b)",
+        );
         continue;
       }
 

@@ -5,6 +5,8 @@ services:
       POSTGRES_USER: claimatlas
       POSTGRES_PASSWORD: claimatlas
       POSTGRES_DB: claimatlas
+    ports:
+      - "5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
