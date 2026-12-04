@@ -6,10 +6,14 @@ type Params = { params: Promise<{ id: string }> };
 
 export async function GET(request: Request, { params }: Params) {
   try {
-    await requireUser(request);
+    const user = await requireUser(request);
     const { id } = await params;
     const edge = await getPrisma().edge.findFirst({
-      where: { id, deletedAt: null },
+      where: {
+        id,
+        deletedAt: null,
+        claim: { mapClaims: { some: { map: { ownerId: user.id } } } },
+      },
       include: {
         claim: { select: { id: true, text: true } },
         evidencePaper: { select: { id: true, arxivId: true, title: true } },

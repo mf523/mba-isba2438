@@ -40,7 +40,7 @@ export async function POST(request: Request, { params }: Params) {
     const map = await prisma.map.findFirst({ where: { id, ownerId: user.id }, select: { id: true } });
     if (!map) throw new ApiError("NOT_FOUND", "map not found");
 
-    return withIdempotency(request, user.id, async () => {
+    return await withIdempotency(request, user.id, async () => {
       const claims = await prisma.claim.findMany({
         where: { mapClaims: { some: { mapId: id } } },
         include: { paper: { select: { id: true } } },

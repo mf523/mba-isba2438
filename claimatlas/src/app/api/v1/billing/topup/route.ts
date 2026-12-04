@@ -21,7 +21,7 @@ export async function POST(request: Request) {
       throw new ApiError("BAD_REQUEST", "Idempotency-Key header is required for billing");
     }
 
-    return withIdempotency(request, user.id, async () => {
+    return await withIdempotency(request, user.id, async () => {
       const result = await getPrisma().$transaction(async (tx) => {
         const existing = await tx.creditEntry.findUnique({ where: { idempotencyKey } });
         if (existing) {

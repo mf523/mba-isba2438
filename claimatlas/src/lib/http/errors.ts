@@ -52,6 +52,22 @@ export function handleApiError(error: unknown): Response {
   if (error instanceof ApiError) {
     return error.toResponse();
   }
+  const name = (error as { name?: string } | null)?.name;
+  if (name === "PrismaClientKnownRequestError") {
+    const code = (error as { code?: string }).code;
+    if (code === "P2002") {
+      return new ApiError("CONFLICT", "resource already exists").toResponse();
+    }
+    if (code === "P2003") {
+      return new ApiError(
+        "UNPROCESSABLE_ENTITY",
+        "referenced record does not exist",
+      ).toResponse();
+    }
+    if (code === "P2025") {
+      return new ApiError("NOT_FOUND", "resource not found").toResponse();
+    }
+  }
   console.error(error);
   return Response.json(
     { error: { code: "INTERNAL", message: "internal error" } },

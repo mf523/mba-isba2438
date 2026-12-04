@@ -16,7 +16,14 @@ export async function PATCH(request: Request, { params }: Params) {
     const { id } = await params;
     const prisma = getPrisma();
 
-    const edge = await prisma.edge.findFirst({ where: { id, deletedAt: null }, select: { id: true } });
+    const edge = await prisma.edge.findFirst({
+      where: {
+        id,
+        deletedAt: null,
+        claim: { mapClaims: { some: { map: { ownerId: user.id } } } },
+      },
+      select: { id: true },
+    });
     if (!edge) throw new ApiError("NOT_FOUND", "edge not found");
 
     const body = await request.json().catch(() => {
@@ -24,7 +31,7 @@ export async function PATCH(request: Request, { params }: Params) {
     });
     const input = verifySchema.parse(body);
 
-    return withIdempotency(request, user.id, async () => {
+    return await withIdempotency(request, user.id, async () => {
       const [updated] = await prisma.$transaction([
         prisma.edge.update({
           where: { id },

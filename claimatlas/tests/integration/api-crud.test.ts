@@ -145,17 +145,58 @@ d("WO-003 CRUD API surface", () => {
     expect((await mod.DELETE(req("DELETE", `/api/v1/claims/${extracted.id}`, { deviceId: "crud" }), { params: Promise.resolve({ id: extracted.id }) })).status).toBe(403);
   });
 
-  it("verifies an edge idempotently with one VerificationEvent per unique request", async () => {
+  it("verifies an owned edge idempotently, refuses foreign edges (PE review F1/F2)", async () => {
     const mod = await import("../../src/app/api/v1/edges/[id]/verify/route");
-    const first = await mod.PATCH(req("PATCH", `/api/v1/edges/${edgeId}/verify`, { deviceId: "crud", body: { action: "VERIFIED" }, key: "verify-1" }), { params: Promise.resolve({ id: edgeId }) });
+    const readMod = await import("../../src/app/api/v1/edges/[id]/route");
+
+    const claim = await prisma.claim.create({ data: { text: "verify claim", isUserAuthored: true } });
+    await prisma.map.create({
+      data: { ownerId: userId, title: "verify map", mapClaims: { create: { claimId: claim.id, position: 0 } } },
+    });
+    const evidence = await prisma.paper.findFirst({ where: { arxivId: "9999.00001" } });
+    const ownedEdge = await prisma.edge.create({
+      data: { claimId: claim.id, evidencePaperId: evidence!.id, relation: "SUPPORTS", quote: "q", quoteNormalized: "q" },
+    });
+
+    const other = await prisma.user.create({ data: { email: "other-verify@example.com" } });
+    const otherClaim = await prisma.claim.create({ data: { text: "other claim", isUserAuthored: true } });
+    await prisma.map.create({
+      data: { ownerId: other.id, title: "other verify map", mapClaims: { create: { claimId: otherClaim.id, position: 0 } } },
+    });
+    const foreignEdge = await prisma.edge.create({
+      data: { claimId: otherClaim.id, evidencePaperId: evidence!.id, relation: "SUPPORTS", quote: "q", quoteNormalized: "q" },
+    });
+
+    expect((await readMod.GET(req("GET", `/api/v1/edges/${foreignEdge.id}`, { deviceId: "crud" }), { params: Promise.resolve({ id: foreignEdge.id }) })).status).toBe(404);
+    expect((await mod.PATCH(req("PATCH", `/api/v1/edges/${foreignEdge.id}/verify`, { deviceId: "crud", body: { action: "VERIFIED" } }), { params: Promise.resolve({ id: foreignEdge.id }) })).status).toBe(404);
+
+    const read = await readMod.GET(req("GET", `/api/v1/edges/${ownedEdge.id}`, { deviceId: "crud" }), { params: Promise.resolve({ id: ownedEdge.id }) });
+    expect(read.status).toBe(200);
+
+    const first = await mod.PATCH(req("PATCH", `/api/v1/edges/${ownedEdge.id}/verify`, { deviceId: "crud", body: { action: "VERIFIED" }, key: "verify-1" }), { params: Promise.resolve({ id: ownedEdge.id }) });
     expect(first.status).toBe(200);
-    const replay = await mod.PATCH(req("PATCH", `/api/v1/edges/${edgeId}/verify`, { deviceId: "crud", body: { action: "VERIFIED" }, key: "verify-1" }), { params: Promise.resolve({ id: edgeId }) });
+    const replay = await mod.PATCH(req("PATCH", `/api/v1/edges/${ownedEdge.id}/verify`, { deviceId: "crud", body: { action: "VERIFIED" }, key: "verify-1" }), { params: Promise.resolve({ id: ownedEdge.id }) });
     expect(replay.headers.get("idempotent-replay")).toBe("true");
 
-    await mod.PATCH(req("PATCH", `/api/v1/edges/${edgeId}/verify`, { deviceId: "crud", body: { action: "REJECTED" } }), { params: Promise.resolve({ id: edgeId }) });
-    expect((await prisma.verificationEvent.findMany({ where: { edgeId } }))).toHaveLength(2);
-    const edge = await prisma.edge.findUnique({ where: { id: edgeId } });
+    await mod.PATCH(req("PATCH", `/api/v1/edges/${ownedEdge.id}/verify`, { deviceId: "crud", body: { action: "REJECTED" } }), { params: Promise.resolve({ id: ownedEdge.id }) });
+    expect((await prisma.verificationEvent.findMany({ where: { edgeId: ownedEdge.id } }))).toHaveLength(2);
+    const edge = await prisma.edge.findUnique({ where: { id: ownedEdge.id } });
     expect(edge?.verifyState).toBe("REJECTED");
+  });
+
+  it("maps Prisma P2003 to 422 for a bogus mapClaim reference (PE review F4)", async () => {
+    const mod = await import("../../src/app/api/v1/maps/[id]/route");
+    const claim = await prisma.claim.create({ data: { text: "attach claim", isUserAuthored: true } });
+    const map = await prisma.map.create({ data: { ownerId: userId, title: "p2003 map" } });
+    const response = await mod.PATCH(
+      req("PATCH", `/api/v1/maps/${map.id}`, { deviceId: "crud", body: { mapClaims: [{ claimId: "does-not-exist", position: 0 }] } }),
+      { params: Promise.resolve({ id: map.id }) },
+    );
+    expect(response.status).toBe(422);
+    const { error } = await response.json();
+    expect(error.code).toBe("UNPROCESSABLE_ENTITY");
+    await prisma.map.delete({ where: { id: map.id } });
+    await prisma.claim.delete({ where: { id: claim.id } });
   });
 
   it("keeps parallel same-key topups to one ledger entry, balance never inconsistent", async () => {

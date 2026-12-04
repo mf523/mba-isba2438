@@ -22,7 +22,7 @@ export async function POST(request: Request) {
     });
     const input = createSchema.parse(body);
 
-    return withIdempotency(request, user.id, async () => {
+    return await withIdempotency(request, user.id, async () => {
       const prisma = getPrisma();
       if (input.rootClaimId) {
         const claim = await prisma.claim.findUnique({ where: { id: input.rootClaimId }, select: { id: true } });
