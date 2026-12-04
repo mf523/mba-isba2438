@@ -8,6 +8,7 @@ export type ApiErrorCode =
   | "CONFLICT"
   | "PAYLOAD_TOO_LARGE"
   | "UNPROCESSABLE_ENTITY"
+  | "NOT_IMPLEMENTED"
   | "INTERNAL";
 
 export type FieldErrors = Record<string, string[]>;
@@ -22,6 +23,7 @@ const STATUS_BY_CODE: Record<ApiErrorCode, number> = {
   CONFLICT: 409,
   PAYLOAD_TOO_LARGE: 413,
   UNPROCESSABLE_ENTITY: 422,
+  NOT_IMPLEMENTED: 501,
   INTERNAL: 500,
 };
 

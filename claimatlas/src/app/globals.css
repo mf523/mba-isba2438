@@ -362,3 +362,25 @@ body {
   padding: 0.6rem 0.9rem;
   margin-bottom: 0.5rem;
 }
+
+.site-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.5rem 1.25rem;
+  background: #fff;
+  border-bottom: 1px solid var(--line);
+}
+
+.site-header form {
+  margin: 0;
+}
+
+.auth-error {
+  background: #fdecea;
+  border: 1px solid #f5c6c0;
+  color: #8a1f11;
+  border-radius: 8px;
+  padding: 0.6rem 0.9rem;
+}
