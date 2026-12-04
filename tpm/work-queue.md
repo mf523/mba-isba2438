@@ -33,9 +33,14 @@
 - **Scope:** scripted demo: create map → `docker compose down` (keep volume) → `up` → records intact; captured as asciinema/script + README section
 - **Acceptance:** demo script runs green twice consecutively; README updated; devlog entry
 
+### WO-006 — CI e2e + build job *(follow-up flagged in PR #8)*
+- **Status:** DONE 2026-12-03 — merged with `tpm/pe-review-checklist.md` (CI green, includes the new e2e job running on itself). **Delivered:** Playwright e2e job (own postgres service, chromium install, background worker, artifact upload on failure) + `next build` step in the main CI job.
+- **Scope:** close the two CI gaps flagged in PR #8: run the Playwright suite and `next build` on every push/PR
+- **Acceptance:** e2e job green on this PR (self-validating); artifacts uploaded on failure
+
 ## DONE / REVIEW / CLOSED
 
-*(none yet — `1cec5f9` predates this queue; treat as pre-queue work pending PE review)*
+*(WO-001…WO-006 above are all DONE with CI green — PE review pending; use [tpm/pe-review-checklist.md](tpm/pe-review-checklist.md) as the review entry point. `1cec5f9` predates this queue; treat as pre-queue work pending PE review.)*
 
 ---
 
