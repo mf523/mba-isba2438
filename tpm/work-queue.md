@@ -26,13 +26,10 @@
 - **Acceptance:** route integration tests per TDD §11 (incl. ledger concurrency, idempotent PATCH); `GET /maps/:id` single-query multi-model retrieval (func 3.4); devlog entry
 
 ### WO-004 — Workflows W1+W2 UI *(audit M4 — the graded core)*
-- **Status:** CLAIMED 2026-12-03 · **Claimed-by:** SE-hat session (Viber) · **Branch:** `feat/m1-wo004`
-- **Assignee:** SE-hat session · **Increment:** covers func 3.1/3.4 · **Was blocked by:** WO-003 (merged `af1050a`)
-- **Scope:** W1 upload→extract→claim-pick→corpus expansion→SSE-less progress→canvas map→inspector→verify/reject→export Markdown; W2 claim-first map (user-authored Claim root, prune, promote-from-tray); client canvas per D4 minus SSE (poll-based fallback acceptable v1, flagged in PR)
-- **Acceptance:** Playwright W1 + W2 + one failure path green (TDD §11); UI reachable at :3000 without console errors; devlog entry
+- **Status:** DONE 2026-12-03 — PR #8 merged to main as `d480a74` (CI green). PE REVIEW PENDING (next session). **Delivered:** see devlog session #6 (extraction orchestrator wired to worker; POST /claims, /maps/[id]/expand, /maps/[id]/export, /session; device-cookie bootstrap in POST /papers; tray in GET /maps/[id]; /upload W1 flow, /maps/new W2 claim-first, canvas with inspector/verify/reject/prune/promote/export + 2s polling; Playwright e2e W1+W2+failure-path 3/3; e2e caught & fixed: stale-UI heuristic caching (no-store), non-deterministic edge order, inspector covering Export link; wo004 integration suite; FK-safe test cleanups). **WO-005 unblocked.**
 
 ### WO-005 — Persistence restart demo *(audit M5)*
-- **Assignee:** SE-hat session · **Increment:** covers func 3.5 · **Blocked by:** WO-003
+- **Assignee:** SE-hat session · **Increment:** covers func 3.5 · **Was blocked by:** WO-003 (now unblocked)
 - **Scope:** scripted demo: create map → `docker compose down` (keep volume) → `up` → records intact; captured as asciinema/script + README section
 - **Acceptance:** demo script runs green twice consecutively; README updated; devlog entry
 
