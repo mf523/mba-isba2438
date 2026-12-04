@@ -12,3 +12,4 @@
 - as a senior product manager, review storyboard, see what you can improve
 - as a senior product manager, propose 3 product names for this initiative
 - follow the RACI model, take PM role, on course_requirement side, review the project, find out gaps and make mitigation plan.
+- as PM, do you know, you are blocking the team work?

@@ -8,3 +8,7 @@
 - as principle engineer review WO-001.
 - as PE, you must find issues, AND propose solutions.
 - is it fixed?
+- what's the problem with design_arch and tech_arch on PE?
+- as PE, give me the results, don't just comment
+- as PE, i need your plan for a quick, lightweight, troubleshooting process, we have been blocked here for more than 2 hrs on colima.
+- as PE, you complete a job and show the result.

@@ -36,3 +36,4 @@
 - i think you need to map those incrementals to deployable/demoable deliverables, but not engineer commits.
 - on "Implement incrementally", how many incrementals do you have?
 - on dev_workflow [TPM], explain to me, where we are.
+- why those PE and PM owned requirements calibration are unhealthy?
