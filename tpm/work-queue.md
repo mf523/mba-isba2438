@@ -42,6 +42,11 @@
 - **Status:** DONE 2026-12-03 — PE-hat directive "fix them now". **Delivered:** `Claim.userId` (migration `20261204120000_claim_user`; claim PATCH/DELETE now 403 unless the caller is the creator — foreign-creator regression test), map-creation rate limit (20/hour/user → 403, mirrors NFR-9 pattern), SSE canvas upgrade: `GET /api/v1/maps/[id]/events` (ownership-checked stream, sha1 change signature, keepalive + heartbeat, `deleted` event on map removal) with `EventSource` client + 2s poll fallback on stream error.
 - **Acceptance:** integration **23/23** (+2 regressions) · e2e **3/3** · SSE stream verified live (`event: map` payload) · lint/typecheck/build green.
 
+### WO-008 — Google OAuth sign-in + registration upgrade *(peer request: make "register to continue" real)*
+- **Status:** CLAIMED 2026-12-04 — claimed-by: SE-hat session (this session)
+- **Scope:** OIDC sign-in with Google (TDD §2: JWT-style signed session, no adapter tables) + **registration upgrade**: signed-in real user claims the device session — synthetic anonymous user's maps/papers/claims/credit ledger reassigned via `mergedIntoUserId`, synthetic row retained (TDD §2 D5). Registered users (`isAnonymous=false`) bypass the anonymous upload cap (NFR-9 message becomes true). Header sign-in/sign-out.
+- **Acceptance:** integration tests (callback happy path with mocked Google token+userinfo endpoints: user upserted, anon merged, session cookie honored by `requireUser`, cap bypass; tampered/expired session + state rejected); e2e: sign-in affordance renders; lint/typecheck/build green; devlog entry; README "Enable Google sign-in" with exact console steps.
+
 ## DONE / REVIEW / CLOSED
 
 *(All queued WOs CLOSED by PE review 2026-12-03 — verdicts + findings in [pe-review-2026-12-03.md](pe-review-2026-12-03.md); accepted-as-written follow-ups listed there: Claim.userId ownership, map-creation rate limit, SSE v2. `1cec5f9` predates this queue; treat as pre-queue work pending PE review.)*
