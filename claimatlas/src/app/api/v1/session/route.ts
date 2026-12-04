@@ -3,8 +3,9 @@ import {
   deviceCookie,
   getOrCreateAnonymousUser,
   sessionUserIdFrom,
+  getPrisma,
 } from "@/lib/identity";
-import { getPrisma } from "@/lib/prisma";
+import { trialGrantsUsed, TRIAL_PAPERS } from "@/lib/entitlements";
 
 export async function GET(request: Request) {
   try {
@@ -12,8 +13,10 @@ export async function GET(request: Request) {
     if (sessionUserId) {
       const user = await getPrisma().user.findUnique({ where: { id: sessionUserId } });
       if (user && !user.isAnonymous) {
+        const trialRemaining =
+          user.plan === "FREE" ? Math.max(0, TRIAL_PAPERS - (await trialGrantsUsed(user.id))) : null;
         return Response.json(
-          { userId: user.id, email: user.email, isAnonymous: false },
+          { userId: user.id, email: user.email, isAnonymous: false, plan: user.plan, trialRemaining },
           { headers: { "cache-control": "no-store" } },
         );
       }
