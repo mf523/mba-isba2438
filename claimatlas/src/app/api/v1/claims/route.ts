@@ -18,7 +18,7 @@ export async function POST(request: Request) {
 
     return await withIdempotency(request, user.id, async () => {
       const claim = await getPrisma().claim.create({
-        data: { text: input.text, isUserAuthored: true, strengthScore: null, paperId: null },
+        data: { text: input.text, isUserAuthored: true, strengthScore: null, paperId: null, userId: user.id },
         select: { id: true, text: true, isUserAuthored: true },
       });
       return { status: 201, body: { claim } };

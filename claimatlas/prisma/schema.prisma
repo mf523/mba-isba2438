@@ -68,6 +68,7 @@ model User {
   mergedFrom         User[]               @relation("UserMerge")
   maps               Map[]
   papers             Paper[]
+  claims             Claim[]
   creditEntries      CreditEntry[]
   verificationEvents VerificationEvent[]
   createdAt          DateTime             @default(now())
@@ -101,6 +102,8 @@ model Claim {
   id             String     @id @default(cuid())
   paperId        String?
   paper          Paper?     @relation(fields: [paperId], references: [id])
+  userId         String?
+  user           User?      @relation(fields: [userId], references: [id])
   text           String
   strengthScore  Int?
   isUserAuthored Boolean    @default(false)
@@ -109,6 +112,7 @@ model Claim {
   rootClaimOf    Map[]      @relation("MapRootClaim")
 
   @@index([paperId])
+  @@index([userId])
 }
 
 model Edge {

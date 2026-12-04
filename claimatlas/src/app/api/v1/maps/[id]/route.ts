@@ -3,6 +3,7 @@ import { getPrisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/identity";
 import { ApiError, handleApiError } from "@/lib/http/errors";
 import { withIdempotency } from "@/lib/http/idempotency";
+import { mapDetailPayload } from "@/lib/maps";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -19,43 +20,8 @@ export async function GET(request: Request, { params }: Params) {
   try {
     const user = await requireUser(request);
     const { id } = await params;
-    const map = await getPrisma().map.findFirst({
-      where: { id, ownerId: user.id },
-      include: {
-        rootClaim: { select: { id: true, text: true } },
-        mapClaims: {
-          orderBy: { position: "asc" },
-          include: {
-            claim: {
-              include: {
-                edges: {
-                  where: { deletedAt: null },
-                  orderBy: { id: "asc" },
-                  include: {
-                    evidencePaper: { select: { id: true, arxivId: true, title: true } },
-                    verificationEvents: { orderBy: { createdAt: "desc" }, take: 1 },
-                  },
-                },
-              },
-            },
-          },
-        },
-        crawlJobs: { orderBy: { createdAt: "desc" }, take: 1 },
-      },
-    });
-    if (!map) throw new ApiError("NOT_FOUND", "map not found");
-
-    const tray = await getPrisma().claim.findMany({
-      where: {
-        isUserAuthored: false,
-        mapClaims: { none: { mapId: id } },
-        edges: { some: { deletedAt: null } },
-      },
-      orderBy: [{ strengthScore: { sort: "desc", nulls: "last" } }, { id: "asc" }],
-      take: 10,
-      select: { id: true, text: true, strengthScore: true },
-    });
-    return Response.json({ map, tray }, { headers: { "cache-control": "no-store" } });
+    const payload = await mapDetailPayload(id, user.id);
+    return Response.json(payload, { headers: { "cache-control": "no-store" } });
   } catch (error) {
     return handleApiError(error);
   }

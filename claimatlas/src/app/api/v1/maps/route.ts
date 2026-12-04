@@ -3,6 +3,7 @@ import { getPrisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/identity";
 import { ApiError, handleApiError } from "@/lib/http/errors";
 import { withIdempotency } from "@/lib/http/idempotency";
+import { MAP_CREATION_LIMIT_PER_HOUR, mapsInLastHour } from "@/lib/ratelimit";
 import { cursorParams, pageResponse } from "@/lib/pagination";
 
 const createSchema = z.object({
@@ -17,6 +18,9 @@ const createSchema = z.object({
 export async function POST(request: Request) {
   try {
     const user = await requireUser(request);
+    if ((await mapsInLastHour(user.id)) >= MAP_CREATION_LIMIT_PER_HOUR) {
+      throw new ApiError("FORBIDDEN", "map creation rate limit exceeded (20/hour)");
+    }
     const body = await request.json().catch(() => {
       throw new ApiError("BAD_REQUEST", "request body must be valid JSON");
     });

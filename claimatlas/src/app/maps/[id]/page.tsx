@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, use } from "react";
+import { useCallback, useEffect, useState, use } from "react";
 import Link from "next/link";
 import { api } from "@/lib/client";
 
@@ -42,7 +42,6 @@ function Canvas({ mapId }: { mapId: string }) {
   const [notFound, setNotFound] = useState(false);
   const [inspecting, setInspecting] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -55,12 +54,34 @@ function Canvas({ mapId }: { mapId: string }) {
 
   useEffect(() => {
     const initial = setTimeout(load, 0);
-    pollRef.current = setInterval(load, 2000);
+
+    let poll: ReturnType<typeof setInterval> | null = null;
+    const startPolling = () => {
+      if (poll) return;
+      poll = setInterval(load, 2000);
+    };
+
+    const es = new EventSource(`/api/v1/maps/${mapId}/events`);
+    es.addEventListener("map", (event) => {
+      const payload = JSON.parse((event as MessageEvent).data) as MapResponse;
+      setData(payload);
+    });
+    es.addEventListener("deleted", () => {
+      es.close();
+      setNotFound(true);
+    });
+    es.onerror = () => {
+      if (es.readyState === EventSource.CLOSED) {
+        startPolling();
+      }
+    };
+
     return () => {
       clearTimeout(initial);
-      if (pollRef.current) clearInterval(pollRef.current);
+      es.close();
+      if (poll) clearInterval(poll);
     };
-  }, [load]);
+  }, [load, mapId]);
 
   if (notFound) {
     return (
