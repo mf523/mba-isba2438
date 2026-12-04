@@ -20,7 +20,8 @@
 ### WO-003 🟢 CLOSED — CRUD API surface + validation envelope *(audit M3)* → **DL-3 backend** *(PR #6 → `main` `af1050a`; devlog updated; PE REVIEW pending — 30-min gate per §2.1)*
 **Delivered:** maps CRUD + `GET /maps/[id]` (116-line related-data retrieval, func 3.4c API), claims U/D, edges + verify, billing stubs (topup/ledger), idempotency store, cursor pagination, 197-line integration suite. **WO-004 + WO-005 UNBLOCKED.**
 
-### WO-004 🟡 CLAIMED — Workflows W1+W2 UI *(audit M4 — the graded core)* → **DL-3 + DL-4** *(SE session on `feat/m1-wo004`, claim `2f32d69`; TPM note: land a visible map render early — WO-006 folds into this order's first PR if not claimed separately)*
+### WO-004 🟢 CLOSED — Workflows W1+W2 UI *(audit M4 — the graded core)* → **DL-1 + DL-3 + DL-4 partial** *(PR #8 → `main`; devlog updated; PE REVIEW pending — combined gate with WO-003)*
+**Delivered:** /upload (W1: PDF→poll→claim-pick→build→expand→canvas), /maps/new (W2 claim-first), /maps/[id] (canvas + inspector verify/reject, prune, promote-from-tray, export, 2s polling); extraction orchestrator (mock/hosted) wired into worker; GET /maps/[id] returns tray; e2e suite + FK-safe fix. ** REVIEW-gate fix item: home page is a maps-workspace list — PM D2 cold-start link to the seeded sample map not present (PM-2/PE-3 to verify). **WO-005 UNBLOCKED.**
 - **Assignee:** SE-hat session · **Increment:** covers func 3.1/3.4 · **Unblocked** (WO-003 merged)
 - **Scope:** W1 upload→extract→claim-pick→corpus expansion→progress→canvas map→inspector→verify/reject→export Markdown; W2 claim-first map (user-authored Claim root, prune, promote-from-tray); poll-based progress acceptable v1 (flag in PR). **Acceptance frozen to func 3.1/3.4 verbatim + PM D1/D2:** inspector renders a real quoted passage + page from a seeded corpus paper (normalized-substring verifiable); **Reject visibly strikes the edge**; home page links the seeded sample map
 - **Acceptance:** Playwright W1 + W2 + one failure path green (TDD §11); UI reachable at :3000 without console errors; devlog entry
@@ -37,6 +38,7 @@
 | WO-001 | 🟢 | PR #2 → `main` (`ce2222b`/`35a3569`): 20-paper corpus seed + provider contract test; devlog session #3 |
 | WO-002 | 🟢 | PR #4 → `main` (`280ca37`/`96f701b`): POST /papers, unpdf parse + textNormalized, extraction enqueue (D9), rate limits (NFR-9); mock+hosted providers |
 | WO-003 | 🟢 | PR #6 → `main` (`af1050a`): maps CRUD + GET /maps/[id] related-data, claims U/D, edges verify, billing stubs, idempotency + cursor pagination, 197-line integration suite; PE REVIEW pending |
+| WO-004 | 🟢 | PR #8 → `main` (`d480a74`): W1+W2 UI (upload/canvas/inspector/verify-reject/export), extraction orchestrator, tray, e2e suite; D2 home-link gap noted at REVIEW; PE REVIEW pending |
 
 ---
 

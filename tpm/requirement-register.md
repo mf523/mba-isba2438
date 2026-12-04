@@ -1,7 +1,7 @@
 # Requirement Register — living gap register (all 5 course_requirement docs)
 
 **Instrument owner:** [TPM] · statuses flip at each daily refresh against evidence (commits, CI, runs) · mitigation refs = [audit](course-requirements-audit.md) M1–M9 · A-hat per RACI §1.1.
-**Last sync:** 18:45 Dec 3 · **WO-003 DONE: PR #6 merged (`af1050a`) — full CRUD API + GET /maps/[id] related-data + idempotency/pagination + 197-line integration suite on trunk** · func 3.3a → 🟢 (API complete), 3.6 → 🟡 (PE verify pending), 3.4c API half → done · **WO-004/005 UNBLOCKED · WO-006 (DL-1 render) still UNCLAIMED — tripwire Dec 4 noon**
+**Last sync:** 20:15 Dec 3 · **WO-004 DONE: PR #8 merged — W1+W2 UI (upload/canvas/inspector/verify-reject/export) + extraction orchestrator on trunk** · **DL-1 → 🟢 (first grader-visible artifact)** · DL-3 🟡, DL-4 partial (export ✅; restart demo = WO-005) · func 3.1/3.4 → 🟡 (PE REVIEW + tool-parity check pending) · design_arch → 🟡 (UI exists; PE-3 queued) · **REVIEW-gate fix: PM D2 home→sample-map link missing**
 **Cross-map:** PE review gaps [G1–G11](../pe/review-2026-12-03-raci.md) ≡ audit M1–M9: G1≈M1 ✅ · G2=M2 ✅ · G3/G4≈M4 · G5≈M6 · G6≈M3 · G7≈M7 · G8≈M8 · G9=devlog standard ✅ (§4) · G10=interviews · G11=new (fake-job E2E, WO-002 scope)
 
 ## tech_arch.md — A:[PE]
@@ -57,7 +57,7 @@
 | DL | Demoable deliverable | 🚦 | Shipped by | Evidence a grader sees |
 |---|---|---|---|---|
 | DL-0 | Stack runs: `compose up` → app at :3000, `/api/health` green | 🟢 | inc 1–2 (`1cec5f9`, `2759b22`) | running container + health JSON |
-| DL-1 | Seeded sample map **visible** (render of `GET /maps/:id`) | 🔴 | **WO-006 (new — PE G4 thin slice)** | browsable map page |
+| DL-1 | Seeded sample map **visible** (render of `GET /maps/:id`) | 🟢 | canvas + inspector on trunk (WO-004, PR #8); D2 home-link fix at REVIEW | browsable map page |
 | DL-2 | Upload a PDF → extracted claims appear (honest failures) | 🟡 | API complete (WO-002, PR #4); user-visible flow lands with WO-004 | upload flow demo via API; UI demo pending |
 | DL-3 | Map canvas + edge inspector (quote+page) + verify/reject + CRUD-backed | 🔴 | WO-003/004 | interactive workflow W1 |
 | DL-4 | W2 claim-first map + persistence across restart | 🔴 | WO-004/005 | workflow W2 + restart demo |
