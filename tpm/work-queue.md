@@ -22,13 +22,14 @@
 
 ### WO-003 🔴 — CRUD API surface + validation envelope *(audit M3)* → **DL-3 backend**
 - **Assignee:** SE-hat session · **Increment:** covers func 3.3/3.6 · **Blocked by:** WO-002
-- **Scope:** TDD §6 routes with real handlers — papers GET/DELETE, maps full CRUD (+MapClaim), claims U/D, edges GET/PATCH-verify, billing stubs (plan field + simulated top-up only, per ROADMAP §2 cut); Zod validation + uniform error envelope with 400/401/402/403/404/409/422; cursor pagination on lists; `Idempotency-Key` on mutations
-- **Acceptance:** route integration tests per TDD §11 (incl. ledger concurrency, idempotent PATCH); devlog entry
+- **Scope:** pre-step (PM row-3): drop `--passWithNoTests` (real vitest config), add Playwright + auth deps. Routes per TDD §6 — papers GET/DELETE, maps full CRUD (+MapClaim), claims U/D, edges GET/PATCH-verify. **Acceptance frozen to func 3.3/3.6 text verbatim (PM row-5).** Stretch, cut-on-slip in order: `Idempotency-Key` on mutations → cursor pagination on lists → billing depth beyond plan field + simulated top-up
+- **Acceptance:** route integration tests per TDD §11 (ledger concurrency + idempotent PATCH only while their features exist); error envelope statuses 400/401/402/403/404/409/422; devlog entry
+- **Tripwire (PM):** not closed Dec 9 EOD ⇒ WO-004 ships W1 full-depth + W2 guided-creation fallback
 
 ### WO-004 🔴 — Workflows W1+W2 UI *(audit M4 — the graded core)* → **DL-3 + DL-4**
 - **Assignee:** SE-hat session · **Increment:** covers func 3.1/3.4 · **Blocked by:** WO-003
-- **Scope:** W1 upload→extract→claim-pick→corpus expansion→progress→canvas map→inspector→verify/reject→export Markdown; W2 claim-first map (user-authored Claim root, prune, promote-from-tray); poll-based progress acceptable v1 (flag in PR)
-- **Acceptance:** Playwright W1 + W2 + one failure path green (TDD §11); **inspector renders a real quote + page from the corpus** (PM R-1); UI reachable at :3000 without console errors; devlog entry
+- **Scope:** W1 upload→extract→claim-pick→corpus expansion→progress→canvas map→inspector→verify/reject→export Markdown; W2 claim-first map (user-authored Claim root, prune, promote-from-tray); poll-based progress acceptable v1 (flag in PR). **Acceptance frozen to func 3.1/3.4 verbatim + PM D1/D2:** inspector renders a real quoted passage + page from a seeded corpus paper (normalized-substring verifiable); **Reject visibly strikes the edge**; home page links the seeded sample map
+- **Acceptance:** Playwright W1 + W2 + one failure path green (TDD §11); UI reachable at :3000 without console errors; devlog entry
 
 ### WO-005 🔴 — Persistence restart demo *(audit M5)* → **DL-4**
 - **Assignee:** SE-hat session · **Increment:** covers func 3.5 · **Blocked by:** WO-003

@@ -16,3 +16,6 @@
 - as PM, you need to tell me what exactly I need to ratify and what's the consequences after that.
 - but that's all PE/TPM things, where are those that you as PM is waiting for my ratifications?
 - so, we need to see the demo and confirm the implementation satisfiying the requirements, right?
+- the UI that I see is different than the design, any clue why is that?
+- but, on the ratification of WO-004, don't you need UI, how can you accept it without seeing it?
+- as PM, let's go through all the items on to be ratified.

@@ -1,5 +1,7 @@
 # Ratification Sheet — one page to unblock the queue
 
+> **STATUS: RATIFIED 2026-12-03 — all rows approved as proposed (name: ClaimAtlas retained).** Decision record: [decisions-ratified-2026-12-03.md](decisions-ratified-2026-12-03.md). TPM: transcribe DECISION lines into run file + apply queue amendments (WO-003 stretch labels, WO-004 acceptance).
+
 **From:** PM hat (agent session, §2.2) · **To:** human PM seat · **Date:** 2026-12-03
 **Purpose:** collapse the three registers (TPM audit M1–M9 · PE review G1–G11 · PM recommendation R-1–R-4 + deltas R-5–R-8) into **one decision**. Until this is ratified, WO-001→005 stay blocked behind reconciliation — the engineer idles while hats produce paperwork.
 **Cross-refs in brackets.** Status column = this sheet's proposed disposition; nothing is decided until your ratification line at the bottom.
