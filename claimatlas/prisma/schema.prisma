@@ -219,3 +219,17 @@ model VerificationEvent {
   @@index([edgeId])
   @@index([userId, createdAt])
 }
+
+model IdempotencyRecord {
+  id           String   @id @default(cuid())
+  key          String   @unique
+  userId       String
+  method       String
+  path         String
+  status       Int
+  responseBody String
+  createdAt    DateTime @default(now())
+  expiresAt    DateTime
+
+  @@index([userId, createdAt])
+}
