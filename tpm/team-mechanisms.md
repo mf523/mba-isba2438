@@ -83,6 +83,13 @@ Rules:
 Every table that reports state — register, audits, roadmap checklist/risk tables, work-queue orders, weekly deliverables, retro actions — uses **🚦 as column 2**: `| Item | 🚦 | …details… |`.
 🟢 done / on-track · 🟡 partial / at-risk · 🔴 missing / blocked · ⚪ not applicable. Traffic lights appear only in column 2 (never inline in text columns), so any table is scannable down one edge. Run files are append-only history — their older tables are not retro-edited.
 
+**TPM sweep report (chat-facing, fixed template):** every TPM requirement-sweep reply uses this exact shape —
+1. **Headline** — one line: `Sweep <run#> (<HH:MM>) — <delta headline | no delta>`.
+2. **Delta detail** — 1–3 lines, only if there is a delta (what moved, evidence refs).
+3. **Lane table** — always the same 5 rows, fixed order, `| Lane | 🚦 | Move |`: `tech_arch [PE] · func [PM] · design_arch [PE] · dev_workflow [TPM] · submission [TPM]`. `Move` is empty or one short clause; no extra columns.
+4. **Asks** — one line, fixed order: `Asks: push · pe/adr-001 · invites` (drop an ask only once resolved; append new ones at the end).
+5. **Next** — one line naming the single next mover (SE work order / PM / PE / user).
+
 ## 3. Build-session working agreement *(retro action 3)*
 
 0. **The engineer session starts by reading `tpm/work-queue.md`** — it claims an OPEN order by flipping status to `CLAIMED` (one session per increment — this is the coordination lock), and reports completion back to the queue + devlog. Meeting todos for the engineer **only travel as work orders in the queue**; anything assigned in a run file but not queued is not work, it's a wish.
