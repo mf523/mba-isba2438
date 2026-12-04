@@ -1,7 +1,7 @@
 # Requirement Register — living gap register (all 5 course_requirement docs)
 
 **Instrument owner:** [TPM] · statuses flip at each daily refresh against evidence (commits, CI, runs) · mitigation refs = [audit](course-requirements-audit.md) M1–M9 · A-hat per RACI §1.1.
-**Last sync:** 20:25 Dec 3 · **WO-005 DONE: PR #11 merged — persistence restart demo on trunk; ENGINEER QUEUE DRAINED (WO-001…005 + WO-006-fold all shipped day 1)** · P3 wave seeded (WO-007 D2 fix · WO-008 README+diagram · WO-009 evidence curation) · **critical path = combined PE REVIEW gate (WO-003/004/005) + asks (push · adr-001 · invites)**
+**Last sync:** 20:52 Dec 3 · **PE GATE RAN — WO-001..006 reviewed, 4 findings fixed (F5 HIGH: unawaited idempotency → unenveloped 500s; F1/F2 IDOR on edge verify), all CLOSED — first independent review of the build** · **func → 🟢** (3.1/3.4a/3.5/3.6 verified; D2 polish = WO-007) · design_arch → 🟡 (UI design audit NOT in verdict scope; diagrams WO-008) · DL-3/DL-4 → 🟢 · **critical path = recording Dec 4 + tonight's asks (push · invites · adr-001 — NOT yet filed in pe/)**
 **Cross-map:** PE review gaps [G1–G11](../pe/review-2026-12-03-raci.md) ≡ audit M1–M9: G1≈M1 ✅ · G2=M2 ✅ · G3/G4≈M4 · G5≈M6 · G6≈M3 · G7≈M7 · G8≈M8 · G9=devlog standard ✅ (§4) · G10=interviews · G11=new (fake-job E2E, WO-002 scope)
 
 ## tech_arch.md — A:[PE]
@@ -23,17 +23,17 @@
 
 | Req | Status | Evidence | Gap → mitigation (due) |
 |---|---|---|---|
-| 3.1 UI: identifiable actions, navigation, feedback | 🟡 | W1+W2 UI on trunk (WO-004, PR #8); PE gate pending | PE gate Dec 4 AM; D2 link WO-007 |
+| 3.1 UI: identifiable actions, navigation, feedback | 🟢 | W1+W2 UI PE-verified (gate 20:45); D2 link polish = WO-007 | — |
 | 3.2a ≥3 meaningfully related models | ✅ | 9 models, FK relations, every relation used | — |
 | 3.2b migrations + usable seed | ✅ | 20-paper arXiv corpus + sample map seeded (WO-001, PR #2); migration ✓ | — |
-| 3.3a CRUD via API | 🟢 | full CRUD + GET /maps/[id] on trunk (WO-003, PR #6); PE verify pending | — |
+| 3.3a CRUD via API | 🟢 | full CRUD + GET /maps/[id] (WO-003); IDOR fixed at gate (F1/F2) | — |
 | 3.3b UI never touches PG directly | ✅(by construction) | server-only route handlers; client has no PG access | keep enforced in review |
-| 3.3c validation + proper responses | 🟡 | Zod + envelope + status-map tests ✅; no endpoints use them yet | WO-003 (Dec 9) |
-| 3.4a ≥2 meaningful workflows | 🟡 | W1 upload→map + W2 claim-first built (Playwright e2e in CI); PE gate pending | PE gate Dec 4 AM |
-| 3.4b UI→API→Prisma→PG communication | 🟡 | chain exists for health only | WO-004 |
-| 3.4c related-data retrieval across models | 🟡 | integration test "related-data consistency" ✓; no UI rendering yet | WO-004 |
-| 3.5 persistence across restart + demo | 🟡 | restart demo script merged (WO-005, PR #11); twice-green evidence at PE gate | PE gate Dec 4 AM; recording Dec 4 |
-| 3.6 invalid input → meaningful feedback, no bad records | 🟡 | envelope + validation tests + unique-rejection test ✓ | wire into all endpoints (WO-003) |
+| 3.3c validation + proper responses | 🟢 | envelope on all endpoints; F4 (P2002→409/P2003→422/P2025→404) + F5 await-fix verified at gate | — |
+| 3.4a ≥2 meaningful workflows | 🟢 | W1 + W2 built, Playwright e2e in CI, PE gate passed | — |
+| 3.4b UI→API→Prisma→PG communication | 🟢 | full chain via /upload + /maps/*; PE-verified | — |
+| 3.4c related-data retrieval across models | 🟢 | GET /maps/[id] multi-model + canvas rendering; PE-verified | — |
+| 3.5 persistence across restart + demo | 🟢 | restart demo script + twice-green evidence, PE-reviewed CLOSED (WO-005, PR #11) | recording Dec 4 |
+| 3.6 invalid input → meaningful feedback, no bad records | 🟢 | envelope + status-map + F4/F5 fixes verified at gate; 422/413/403 tested | — |
 
 ## design_arch.md — A:[PE]
 
@@ -58,9 +58,9 @@
 |---|---|---|---|---|
 | DL-0 | Stack runs: `compose up` → app at :3000, `/api/health` green | 🟢 | inc 1–2 (`1cec5f9`, `2759b22`) | running container + health JSON |
 | DL-1 | Seeded sample map **visible** (render of `GET /maps/:id`) | 🟢 | canvas + inspector on trunk (WO-004, PR #8); D2 home-link fix at REVIEW | browsable map page |
-| DL-2 | Upload a PDF → extracted claims appear (honest failures) | 🟡 | API complete (WO-002, PR #4); user-visible flow lands with WO-004 | upload flow demo via API; UI demo pending |
-| DL-3 | Map canvas + edge inspector (quote+page) + verify/reject + CRUD-backed | 🔴 | WO-003/004 | interactive workflow W1 |
-| DL-4 | W2 claim-first map + persistence across restart | 🔴 | WO-004/005 | workflow W2 + restart demo |
+| DL-2 | Upload a PDF → extracted claims appear (honest failures) | 🟢 | PE-verified: real-PDF acceptance + orchestrator + UI flow (WO-002/004) | upload flow demo |
+| DL-3 | Map canvas + edge inspector (quote+page) + verify/reject + CRUD-backed | 🟢 | PE gate passed (20:45); D2 home-link polish = WO-007 | interactive workflow W1 |
+| DL-4 | W2 claim-first map + persistence across restart | 🟢 | W2 + restart demo PE-reviewed CLOSED (WO-004/005) | workflow W2 + restart demo |
 | DL-5 | Exports + final demo recording | 🟡 | markdown export on trunk (WO-004); **draft recording pulled forward to Dec 4** (clean clone, gate-first — PM evening ratification); re-record at P3 only on UX change | recording artifact |
 | — | CI + test suite (process infrastructure, grader sees badge/logs) | 🟢 | inc 3 (`38ab889`) | repo CI history |
 
