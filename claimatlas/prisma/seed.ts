@@ -1,6 +1,7 @@
 import { PrismaClient } from "../src/generated/prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import corpusManifest from "./corpus/manifest.json";
+import { normalizeText } from "../src/lib/parse/normalize";
 
 const prisma = new PrismaClient({
   adapter: new PrismaPg({
@@ -19,12 +20,18 @@ async function seedCorpus(): Promise<Map<string, string>> {
   for (const paper of corpusManifest.papers) {
     const row = await prisma.paper.upsert({
       where: { source_arxivId: { source: "CORPUS", arxivId: paper.arxivId } },
-      update: { title: paper.title, fullText: paper.abstract, parseStatus: "OK" },
+      update: {
+        title: paper.title,
+        fullText: paper.abstract,
+        textNormalized: normalizeText(paper.abstract),
+        parseStatus: "OK",
+      },
       create: {
         source: "CORPUS",
         arxivId: paper.arxivId,
         title: paper.title,
         fullText: paper.abstract,
+        textNormalized: normalizeText(paper.abstract),
         parseStatus: "OK",
       },
     });
