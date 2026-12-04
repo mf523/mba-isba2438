@@ -14,3 +14,4 @@
 - as PE, you complete a job and show the result.
 - as PE, do you know, you are blocking the team work?
 - as PE, you need to run the demo, so that PM can validate the functions implemented.
+- do a quick assessment, how much coding job is completed?
