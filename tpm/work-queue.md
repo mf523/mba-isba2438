@@ -17,7 +17,7 @@
 
 ### WO-002 🟢 CLOSED — upload → parse → extract → **DL-2 backend** *(PR #4 → `main` `280ca37`; POST /papers + mock/hosted providers + normalize + ratelimit + identity; devlog updated)*
 
-### WO-003 🟡 UNBLOCKED — CRUD API surface + validation envelope *(audit M3)* → **DL-3 backend**
+### WO-003 🟡 CLAIMED — CRUD API surface + validation envelope *(audit M3)* → **DL-3 backend** *(SE session on `feat/m1-wo003`, claim `d5b960c`)*
 - **Assignee:** SE-hat session · **Increment:** covers func 3.3/3.6 · **Blocked by:** WO-002
 - **Scope:** pre-step (PM row-3): drop `--passWithNoTests` (real vitest config), add Playwright + auth deps. Routes per TDD §6 — papers GET/DELETE, maps full CRUD (+MapClaim), claims U/D, edges GET/PATCH-verify. **Acceptance frozen to func 3.3/3.6 text verbatim (PM row-5).** Stretch, cut-on-slip in order: `Idempotency-Key` on mutations → cursor pagination on lists → billing depth beyond plan field + simulated top-up
 - **Acceptance:** route integration tests per TDD §11 (ledger concurrency + idempotent PATCH only while their features exist); error envelope statuses 400/401/402/403/404/409/422; devlog entry
