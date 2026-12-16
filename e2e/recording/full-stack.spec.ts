@@ -39,7 +39,8 @@ test("accounts, real papers, edits, drafts, deletions and full-stack persistence
       console.log(`[timing] ${started.flow}: evidence request ${Date.now() - started.time}ms`);
     }
   });
-  const proof: Record<string, unknown> = { email, baseURL, evidenceTimings, startedAt: new Date().toISOString() };
+  const revision = (await exec("git", ["rev-parse", "HEAD"], { cwd: projectDir })).stdout.trim();
+  const proof: Record<string, unknown> = { revision, email, baseURL, evidenceTimings, startedAt: new Date().toISOString() };
   const mapIds: string[] = [];
   const paperIds: string[] = [];
   let uploadedPdf: Buffer;
@@ -116,7 +117,16 @@ test("accounts, real papers, edits, drafts, deletions and full-stack persistence
       const extracted = await (await page.request.get(`/api/v1/papers/${paper.id}`)).json();
       expect(extracted.paper.claims.every((claim: { extractionMethod: string }) => claim.extractionMethod === "MODEL")).toBe(true);
       await page.goto("/");
-      await page.locator(`.upload-row a[href="/upload?paper=${paper.id}"]`).click();
+      const uploadRow = page.locator(".upload-row").filter({ has: page.locator(`a[href="/upload?paper=${paper.id}"]`) });
+      page.once("dialog", (dialog) => dialog.accept("Renamed BERT upload"));
+      await uploadRow.getByRole("button", { name: "Rename", exact: true }).click();
+      await expect(uploadRow).toContainText("Renamed BERT upload");
+      await page.reload();
+      await expect(uploadRow).toContainText("Renamed BERT upload");
+      page.once("dialog", (dialog) => dialog.accept(extracted.paper.title));
+      await uploadRow.getByRole("button", { name: "Rename", exact: true }).click();
+      await expect(uploadRow).toContainText(extracted.paper.title);
+      await uploadRow.locator("a").click();
       await expect(page.locator(".claim-pick li").first()).toBeVisible();
       await expect(page.getByLabel("Map title")).toHaveValue(/BERT/);
       await page.getByRole("button", { name: "Build map", exact: true }).click();
@@ -158,10 +168,43 @@ test("accounts, real papers, edits, drafts, deletions and full-stack persistence
       await page.getByRole("button", { name: "Save", exact: true }).click();
       await expect(page.getByTestId("claim-card")).toContainText("parametric-only models", { timeout: 20 * 60_000 });
       await expect(page.getByTitle("Edit claim")).toBeEnabled({ timeout: 20 * 60_000 });
+      flow = "refreshed own claim";
+      await page.getByRole("button", { name: "Find evidence", exact: true }).click();
+      await expect(page.getByRole("button", { name: "Find evidence", exact: true })).toBeEnabled({ timeout: 20 * 60_000 });
+      await expect(page.locator(".error-box")).toHaveCount(0);
       await page.getByTitle("Delete claim", { exact: true }).click();
       await page.getByTitle("Click again to delete", { exact: true }).click();
       await expect(page.locator(".error-box")).toContainText("root of a map");
       console.log("[recording] drafts, own claim, rename, edit and root-delete guard passed");
+    });
+
+    await test.step("Remove a real evidence link and verify it stays removed after reload", async () => {
+      flow = "disposable evidence map";
+      await page.goto("/maps/new");
+      await page.locator(".text-area").fill(savedDraft);
+      await page.getByRole("button", { name: "Create claim map" }).click();
+      await page.waitForURL((url) => url.pathname.startsWith("/maps/") && url.pathname !== "/maps/new", { timeout: 20 * 60_000 });
+      const id = page.url().split("/").pop()!;
+      const { map } = await (await page.request.get(`/api/v1/maps/${id}`)).json();
+      const edges = map.mapClaims[0].claim.edges;
+      expect(edges.length).toBeGreaterThan(0);
+      await page.getByTestId("claim-card").first().locator(".claim-text").click();
+      const rows = page.getByTestId("edge-row");
+      await expect(rows).toHaveCount(edges.length);
+      const removed = page.waitForResponse((response) => response.request().method() === "DELETE" && response.url().includes("/api/v1/edges/"));
+      await rows.first().getByRole("button", { name: "Remove link", exact: true }).click();
+      const response = await removed;
+      expect(response.status()).toBe(200);
+      const { deleted } = await response.json();
+      await expect(rows).toHaveCount(edges.length - 1);
+      await page.reload();
+      await page.getByTestId("claim-card").first().locator(".claim-text").click();
+      await expect(rows).toHaveCount(edges.length - 1);
+      expect((await page.request.get(`/api/v1/edges/${deleted}`)).status()).toBe(404);
+      await page.getByRole("button", { name: "Delete map", exact: true }).click();
+      await page.getByRole("button", { name: "Really delete?" }).click();
+      await page.waitForURL(baseURL + "/");
+      console.log("[recording] evidence-link removal and reload passed");
     });
 
     await test.step("Delete a real upload with claims and evidence, then its map", async () => {
