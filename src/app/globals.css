@@ -443,3 +443,28 @@ body {
   color: #8a1f11;
   margin-left: 0.5rem;
 }
+
+.page.narrow {
+  max-width: 26rem;
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin: 1rem 0 2rem;
+}
+
+.stack label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-weight: 600;
+}
+
+.stack input {
+  padding: 0.5rem 0.75rem;
+  border: 1px solid #d0d7de;
+  border-radius: 8px;
+  font: inherit;
+}

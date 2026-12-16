@@ -14,7 +14,7 @@ export default function AuthErrorNote() {
   if (!message) return null;
   return (
     <p className="auth-error" role="alert">
-      Sign-in failed: {message}
+      {message}
     </p>
   );
 }

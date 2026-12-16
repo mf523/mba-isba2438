@@ -13,7 +13,7 @@ reflects the code as it stands — see `prisma/schema.prisma`, `src/app/api/`,
 - **Hypothesis-first users**: state a claim of their own (no paper needed) and
   get the corpus evidence for and against it.
 - **Anonymous visitors** (device cookie, capped at 3 uploads/hour) and
-  **registered users** (Google sign-in, capped-hosted-extraction trial, no
+  **registered users** (email & password sign-up, capped-hosted-extraction trial, no
   upload cap); every verification is attributed to the reviewing user.
 
 ## Components and responsibilities
@@ -41,7 +41,7 @@ flowchart LR
 
     subgraph web["Web container (next start, :3000)"]
         RT["Route handlers /api/v1 · /api/auth<br/>http envelope: ApiError + parseJsonBody (Zod)<br/>withIdempotency · rate limits · withLogging"]
-        AUTH["identity: device cookie,<br/>signed session, Google OIDC"]
+        AUTH["identity: device cookie,<br/>signed session,<br/>email + password (scrypt)"]
         PDF["unpdf text extraction (in-memory)"]
         EXPAND["map expansion:<br/>match claims ↔ corpus, write Edge rows"]
         SSE["GET /maps/:id/events (SSE)"]

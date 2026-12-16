@@ -42,8 +42,6 @@ Safe example values — all of these live in `.env` (git-ignored); [.env.example
 | `OLLAMA_BASE_URL` | `https://ollama.com` | worker | hosted endpoint; only honored when `OLLAMA_API_KEY` is set |
 | `OLLAMA_MODEL` | `gpt-oss:20b` | worker | hosted extraction model |
 | `AUTH_SECRET` | `dev-only-change-me` (set a real random string outside dev) | web | HMAC key for the signed session + OAuth-state cookies |
-| `AUTH_GOOGLE_ID` | `xxxx.apps.googleusercontent.com` | web | empty ⇒ sign-in button redirects home with a friendly "not configured" message |
-| `AUTH_GOOGLE_SECRET` | `GOCSPX-xxxx` | web | pair with `AUTH_GOOGLE_ID` |
 | `STORAGE_PATH` | `/data/uploads` | web (defined) | reserved for file storage; current code extracts PDF text in-memory and does not write files |
 
 ## Workflow 1 — start from a paper (upload → map → verify → export)
@@ -80,20 +78,14 @@ All data lives in Postgres (named volume `claimatlas_pgdata`) and survives a ful
 
 The same flow was verified from a clean clone with image builds — devlog session #13.
 
-## Enable Google sign-in
+## Accounts: email & password
 
-1. Open <https://console.cloud.google.com/apis/credentials> → **Create credentials → OAuth client ID → Web application**.
-2. Add authorized redirect URI: `http://localhost:3000/api/auth/google/callback` (one per port you serve on).
-3. Copy the client ID and secret into `.env`:
+Sign in from the header — **Sign in → `/signin`** — where you can either:
 
-   ```sh
-   AUTH_GOOGLE_ID=xxxx.apps.googleusercontent.com
-   AUTH_GOOGLE_SECRET=GOCSPX-xxxx
-   ```
+- **Sign up** with an email and a password (8+ characters, stored as a salted `scrypt` hash — never plaintext), or
+- **Sign in** to an existing account.
 
-4. Restart the web server — the header's **Sign in with Google** button runs the real flow.
-
-When sign-in is not configured, the button bounces back to the workspace with a friendly banner ("Google sign-in is not configured — add AUTH_GOOGLE_ID and AUTH_GOOGLE_SECRET to .env (see README), then restart the server") instead of a raw error page. The session cookie is HMAC-signed with `AUTH_SECRET` (7-day expiry); no adapter tables — the anonymous `User` row is retained with `mergedIntoUserId` for audit (TDD §2, D5).
+Signing up or in from the same browser carries everything you made anonymously — maps, uploaded papers, claims, credits — into the account (the anonymous `User` row is kept with `mergedIntoUserId` for audit). **Sign out** from the header returns the browser to anonymous mode. Anonymous use stays fully available without an account (uploads capped at 3/hour). Sessions are HMAC-signed cookies keyed by `AUTH_SECRET` (7-day expiry); no external identity provider is involved (TDD §2, D5).
 
 ## Tests
 

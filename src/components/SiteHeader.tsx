@@ -49,7 +49,7 @@ export default async function SiteHeader() {
           <button type="submit" className="btn small">Sign out</button>
         </form>
       ) : (
-        <a className="btn small primary" href="/api/auth/google/start">Sign in with Google</a>
+        <a className="btn small primary" href="/signin">Sign in</a>
       )}
     </header>
   );

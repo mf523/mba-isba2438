@@ -1,12 +1,12 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { getPrisma } from "./prisma";
+import { verifyPassword } from "./password";
 import { ApiError } from "./http/errors";
 
 export { getPrisma };
 
 const DEVICE_COOKIE = "claimatlas_device";
 const SESSION_COOKIE = "claimatlas_session";
-const OAUTH_STATE_COOKIE = "claimatlas_oauth_state";
 const COOKIE_MAX_AGE = 60 * 60 * 24 * 365;
 const SESSION_MAX_AGE = 60 * 60 * 24 * 7;
 
@@ -85,18 +85,6 @@ export function clearSessionCookie(): string {
   return `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`;
 }
 
-export function oauthStateCookie(state: string): string {
-  return `${OAUTH_STATE_COOKIE}=${state}; Path=/; HttpOnly; SameSite=Lax; Max-Age=600`;
-}
-
-export function oauthStateFrom(request: Request): string | null {
-  return cookieFrom(request, OAUTH_STATE_COOKIE);
-}
-
-export function newOauthState(): string {
-  return `${crypto.randomUUID()}.${sign(crypto.randomUUID())}`;
-}
-
 export async function getOrCreateAnonymousUser(deviceId: string) {
   const prisma = getPrisma();
   const email = `anon+${deviceId}@devices.claimatlas.local`;
@@ -107,20 +95,34 @@ export async function getOrCreateAnonymousUser(deviceId: string) {
   });
 }
 
-export async function getOrCreateRegisteredUser(email: string) {
+export async function registerUser(email: string, passwordHash: string) {
   const prisma = getPrisma();
   const normalized = email.trim().toLowerCase();
   const existing = await prisma.user.findUnique({ where: { email: normalized } });
-  if (existing && !existing.isAnonymous) return existing;
+  if (existing && !existing.isAnonymous) {
+    throw new ApiError("CONFLICT", "An account with this email already exists — sign in instead");
+  }
   if (existing) {
     return prisma.user.update({
       where: { email: normalized },
-      data: { isAnonymous: false },
+      data: { isAnonymous: false, passwordHash },
     });
   }
   return prisma.user.create({
-    data: { email: normalized, plan: "FREE", isAnonymous: false },
+    data: { email: normalized, plan: "FREE", isAnonymous: false, passwordHash },
   });
+}
+
+export async function authenticateUser(email: string, password: string) {
+  const prisma = getPrisma();
+  const normalized = email.trim().toLowerCase();
+  const user = await prisma.user.findUnique({ where: { email: normalized } });
+  if (!user || user.isAnonymous || !user.passwordHash) {
+    throw new ApiError("UNAUTHORIZED", "Invalid email or password");
+  }
+  const ok = await verifyPassword(password, user.passwordHash);
+  if (!ok) throw new ApiError("UNAUTHORIZED", "Invalid email or password");
+  return user;
 }
 
 export async function mergeAnonymousUser(anonUserId: string, realUserId: string) {
