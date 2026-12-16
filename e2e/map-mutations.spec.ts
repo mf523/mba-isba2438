@@ -50,16 +50,23 @@ test("upload delete: own upload disappears from the workspace after deletion", a
 
   const uploadName = `deletable-upload-${Date.now()}`;
   await page.goto("/upload");
+  const uploaded = page.waitForResponse((response) =>
+    response.url().endsWith("/api/v1/papers") && response.request().method() === "POST",
+  );
   await page.locator('input#pdf').setInputFiles({
     name: `${uploadName}.pdf`,
     mimeType: "application/pdf",
     buffer: VALID_PDF,
   });
+  const { paper } = await (await uploaded).json();
   await expect(page.locator(".claim-pick li").first()).toBeVisible();
 
   await page.goto("/");
-  const row = page.locator(".upload-row", { hasText: uploadName });
+  const row = page.locator(".upload-row").filter({
+    has: page.locator(`a[href="/upload?paper=${paper.id}"]`),
+  });
   await expect(row).toBeVisible();
+  await expect(row).toContainText(paper.title);
 
   page.once("dialog", (dialog) => dialog.accept());
   await row.getByRole("button", { name: "Delete" }).click();
