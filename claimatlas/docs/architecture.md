@@ -2,8 +2,33 @@
 
 ClaimAtlas turns one paper (or one of your own claims) into a verifiable map of
 supporting and contradicting evidence against a curated arXiv corpus. This page
-reflects the code as it stands (see `prisma/schema.prisma`, `src/app/api/`,
-`src/lib/`, and `docker-compose.yml`).
+reflects the code as it stands — see `prisma/schema.prisma`, `src/app/api/`,
+`src/lib/`, and `docker-compose.yml`.
+
+## Who the users are
+
+- **Researchers and students** writing a literature review: upload a paper,
+  check its extracted claims against the corpus, verify or reject each evidence
+  link, and export a Markdown scaffold.
+- **Hypothesis-first users**: state a claim of their own (no paper needed) and
+  get the corpus evidence for and against it.
+- **Anonymous visitors** (device cookie, capped at 3 uploads/hour) and
+  **registered users** (Google sign-in, capped-hosted-extraction trial, no
+  upload cap); every verification is attributed to the reviewing user.
+
+## Components and responsibilities
+
+| Component | Runs | Responsible for | Not responsible for |
+|---|---|---|---|
+| Browser UI | React (Next.js App Router) | pages `/`, `/upload`, `/maps/new`, `/maps/[id]`; prop-driven map components; draft + saved-draft lists in `localStorage`; calling the API and the SSE stream | direct DB access; secrets |
+| Web container | `next start` (:3000) | all HTTP: route handlers under `/api/v1` + `/api/auth`; PDF text extraction (unpdf, in-memory); uniform error envelope, validation, idempotency, rate limits, request logs; **creating evidence links** (map expansion matches claims against the corpus and writes `Edge` rows); SSE updates; queuing extraction jobs | running LLM extraction; PDF file storage |
+| Worker container | `tsx src/worker.ts` loop | claiming `ExtractionJob` rows (lease + heartbeat), running **claim extraction** via the orchestrator: hosted Ollama `gpt-oss:20b` (JSON-in-prompt + one Zod repair round-trip) or the deterministic mock fallback per entitlement tier; writing claims + strength scores | creating evidence links; crawling arXiv (no handler — a queued `CrawlJob` fails honestly); HTTP serving |
+| PostgreSQL 16 | container + `pgdata` volume | all persistence (11 Prisma models), unique keys, indexes | — |
+| Ollama Cloud | `ollama.com` | hosted `gpt-oss:20b` inference | anything else — called only by the worker |
+
+The compose file also defines a shared `uploads` volume; current code never
+writes files to it (PDF text is extracted in-memory and stored in the
+database), so it is not part of the data flow.
 
 ## System architecture
 
@@ -11,72 +36,72 @@ reflects the code as it stands (see `prisma/schema.prisma`, `src/app/api/`,
 flowchart LR
     subgraph browser["Browser"]
         UI["Next.js 16 App Router pages<br/>/ · /upload · /maps/new · /maps/[id]"]
+        STORE["localStorage<br/>auto-draft + saved drafts"]
     end
 
-    subgraph webapp["Web container (next start, :3000)"]
-        subgraph pages["React client components"]
-            Canvas["Canvas parent fetches via props<br/>(MapHeader, ClaimCard, Inspector, Tray)"]
-        end
-        subgraph api["Route handlers (/api/v1, /api/auth)"]
-            HTTP["http envelope<br/>ApiError + parseJsonBody (Zod)<br/>withIdempotency + withLogging"]
-            AUTH["identity: device cookie +<br/>signed session + Google OIDC"]
-            RT["papers · claims · maps · edges<br/>billing · session · health"]
-            SSE["GET /maps/:id/events (SSE)"]
-        end
-        ORCH["extraction-orchestrator<br/>queues ExtractionJob"]
-        PDF["unpdf text extraction"]
+    subgraph web["Web container (next start, :3000)"]
+        RT["Route handlers /api/v1 · /api/auth<br/>http envelope: ApiError + parseJsonBody (Zod)<br/>withIdempotency · rate limits · withLogging"]
+        AUTH["identity: device cookie,<br/>signed session, Google OIDC"]
+        PDF["unpdf text extraction (in-memory)"]
+        EXPAND["map expansion:<br/>match claims ↔ corpus, write Edge rows"]
+        SSE["GET /maps/:id/events (SSE)"]
     end
 
     subgraph worker["Worker container (tsx loop)"]
-        LOOP["claim → run → heartbeat →<br/>requeue-stale → fail job"]
-        HOSTED["Ollama hosted gpt-oss:20b<br/>(JSON-in-prompt + Zod repair)"]
+        LOOP["claim job → run → heartbeat<br/>→ requeue-stale → fail"]
+        ORCH["extraction orchestrator<br/>(runExtractionJob)"]
+        HOSTED["Ollama hosted gpt-oss:20b<br/>JSON-in-prompt + Zod repair"]
         MOCK["MockProvider stand-in"]
     end
 
-    PG[("PostgreSQL 16<br/>prisma 7 · pgdata volume")]
-    UPLOADS[("uploads shared volume")]
-    OLLAMA["Ollama Cloud<br/>ollama.com"]
-    ARXIV["arXiv (crawl budget,<br/>CrawlJob — stub)"]
+    PG[("PostgreSQL 16<br/>11 models · pgdata volume")]
+    OLLAMA["Ollama Cloud (ollama.com)"]
 
-    UI --> Canvas
-    Canvas -->|"fetch + EventSource"| RT
-    Canvas --> SSE
-    RT --> HTTP
+    UI <--> STORE
+    UI -->|"fetch + EventSource"| RT
+    UI --> SSE
     RT --> AUTH
-    RT --> PG
     RT --> PDF
-    PDF --> UPLOADS
-    RT --> ORCH
-    ORCH --> PG
-    LOOP --> PG
-    LOOP -->|"tier allows"| HOSTED
-    LOOP --> MOCK
+    RT --> EXPAND
+    RT -->|"read/write"| PG
+    PDF -->|"text → Paper rows"| PG
+    EXPAND -->|"Edge rows"| PG
+    RT -->|"queue ExtractionJob"| PG
+    LOOP -->|"claim + heartbeat"| PG
+    ORCH -->|"Claim + strength rows"| PG
+    LOOP --- ORCH
+    ORCH -->|"tier allows"| HOSTED
+    ORCH --> MOCK
     HOSTED <--> OLLAMA
-    ARXIV -.-> LOOP
-    WEBSTORAGE["localStorage<br/>auto-draft + saved drafts"]:::optional
-    UI <--> WEBSTORAGE
+    SSE -->|"map/deleted events + 2s poll fallback"| UI
 ```
 
-Request flow highlights:
+### How a request travels (POST /api/v1/maps — create a map)
 
-- **W1 (upload → verify):** the upload page posts multipart form data to
-  `POST /api/v1/papers`; the server extracts PDF text (unpdf), normalizes it,
-  queues an `ExtractionJob`, and the worker produces claims + candidate edges.
-  The user assembles a map from the extracted claims, expands it against the
-  corpus, verifies/rejects edges, and exports Markdown.
-- **W2 (claim-first):** `POST /api/v1/claims {text}` creates a user-authored
-  claim with no paper; the map is created with `rootClaimId` and the corpus is
-  matched by expansion. Drafts (auto + saved list) live in browser
-  localStorage.
-- **Live updates:** `GET /maps/:id/events` pushes `map`/`deleted` SSE events;
-  the canvas falls back to 2s polling when the stream closes.
-- **Errors** always use the uniform envelope
-  `{error: {code, message, fieldErrors?}}` (400/401/402/403/404/409/413/422/501/500)
-  via `parseJsonBody` + `handleApiError`; every request logs
-  `[api] METHOD /path -> STATUS Xms`.
-- **Entitlements** (`src/lib/entitlements`): anonymous and post-trial tiers run
-  the mock provider; the 5-paper registered trial and paid plans use hosted
-  extraction, charged as `GRANT`/`USAGE` ledger rows, idempotent per key.
+1. The map page's parent component calls `api("/api/v1/maps", {method: "POST", body})`
+   — a thin `fetch` wrapper carrying the device/session cookies.
+2. Next.js routes the request to the handler in `src/app/api/v1/maps/route.ts`;
+   `withLogging` notes the arrival time.
+3. `requireUser` resolves the caller: the signed session cookie (registered
+   user) or, failing that, the device cookie → the anonymous `User` row
+   (created on first visit).
+4. `parseJsonBody` parses the body with the Zod schema — malformed JSON →
+   `400`, schema miss → `422` with `fieldErrors`; a per-user rate-limit check
+   (20 maps/hour) follows.
+5. `withIdempotency` looks up the `Idempotency-Key`: a seen key replays the
+   stored `IdempotencyRecord` response instead of re-executing.
+6. Prisma validates the `rootClaimId`, then inserts the `Map` plus its
+   `MapClaim` rows in one call and returns the created row.
+7. The handler wraps the result as `{map}` with status **201**;
+   `withLogging` emits `[api] POST /api/v1/maps -> 201 Xms`.
+8. The client receives the JSON envelope, refreshes its state, and the map
+   canvas re-renders; concurrent viewers see the change via the SSE stream or
+   the 2-second poll fallback.
+
+Error path: any thrown `ApiError` (or stray `ZodError`, or known Prisma
+error — P2002/P2003/P2025) is converted by `handleApiError` into the uniform
+envelope `{error: {code, message, fieldErrors?}}`; anything unknown logs and
+returns `500 INTERNAL`.
 
 ## Entity relationship diagram
 
@@ -188,4 +213,6 @@ erDiagram
 ```
 
 (11 Prisma models, `prisma/schema.prisma`. `IdempotencyRecord` is standalone —
-one replay record per client `Idempotency-Key` per user.)
+one replay record per client `Idempotency-Key` per user. `CrawlJob` and the
+`CRAWL` paper source exist in the schema for the planned budget-capped crawl;
+no crawler runs today.)
