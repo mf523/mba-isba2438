@@ -3,6 +3,8 @@ import { requireUser } from "@/lib/identity";
 import { ApiError, handleApiError } from "@/lib/http/errors";
 import { withLogging } from "@/lib/http/logger";
 import { withIdempotency } from "@/lib/http/idempotency";
+import { isSamePaper, paperIdentitySelect } from "@/lib/evidence";
+import { visibleClaimPapersWhere } from "@/lib/papers";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -43,12 +45,12 @@ export const POST = withLogging(async (request: Request, { params }: Params) => 
 
     return await withIdempotency(request, user.id, async () => {
       const claims = await prisma.claim.findMany({
-        where: { mapClaims: { some: { mapId: id } } },
-        include: { paper: { select: { id: true } } },
+        where: { mapClaims: { some: { mapId: id } }, ...visibleClaimPapersWhere(user.id) },
+        include: { paper: { select: paperIdentitySelect } },
       });
       const corpusPapers = await prisma.paper.findMany({
         where: { source: "CORPUS", parseStatus: "OK" },
-        select: { id: true, title: true, textNormalized: true },
+        select: { ...paperIdentitySelect, textNormalized: true },
       });
 
       let edgesCreated = 0;
@@ -56,7 +58,7 @@ export const POST = withLogging(async (request: Request, { params }: Params) => 
         const words = significantWords(claim.text);
         if (words.length === 0) continue;
         const scored = corpusPapers
-          .filter((p) => p.id !== claim.paperId)
+          .filter((p) => !isSamePaper(claim.paper, p))
           .map((p) => {
             const haystack = `${p.title ?? ""} ${p.textNormalized ?? ""}`.toLowerCase();
             const hits = words.filter((w) => haystack.includes(w)).length;

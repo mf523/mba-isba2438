@@ -1,6 +1,6 @@
-import { getPrisma } from "@/lib/prisma";
+import { mapWithEvidence } from "@/lib/maps";
 import { requireUser } from "@/lib/identity";
-import { ApiError, handleApiError } from "@/lib/http/errors";
+import { handleApiError } from "@/lib/http/errors";
 import { withLogging } from "@/lib/http/logger";
 
 type Params = { params: Promise<{ id: string }> };
@@ -9,29 +9,7 @@ export const GET = withLogging(async (request: Request, { params }: Params) => {
   try {
     const user = await requireUser(request);
     const { id } = await params;
-    const map = await getPrisma().map.findFirst({
-      where: { id, ownerId: user.id },
-      include: {
-        rootClaim: { select: { text: true } },
-        mapClaims: {
-          orderBy: { position: "asc" },
-          include: {
-            claim: {
-              include: {
-                edges: {
-                  where: { deletedAt: null },
-                  include: {
-                    evidencePaper: { select: { title: true, arxivId: true } },
-                    verificationEvents: { orderBy: { createdAt: "desc" }, take: 1 },
-                  },
-                },
-              },
-            },
-          },
-        },
-      },
-    });
-    if (!map) throw new ApiError("NOT_FOUND", "map not found");
+    const map = await mapWithEvidence(id, user.id);
 
     const lines: string[] = [
       `# ${map.title}`,

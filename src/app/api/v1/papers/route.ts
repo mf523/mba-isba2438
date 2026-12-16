@@ -5,18 +5,20 @@ import { normalizeText, isParseable } from "@/lib/parse/normalize";
 import { ApiError, handleApiError } from "@/lib/http/errors";
 import { withLogging } from "@/lib/http/logger";
 import { cursorParams, pageResponse } from "@/lib/pagination";
+import { visiblePapersWhere } from "@/lib/papers";
 
 const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
 
 export const GET = withLogging(async (request: Request) => {
   try {
-    await requireUser(request);
+    const user = await requireUser(request);
     const { cursor, limit } = cursorParams(request);
     const prisma = getPrisma();
     const source = new URL(request.url).searchParams.get("source");
     const papers = await prisma.paper.findMany({
       where: {
-        parseStatus: "OK",
+        ...visiblePapersWhere(user.id),
+        ...(source === "UPLOAD" ? {} : { parseStatus: "OK" }),
         ...(source === "UPLOAD" || source === "CORPUS" ? { source } : {}),
       },
       orderBy: { id: "asc" },
@@ -44,7 +46,12 @@ export const POST = withLogging(async (request: Request) => {
     if (!deviceId) {
       deviceId = crypto.randomUUID();
     }
-    const user = await getOrCreateAnonymousUser(deviceId);
+    const user = await requireUser(request).catch((error: unknown) => {
+      if (error instanceof ApiError && error.code === "UNAUTHORIZED") {
+        return getOrCreateAnonymousUser(deviceId);
+      }
+      throw error;
+    });
 
     if (user.isAnonymous && (await uploadsInLastHour(user.id)) >= ANON_UPLOAD_LIMIT_PER_HOUR) {
       throw new ApiError(

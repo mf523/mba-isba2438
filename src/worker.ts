@@ -36,7 +36,7 @@ async function main(): Promise<void> {
       const crawlJobId = await claimNextJob(workerId);
       if (crawlJobId) {
         console.log(`[${workerId}] claimed crawl job ${crawlJobId}`);
-        await failJob(crawlJobId, workerId, "no handler registered in M0 skeleton (crawl orchestrator lands M1)");
+        await failJob(crawlJobId, workerId, "Crawling is not available yet.");
         continue;
       }
 

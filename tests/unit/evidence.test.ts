@@ -1,0 +1,33 @@
+import { describe, expect, it } from "vitest";
+import { independentEvidence, isSamePaper } from "../../src/lib/evidence";
+
+const source = { id: "upload", title: "Attention Is All You Need", arxivId: "1706.03762v2" };
+const independent = { id: "bert", title: "BERT: Pre-training of Deep Bidirectional Transformers", arxivId: "1810.04805" };
+
+describe("independent evidence", () => {
+  it.each([
+    { ...source, title: "Renamed paper" },
+    { ...source, id: "corpus", arxivId: "1706.03762v1", title: "Other metadata" },
+    { id: "corpus", title: "  ATTENTION-is all you need.pdf ", arxivId: null },
+    { id: "download", title: "1706.03762v3.pdf", arxivId: null },
+  ])("recognizes another copy of the source paper: $id / $title", (paper) => {
+    expect(isSamePaper(source, paper)).toBe(true);
+  });
+
+  it("keeps different papers and evidence for claims without a source paper", () => {
+    expect(isSamePaper(source, independent)).toBe(false);
+    expect(isSamePaper(null, source)).toBe(false);
+    expect(isSamePaper(
+      { id: "a", title: "", arxivId: null },
+      { id: "b", title: "", arxivId: null },
+    )).toBe(false);
+  });
+
+  it("filters previously stored self-citations without changing valid edges", () => {
+    const valid = { id: "valid", evidencePaper: independent, quote: "Evidence from another paper." };
+    expect(independentEvidence(source, [
+      { id: "self", evidencePaper: source, quote: "Source quote." },
+      valid,
+    ])).toEqual([valid]);
+  });
+});

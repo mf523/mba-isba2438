@@ -26,15 +26,15 @@ export default function WorkspacePage() {
       <header className="workspace-header">
         <div>
           <h1>ClaimAtlas</h1>
-          <p className="tagline">Turn one paper into a verifiable map of supporting and contradicting evidence.</p>
+          <p className="tagline">Turn a paper or your own claim into a verifiable map of supporting and contradicting evidence.</p>
         </div>
       </header>
 
       <AuthErrorNote />
 
       <div className="actions">
-        <Link className="btn primary" href="/upload">Upload a paper (W1)</Link>
-        <Link className="btn" href="/maps/new">Start from your own claim (W2)</Link>
+        <Link className="btn primary" href="/upload">Upload a paper</Link>
+        <Link className="btn" href="/maps/new">Start from your own claim</Link>
       </div>
 
       <section>

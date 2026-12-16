@@ -5,7 +5,7 @@ import SiteHeader from "@/components/SiteHeader";
 export const metadata: Metadata = {
   title: "ClaimAtlas",
   description:
-    "Turn one paper into a verifiable map of supporting and contradicting evidence across research.",
+    "Turn a paper or your own claim into a verifiable map of supporting and contradicting evidence across research.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

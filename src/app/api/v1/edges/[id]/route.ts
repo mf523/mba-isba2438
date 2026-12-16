@@ -2,6 +2,8 @@ import { getPrisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/identity";
 import { ApiError, handleApiError } from "@/lib/http/errors";
 import { withLogging } from "@/lib/http/logger";
+import { isSamePaper, paperIdentitySelect } from "@/lib/evidence";
+import { visibleClaimPapersWhere, visiblePapersWhere } from "@/lib/papers";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -13,16 +15,25 @@ export const GET = withLogging(async (request: Request, { params }: Params) => {
       where: {
         id,
         deletedAt: null,
-        claim: { mapClaims: { some: { map: { ownerId: user.id } } } },
+        claim: {
+          mapClaims: { some: { map: { ownerId: user.id } } },
+          ...visibleClaimPapersWhere(user.id),
+        },
+        evidencePaper: visiblePapersWhere(user.id),
       },
       include: {
-        claim: { select: { id: true, text: true } },
-        evidencePaper: { select: { id: true, arxivId: true, title: true } },
+        claim: { select: { id: true, text: true, paper: { select: paperIdentitySelect } } },
+        evidencePaper: { select: paperIdentitySelect },
         verificationEvents: { orderBy: { createdAt: "desc" } },
       },
     });
-    if (!edge) throw new ApiError("NOT_FOUND", "edge not found");
-    return Response.json({ edge }, { headers: { "cache-control": "no-store" } });
+    if (!edge || isSamePaper(edge.claim.paper, edge.evidencePaper)) {
+      throw new ApiError("NOT_FOUND", "edge not found");
+    }
+    return Response.json(
+      { edge: { ...edge, claim: { id: edge.claim.id, text: edge.claim.text } } },
+      { headers: { "cache-control": "no-store" } },
+    );
   } catch (error) {
     return handleApiError(error);
   }

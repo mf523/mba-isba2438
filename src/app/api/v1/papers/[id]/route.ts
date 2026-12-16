@@ -3,15 +3,16 @@ import { requireUser } from "@/lib/identity";
 import { ApiError, handleApiError } from "@/lib/http/errors";
 import { withLogging } from "@/lib/http/logger";
 import { withIdempotency } from "@/lib/http/idempotency";
+import { visiblePapersWhere } from "@/lib/papers";
 
 type Params = { params: Promise<{ id: string }> };
 
 export const GET = withLogging(async (request: Request, { params }: Params) => {
   try {
-    await requireUser(request);
+    const user = await requireUser(request);
     const { id } = await params;
-    const paper = await getPrisma().paper.findUnique({
-      where: { id },
+    const paper = await getPrisma().paper.findFirst({
+      where: { id, ...visiblePapersWhere(user.id) },
       select: {
         id: true,
         arxivId: true,
