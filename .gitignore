@@ -1,15 +1,49 @@
-# data files created by running the tool
-products.json
-*.json.bak
+# See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
 
-# scratch data used while trying things out (keep demo source files only)
-store.json
-inventory.json
-broken.json
+# dependencies
+/node_modules
+/.pnp
+.pnp.*
+.yarn/*
+!.yarn/patches
+!.yarn/plugins
+!.yarn/releases
+!.yarn/versions
 
-# python
-__pycache__/
-*.pyc
+# testing
+/coverage
 
-# atomic-write temp files (should never survive, just in case)
-.products-*.tmp
+# next.js
+/.next/
+/out/
+
+# production
+/build
+
+# misc
+.DS_Store
+*.pem
+
+# debug
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+
+# env files (can opt-in for committing if needed)
+.env*
+!.env.example
+
+# prisma generated client
+/src/generated/
+
+# vercel
+.vercel
+
+# typescript
+*.tsbuildinfo
+next-env.d.ts
+
+# playwright
+test-results/
+playwright-report/

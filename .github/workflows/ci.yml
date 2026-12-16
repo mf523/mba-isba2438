@@ -16,8 +16,7 @@ jobs:
     timeout-minutes: 15
     defaults:
       run:
-        working-directory: claimatlas
-    env:
+            env:
       DATABASE_URL: postgresql://claimatlas:claimatlas@localhost:5432/claimatlas
       TEST_DATABASE_URL: postgresql://claimatlas:claimatlas@localhost:5432/claimatlas
     services:
@@ -40,7 +39,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: claimatlas/package-lock.json
+          cache-dependency-path: package-lock.json
       - run: npm ci
       - run: npx prisma migrate deploy
       - run: npm run lint
@@ -55,8 +54,7 @@ jobs:
     timeout-minutes: 20
     defaults:
       run:
-        working-directory: claimatlas
-    env:
+            env:
       DATABASE_URL: postgresql://claimatlas:claimatlas@localhost:5432/claimatlas
     services:
       postgres:
@@ -78,7 +76,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: claimatlas/package-lock.json
+          cache-dependency-path: package-lock.json
       - run: npm ci
       - run: npx prisma migrate deploy
       - run: npm run db:seed
@@ -95,6 +93,6 @@ jobs:
         with:
           name: playwright-artifacts
           path: |
-            claimatlas/test-results/
-            claimatlas/playwright-report/
+            test-results/
+            playwright-report/
           retention-days: 5

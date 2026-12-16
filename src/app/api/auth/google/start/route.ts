@@ -1,18 +1,24 @@
-import { ApiError, handleApiError } from "@/lib/http/errors";
+import { handleApiError } from "@/lib/http/errors";
 import { withLogging } from "@/lib/http/logger";
 import { newOauthState, oauthStateCookie } from "@/lib/identity";
 import { googleAuthorizeUrl, googleConfig } from "@/lib/oauth";
 
 export const GET = withLogging(async (request: Request) => {
+  const origin = new URL(request.url).origin;
   try {
     const config = googleConfig();
     if (!config) {
-      throw new ApiError(
-        "NOT_IMPLEMENTED",
-        "Google sign-in is not configured — set AUTH_GOOGLE_ID and AUTH_GOOGLE_SECRET (see README)",
-      );
+      // Friendly redirect, not a raw error page — the home page renders authError.
+      return new Response(null, {
+        status: 302,
+        headers: {
+          location: `${origin}/?authError=${encodeURIComponent(
+            "Google sign-in is not configured — add AUTH_GOOGLE_ID and AUTH_GOOGLE_SECRET to .env (see README), then restart the server.",
+          )}`,
+          "cache-control": "no-store",
+        },
+      });
     }
-    const origin = new URL(request.url).origin;
     const state = newOauthState();
     return new Response(null, {
       status: 302,

@@ -92,13 +92,15 @@ d("Google OAuth registration upgrade", () => {
     expect(cookieValue(response.headers.get("set-cookie"), "claimatlas_oauth_state")).toBeTruthy();
   });
 
-  it("start: honest 501 envelope when unconfigured", async () => {
+  it("start: unconfigured → friendly redirect home with authError (no raw error page)", async () => {
     delete process.env.AUTH_GOOGLE_ID;
     const mod = await import("../../src/app/api/auth/google/start/route");
     const response = await mod.GET(new Request("http://localhost:3000/api/auth/google/start"));
-    expect(response.status).toBe(501);
-    const body = await response.json();
-    expect(body.error.code).toBe("NOT_IMPLEMENTED");
+    expect(response.status).toBe(302);
+    const location = response.headers.get("location");
+    expect(location).toContain("localhost:3000/?authError=");
+    expect(location).toContain("not%20configured");
+    expect(response.headers.get("set-cookie")).toBeNull();
     process.env.AUTH_GOOGLE_ID = "test-client-id";
   });
 
