@@ -7,7 +7,6 @@ import { ProviderError, type ExtractionPaperInput, type ExtractionProvider } fro
 export const OLLAMA_MODEL = "deepseek-v4.1-flash:cloud";
 export const OLLAMA_THINKING = "max";
 export const OLLAMA_TIMEOUT_MS = 600_000;
-const MAX_PAPER_CHARS = 60_000;
 const MAX_EVIDENCE_CHARS = 12_000;
 
 export interface OllamaConfig {
@@ -32,6 +31,8 @@ export interface EvidencePair {
   claim: string;
   paper: ExtractionPaperInput & { id: string };
 }
+
+const ClaimsSchema = ExtractionResultSchema.pick({ claims: true });
 
 const JudgementSchema = z.object({
   id: z.string().min(1),
@@ -85,17 +86,23 @@ export class LocalOllamaProvider implements ExtractionProvider {
   }
 
   async extract(paper: ExtractionPaperInput): Promise<ExtractionResult> {
-    const fullText = paper.fullText.slice(0, MAX_PAPER_CHARS);
+    const fullText = paper.fullText;
     const result = await this.structured(
-      'Extract up to six specific, substantive claims actually made by this paper. Do not substitute arbitrary opening sentences or invent findings. Include at least one exact verbatim supporting quote per claim. Do not infer relations to papers not supplied. Schema: {"claims":[{"text":string,"supportingQuotes":string[],"strengthScore":null}],"relations":[]}. Return an empty claims array when the text contains no research claims.',
+      [
+        "Read the entire supplied paper, including later results, discussion, conclusions and appendices, before choosing claims. Do not stop at the abstract or opening pages.",
+        "Extract only the paper's few most important claims, up to six, ordered from most to least central. Return fewer when warranted; do not invent claims to fill a quota or repeat the same finding.",
+        "A claim is a finding or conclusion that this paper argues for. Never use the title, authors, affiliations, notices, background about earlier work, future plans, or a description of the method as a claim. A description of how a method works is not a finding about what it achieves.",
+        "Write each claim as one sentence that stands on its own, naming the method or system instead of 'we' or 'our model'. Preserve the paper's qualifications, key numbers and comparisons.",
+        "For each claim, copy one short verbatim supporting quote from the paper (under 300 characters, from a single sentence). Omit claims for which the paper provides no supporting quote.",
+        "Return only claims. Links to other papers are judged separately; do not return relations or evidence-link judgments. Return an empty claims array if the paper contains no findings or conclusions.",
+        'Schema: {"claims":[{"text":string,"supportingQuotes":[string]}]}.',
+      ].join(" "),
       { title: paper.title, arxivId: paper.arxivId, text: fullText },
-      ExtractionResultSchema,
+      ClaimsSchema,
     );
     const seen = new Set<string>();
     const claims = result.claims.filter((claim) => {
-      if (!claim.supportingQuotes.some((quote) => containsQuote(fullText, quote))) {
-        throw new ProviderError(this.name, "An extracted claim had no quote in the paper");
-      }
+      if (!claim.supportingQuotes.some((quote) => containsQuote(fullText, quote))) return false;
       const key = normalizeText(claim.text).toLowerCase();
       if (seen.has(key)) return false;
       seen.add(key);

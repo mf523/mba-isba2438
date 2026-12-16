@@ -11,6 +11,7 @@ let prisma: PrismaClient;
 beforeAll(() => {
   if (!TEST_DATABASE_URL) return;
   process.env.DATABASE_URL = TEST_DATABASE_URL;
+  process.env.OLLAMA_BASE_URL = "http://127.0.0.1:9";
   prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: TEST_DATABASE_URL }) });
 });
 
