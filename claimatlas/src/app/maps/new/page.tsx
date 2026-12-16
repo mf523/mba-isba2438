@@ -3,7 +3,15 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api, ApiClientError } from "@/lib/client";
-import { clearClaimDraft, loadClaimDraft, saveClaimDraft } from "@/lib/claim-draft";
+import {
+  clearClaimDraft,
+  deleteDraftFromList,
+  loadClaimDraft,
+  loadDraftList,
+  saveClaimDraft,
+  saveDraftToList,
+  type SavedDraft,
+} from "@/lib/claim-draft";
 
 export default function NewClaimMapPage() {
   const router = useRouter();
@@ -11,25 +19,53 @@ export default function NewClaimMapPage() {
   const [restored, setRestored] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [drafts, setDrafts] = useState<SavedDraft[]>([]);
+  const [draftsReset, setDraftsReset] = useState(false);
+  const [confirmingDraftId, setConfirmingDraftId] = useState<string | null>(null);
 
   useEffect(() => {
-    try {
-      const draft = loadClaimDraft(window.localStorage);
-      if (draft) {
-        const frame = requestAnimationFrame(() => {
+    const frame = requestAnimationFrame(() => {
+      try {
+        const draft = loadClaimDraft(window.localStorage);
+        if (draft) {
           setText(draft);
           setRestored(true);
-        });
-        return () => cancelAnimationFrame(frame);
+        }
+      } catch {
+        // storage unavailable — form still works without drafts
       }
-    } catch {
-      // storage unavailable — form still works without drafts
-    }
+      const { items, reset } = loadDraftList(window.localStorage);
+      setDrafts(items);
+      setDraftsReset(reset);
+    });
+    return () => cancelAnimationFrame(frame);
   }, []);
 
   function update(value: string) {
     setText(value);
     saveClaimDraft(window.localStorage, value);
+  }
+
+  function saveDraft() {
+    if (!text.trim()) return;
+    const { items, reset } = saveDraftToList(window.localStorage, text);
+    setDrafts(items);
+    if (reset) setDraftsReset(true);
+  }
+
+  function reuseDraft(draft: SavedDraft) {
+    update(draft.text);
+    setRestored(false);
+  }
+
+  function removeDraft(id: string) {
+    if (confirmingDraftId !== id) {
+      setConfirmingDraftId(id);
+      return;
+    }
+    setConfirmingDraftId(null);
+    const { items } = deleteDraftFromList(window.localStorage, id);
+    setDrafts(items);
   }
 
   async function create() {
@@ -70,10 +106,49 @@ export default function NewClaimMapPage() {
         onChange={(e) => update(e.target.value)}
       />
       {restored && !busy && <p className="muted" role="status">Draft restored from your last visit.</p>}
+      {draftsReset && (
+        <p className="error-box" role="status" data-testid="drafts-reset">
+          Stored drafts were unreadable and have been reset.
+          <button className="btn small" onClick={() => setDraftsReset(false)}>Dismiss</button>
+        </p>
+      )}
       {error && <p className="error-box" role="alert">{error}</p>}
-      <button className="btn primary" onClick={create} disabled={busy || !text.trim()}>
-        {busy ? "Assembling map…" : "Create claim map"}
-      </button>
+      <div className="actions">
+        <button className="btn primary" onClick={create} disabled={busy || !text.trim()}>
+          {busy ? "Assembling map…" : "Create claim map"}
+        </button>
+        <button className="btn" onClick={saveDraft} disabled={!text.trim()} data-testid="save-draft">
+          Save draft
+        </button>
+      </div>
+
+      <section className="drafts" data-testid="drafts-list">
+        <h2>Saved drafts</h2>
+        {drafts.length === 0 ? (
+          <p className="muted" data-testid="drafts-empty">
+            No saved drafts yet — write a claim above and press “Save draft” to keep it here.
+          </p>
+        ) : (
+          <ul className="map-list">
+            {drafts.map((d) => (
+              <li key={d.id} className="upload-row">
+                <span className="draft-text">{d.text.length > 90 ? `${d.text.slice(0, 90)}…` : d.text}</span>
+                <span className="muted">{new Date(d.savedAt).toLocaleString()}</span>
+                <span className="canvas-header-actions">
+                  <button className="btn small" onClick={() => reuseDraft(d)}>Reuse</button>
+                  <button
+                    className="btn small danger"
+                    onClick={() => removeDraft(d.id)}
+                    data-testid={`delete-draft-${d.id}`}
+                  >
+                    {confirmingDraftId === d.id ? "Really delete?" : "Delete"}
+                  </button>
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
     </main>
   );
 }

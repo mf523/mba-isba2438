@@ -51,3 +51,39 @@ test("W2 draft: unsent claim text survives a refresh, then clears after submit",
   await expect(page.locator(".text-area")).toHaveValue("");
   expect(consoleErrors).toEqual([]);
 });
+
+test("W2 drafts list: save, persist, reuse, delete, empty state, corrupt-reset notice", async ({ page }) => {
+  const consoleErrors = trackConsoleErrors(page);
+  await page.goto("/maps/new");
+  await expect(page.getByTestId("drafts-empty")).toBeVisible();
+
+  const first = "Drafted claim one: retrieval beats long context stuffing.";
+  const second = "Drafted claim two: curriculum learning speeds convergence.";
+  await page.locator(".text-area").fill(first);
+  await page.getByTestId("save-draft").click();
+  await page.locator(".text-area").fill(second);
+  await page.getByTestId("save-draft").click();
+
+  const list = page.getByTestId("drafts-list");
+  await expect(list).toContainText(second);
+  await expect(list).toContainText(first);
+
+  await page.reload();
+  await expect(page.getByTestId("drafts-list")).toContainText(second);
+  await expect(page.getByTestId("drafts-list")).toContainText(first);
+
+  await list.getByRole("button", { name: "Reuse" }).first().click();
+  await expect(page.locator(".text-area")).toHaveValue(second);
+
+  const deleteBtn = list.getByRole("button", { name: "Delete" }).first();
+  await deleteBtn.click();
+  await list.getByRole("button", { name: "Really delete?" }).first().click();
+  await expect(list).toContainText(first);
+  await expect(list).not.toContainText(second);
+
+  await page.evaluate(() => window.localStorage.setItem("claimatlas.draftList.v1", "{broken"));
+  await page.reload();
+  await expect(page.getByTestId("drafts-reset")).toContainText("unreadable and have been reset");
+  await expect(page.getByTestId("drafts-empty")).toBeVisible();
+  expect(consoleErrors).toEqual([]);
+});

@@ -59,3 +59,77 @@ export function clearClaimDraft(storage: DraftStorage): void {
     // ignore
   }
 }
+
+const DRAFT_LIST_KEY = "claimatlas.draftList.v1";
+const DRAFT_LIST_MAX = 10;
+
+export type SavedDraft = { id: string; text: string; savedAt: number };
+
+export type DraftListResult = { items: SavedDraft[]; reset: boolean };
+
+function parseDraftList(raw: string | null): SavedDraft[] | null {
+  if (raw === null || raw === "") return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return null;
+    const items: SavedDraft[] = [];
+    for (const entry of parsed) {
+      if (entry === null || typeof entry !== "object") return null;
+      const { id, text, savedAt } = entry as { id?: unknown; text?: unknown; savedAt?: unknown };
+      if (typeof id !== "string" || id === "" || typeof text !== "string" || typeof savedAt !== "number") {
+        return null;
+      }
+      items.push({ id, text: text.slice(0, DRAFT_MAX), savedAt });
+    }
+    return items;
+  } catch {
+    return null;
+  }
+}
+
+export function loadDraftList(storage: DraftStorage): DraftListResult {
+  let raw: string | null = null;
+  try {
+    raw = storage.getItem(DRAFT_LIST_KEY);
+  } catch {
+    return { items: [], reset: false };
+  }
+  const items = parseDraftList(raw);
+  if (items === null) {
+    try {
+      storage.removeItem(DRAFT_LIST_KEY);
+    } catch {
+      // ignore
+    }
+    return { items: [], reset: true };
+  }
+  return { items, reset: false };
+}
+
+function writeDraftList(storage: DraftStorage, items: SavedDraft[]): void {
+  storage.setItem(DRAFT_LIST_KEY, JSON.stringify(items));
+}
+
+export function saveDraftToList(storage: DraftStorage, text: string, id?: string): DraftListResult {
+  const trimmed = text.trim();
+  if (!trimmed) return loadDraftList(storage);
+  const { items } = loadDraftList(storage);
+  const next = [{ id: id ?? `d${Date.now()}${Math.random().toString(36).slice(2, 8)}`, text: trimmed.slice(0, DRAFT_MAX), savedAt: Date.now() }, ...items].slice(0, DRAFT_LIST_MAX);
+  try {
+    writeDraftList(storage, next);
+  } catch {
+    // quota exceeded or storage unavailable — drafts are best-effort
+  }
+  return { items: next, reset: false };
+}
+
+export function deleteDraftFromList(storage: DraftStorage, id: string): DraftListResult {
+  const { items } = loadDraftList(storage);
+  const next = items.filter((d) => d.id !== id);
+  try {
+    writeDraftList(storage, next);
+  } catch {
+    // ignore
+  }
+  return { items: next, reset: false };
+}
