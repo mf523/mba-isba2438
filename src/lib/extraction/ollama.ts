@@ -36,7 +36,7 @@ const ClaimsSchema = ExtractionResultSchema.pick({ claims: true });
 
 const JudgementSchema = z.object({
   id: z.string().min(1),
-  relation: z.enum(["SUPPORTS", "CONTRADICTS", "UNRELATED"]),
+  relation: z.enum(["SUPPORTS", "CONTRADICTS", "EXTENDS", "UNRELATED"]),
   quote: z.string(),
   explanation: z.string().min(1),
 });
@@ -117,7 +117,7 @@ export class LocalOllamaProvider implements ExtractionProvider {
       id: paper.id, title: paper.title, text: paper.fullText.slice(0, MAX_EVIDENCE_CHARS),
     }])).values()];
     const result = await this.structured(
-      'Judge every claim/paper pair. SUPPORTS requires evidence for the actual claim. CONTRADICTS requires evidence against it. Shared terminology, a shared topic, or insufficient evidence is UNRELATED. For SUPPORTS and CONTRADICTS include an exact verbatim quote from that paper. For UNRELATED use an empty quote. Give one short factual explanation, not a reasoning trace. Return exactly one judgment for every supplied pair ID, no others. Schema: {"judgements":[{"id":string,"relation":"SUPPORTS"|"CONTRADICTS"|"UNRELATED","quote":string,"explanation":string}]}',
+      'Judge every claim/paper pair. SUPPORTS requires evidence for the actual claim. CONTRADICTS requires evidence against it. EXTENDS means the paper builds on the claimed result or reports a later result on the same task, benchmark or method, without confirming or refuting the claim. Shared terminology or a shared topic alone is UNRELATED. For SUPPORTS, CONTRADICTS and EXTENDS include an exact verbatim quote from that paper. For UNRELATED use an empty quote. Give one short factual explanation, not a reasoning trace. Return exactly one judgment for every supplied pair ID, no others. Schema: {"judgements":[{"id":string,"relation":"SUPPORTS"|"CONTRADICTS"|"EXTENDS"|"UNRELATED","quote":string,"explanation":string}]}',
       { pairs: pairs.map(({ id, claim, paper }) => ({ id, claim, paperId: paper.id })), papers },
       JudgementsSchema,
     );
