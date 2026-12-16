@@ -16,7 +16,7 @@
 
 - Trunk `main` is **PR-only**; a PR must cite the FR + TDD decision it implements; red-hat pass before merge.
 - Never switch another role's branch in your worktree; hand off through merged PRs. Compose runs **only** in the SE worktree.
-- Single-writer lanes: `tpm/` ← TPM · `pm/` ← PM hat · `pe/` ← PE hat · `claimatlas/docs/ai-devlog/` ← the engineering session that did the work · `prompts/<role>.md` = your session prompt log (course evidence — append your prompts).
+- Single-writer lanes: `tpm/` ← TPM · `pm/` ← PM hat · `pe/` ← PE hat · `docs/ai-devlog/` ← the engineering session that did the work · `prompts/<role>.md` = your session prompt log (course evidence — append your prompts).
 - `tpm/work-queue.md` is the only work channel for the engineer: read it first, claim via PR description + devlog, never work unqueued items.
 - `tpm/runs/` are append-only daily logs — never edit old runs. Status tables: traffic light in column 2 (🟢🟡🔴⚪, team-mechanisms §2.3).
 
@@ -24,7 +24,7 @@
 
 - All app paths are root-relative now: `src/…`, `prisma/…`, `e2e/…`, `docs/…` (the old `claimatlas/` prefix is gone from configs and CI). Historical logs (`tpm/`, devlog sessions before #21) still mention `claimatlas/…` — that's the old layout, leave them.
 
-## claimatlas — commands (run inside `claimatlas/`)
+## ClaimAtlas — commands (repo root)
 
 - Node 22. `npm ci` first — **postinstall runs `prisma generate`, which emits the client to `src/generated/prisma/client`** (custom output path). Never hand-edit it; after any `schema.prisma` change run `npx prisma generate`; `typecheck` fails without it.
 - `npm run dev` (Next) · `npm run worker` (tsx job runner) · `npm run lint` · `npm run typecheck` · `npm test` (unit only) · `npm run test:integration`.
@@ -33,7 +33,7 @@
 
 ## Next.js 16 — not what you remember
 
-`claimatlas/AGENTS.md` carries the generated warning: APIs/conventions differ from training data. **Read `claimatlas/node_modules/next/dist/docs/` before writing app code.**
+`AGENTS.md` carries the generated warning: APIs/conventions differ from training data. **Read `node_modules/next/dist/docs/` before writing app code.**
 
 ## Hard requirements (grade-affecting — func.md / TDD)
 
