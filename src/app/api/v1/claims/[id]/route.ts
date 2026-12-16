@@ -19,7 +19,7 @@ export const PATCH = withLogging(async (request: Request, { params }: Params) =>
     const { id } = await params;
     const prisma = getPrisma();
 
-    const claim = await prisma.claim.findUnique({ where: { id }, select: { id: true, isUserAuthored: true, userId: true } });
+    const claim = await prisma.claim.findUnique({ where: { id }, select: { id: true, text: true, isUserAuthored: true, userId: true } });
     if (!claim) throw new ApiError("NOT_FOUND", "claim not found");
     if (!claim.isUserAuthored) throw new ApiError("FORBIDDEN", "only user-authored claims can be edited");
     if (claim.userId !== user.id) throw new ApiError("FORBIDDEN", "only the claim's creator can edit it");
@@ -30,7 +30,22 @@ export const PATCH = withLogging(async (request: Request, { params }: Params) =>
     }
 
     return await withIdempotency(request, user.id, async () => {
-      const updated = await prisma.claim.update({ where: { id }, data: input });
+      const updated = await prisma.$transaction(async (tx) => {
+        const updated = await tx.claim.update({ where: { id }, data: input });
+        if (input.text !== undefined && input.text !== claim.text) {
+          await tx.edge.updateMany({
+            where: { claimId: id },
+            data: {
+              judgedByModel: false,
+              relation: "RELATED",
+              confidence: null,
+              verifyState: "UNREVIEWED",
+              gateExplanation: "The claim changed. This link needs a new model assessment.",
+            },
+          });
+        }
+        return updated;
+      });
       return { status: 200, body: { claim: updated } };
     });
   } catch (error) {

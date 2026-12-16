@@ -30,6 +30,12 @@ enum Relation {
   CONTRADICTS
   EXTENDS
   BACKGROUND
+  RELATED
+}
+
+enum ExtractionMethod {
+  MODEL
+  SENTENCE
 }
 
 enum EdgeVerifyState {
@@ -108,6 +114,7 @@ model Claim {
   text           String
   strengthScore  Int?
   isUserAuthored Boolean    @default(false)
+  extractionMethod ExtractionMethod @default(SENTENCE)
   edges          Edge[]
   mapClaims      MapClaim[]
   rootClaimOf    Map[]      @relation("MapRootClaim")
@@ -129,6 +136,7 @@ model Edge {
   pageRef            String?
   verifyState        EdgeVerifyState     @default(UNREVIEWED)
   gateExplanation    String?
+  judgedByModel      Boolean             @default(false)
   deletedAt          DateTime?
   createdAt          DateTime            @default(now())
   updatedAt          DateTime            @updatedAt

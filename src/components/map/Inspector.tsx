@@ -2,10 +2,11 @@
 
 interface EdgeRow {
   id: string;
-  relation: "SUPPORTS" | "CONTRADICTS" | "EXTENDS" | "BACKGROUND";
+  relation: "SUPPORTS" | "CONTRADICTS" | "EXTENDS" | "BACKGROUND" | "RELATED";
   confidence: number | null;
   quote: string | null;
-  verifyState: "UNVERIFIED" | "VERIFIED" | "REJECTED";
+  verifyState: "UNREVIEWED" | "VERIFIED" | "REJECTED";
+  gateExplanation: string | null;
   evidencePaper: { id: string; arxivId: string | null; title: string | null };
   verificationEvents: { action: string }[];
 }
@@ -31,7 +32,7 @@ export default function Inspector({ claim, busy, onClose, onVerify }: InspectorP
       ) : (
         <ul className="edge-list">
           {claim.edges.map((edge) => {
-            const state = edge.verificationEvents[0]?.action ?? edge.verifyState;
+            const state = edge.verifyState;
             return (
               <li key={edge.id} data-testid="edge-row">
                 <p>
@@ -47,6 +48,7 @@ export default function Inspector({ claim, busy, onClose, onVerify }: InspectorP
                   <p className="muted">confidence {(edge.confidence * 100).toFixed(0)}%</p>
                 )}
                 {edge.quote && <blockquote>{edge.quote}</blockquote>}
+                {edge.gateExplanation && <p className="muted">{edge.gateExplanation}</p>}
                 <div className="verify-actions">
                   <button className="btn small" onClick={() => void onVerify(edge, "VERIFIED")} disabled={busy}>
                     ✓ Verify

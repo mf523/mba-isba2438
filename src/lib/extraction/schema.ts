@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const RelationSchema = z.enum(["SUPPORTS", "CONTRADICTS", "EXTENDS", "BACKGROUND"]);
+export const RelationSchema = z.enum(["SUPPORTS", "CONTRADICTS", "EXTENDS", "BACKGROUND", "RELATED"]);
 export type Relation = z.output<typeof RelationSchema>;
 
 export const ExtractedClaimSchema = z.object({
@@ -21,6 +21,7 @@ export const ExtractedRelationSchema = z.object({
 export type ExtractedRelation = z.output<typeof ExtractedRelationSchema>;
 
 export const ExtractionResultSchema = z.object({
+  method: z.enum(["MODEL", "SENTENCE"]).default("MODEL"),
   claims: z.array(ExtractedClaimSchema),
   relations: z.array(ExtractedRelationSchema).default([]),
 });

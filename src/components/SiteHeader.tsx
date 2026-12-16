@@ -5,7 +5,6 @@ import { sessionUserIdFrom } from "@/lib/identity";
 
 export default async function SiteHeader() {
   let email: string | null = null;
-  let trialNote: string | null = null;
   try {
     const jar = await cookies();
     const token = jar.get("claimatlas_session")?.value;
@@ -16,11 +15,7 @@ export default async function SiteHeader() {
         const user = await getPrisma().user.findUnique({ where: { id: userId } });
         if (user && !user.isAnonymous) {
           email = user.email;
-          if (user.plan === "FREE") {
-            const { trialGrantsUsed, TRIAL_PAPERS } = await import("@/lib/entitlements");
-            const remaining = Math.max(0, TRIAL_PAPERS - (await trialGrantsUsed(user.id)));
-            trialNote = ` · hosted trial ${remaining}/${TRIAL_PAPERS} left`;
-          }
+
         }
       }
     }
@@ -38,7 +33,6 @@ export default async function SiteHeader() {
         {email ? (
           <>
             Signed in as {email}
-            {trialNote ?? ""}
           </>
         ) : (
           <>Anonymous mode — uploads are capped at 3/hour.</>

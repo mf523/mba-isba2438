@@ -9,6 +9,7 @@ interface ClaimRow {
   text: string;
   strengthScore: number | null;
   isUserAuthored: boolean;
+  extractionMethod: "MODEL" | "SENTENCE";
 }
 
 interface PaperResponse {
@@ -18,6 +19,7 @@ interface PaperResponse {
     parseStatus: "PENDING" | "PARSING" | "OK" | "FAILED";
     parseReason: string | null;
     claims: ClaimRow[];
+    extractionJobs: { status: string; error: string | null }[];
   };
 }
 
@@ -29,6 +31,7 @@ export default function UploadPage() {
   const [error, setError] = useState<string | null>(null);
   const [paperId, setPaperId] = useState<string | null>(null);
   const [claims, setClaims] = useState<ClaimRow[]>([]);
+  const [extractionNotice, setExtractionNotice] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [title, setTitle] = useState("");
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -48,16 +51,22 @@ export default function UploadPage() {
       pollRef.current = setInterval(async () => {
         try {
           const { paper } = await api<PaperResponse>(`/api/v1/papers/${id}`);
-          if (paper.parseStatus === "FAILED") {
+          const job = paper.extractionJobs[0];
+          if (job?.status === "FAILED") {
+            stopPolling();
+            setError("Claim extraction could not finish. Please try again.");
+            setStage("failed");
+          } else if (paper.parseStatus === "FAILED") {
             stopPolling();
             setError(paper.parseReason ?? "The PDF could not be parsed.");
             setStage("failed");
-          } else if (paper.parseStatus === "OK" && paper.claims.length > 0) {
+          } else if (paper.parseStatus === "OK" && (paper.claims.length > 0 || job?.status === "DONE")) {
             stopPolling();
             const sorted = [...paper.claims].sort(
               (a, b) => (b.strengthScore ?? -1) - (a.strengthScore ?? -1),
             );
             setClaims(sorted);
+            setExtractionNotice(job?.error ?? (sorted.length === 0 ? "No claims were found in this paper. Try another paper or start from your own claim." : null));
             setSelected(new Set(sorted.slice(0, 3).map((c) => c.id)));
             setStage("picking");
           }
@@ -72,6 +81,7 @@ export default function UploadPage() {
   async function upload(file: File) {
     setError(null);
     setStage("uploading");
+    setExtractionNotice(null);
     try {
       const form = new FormData();
       form.set("file", file);
@@ -154,7 +164,8 @@ export default function UploadPage() {
       {(stage === "picking" || stage === "building") && (
         <section>
           <h2>Pick the claims to map</h2>
-          <p className="muted">Top 3 are pre-selected — override freely.</p>
+          {extractionNotice && <p className="muted" role="status">{extractionNotice}</p>}
+          <p className="muted">The first 3 are pre-selected — override freely.</p>
           <ul className="claim-pick">
             {claims.map((c) => (
               <li key={c.id}>
@@ -165,6 +176,7 @@ export default function UploadPage() {
                     onChange={() => toggle(c.id)}
                   />
                   <span>{c.text}</span>
+                  {c.extractionMethod === "SENTENCE" && <span className="badge">Sentence candidate</span>}
                   {c.strengthScore !== null && (
                     <span className="badge">{c.strengthScore}/100</span>
                   )}

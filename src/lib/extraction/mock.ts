@@ -19,12 +19,12 @@ export class MockProvider implements ExtractionProvider {
     const claims = splitSentences(paper.fullText)
       .filter((s) => s.length >= MIN_CLAIM_LENGTH && s.endsWith("."))
       .slice(0, MAX_CLAIMS)
-      .map((text, i) => ({
+      .map((text) => ({
         text,
         supportingQuotes: [text],
-        strengthScore: 90 - i * 5,
+        strengthScore: null,
       }));
 
-    return { claims, relations: [] };
+    return { claims, relations: [], method: "SENTENCE" };
   }
 }

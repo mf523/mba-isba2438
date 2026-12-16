@@ -11,7 +11,7 @@ import { withLogging } from "@/lib/http/logger";
 
 const formSchema = z.object({
   email: z.string().trim().toLowerCase().email(),
-  password: z.string().min(1, "password is required"),
+  password: z.string().min(1, "Please enter your password."),
 });
 
 function redirect(location: string, setCookie?: string) {
@@ -25,9 +25,16 @@ function redirect(location: string, setCookie?: string) {
   });
 }
 
+function backWithError(message: string, email: string) {
+  const params = new URLSearchParams({ signinError: message, email });
+  return redirect(`/signin?${params.toString()}`);
+}
+
 export const POST = withLogging(async (request: Request) => {
+  let email = "";
   try {
     const form = formSchema.parse(Object.fromEntries((await request.formData()).entries()));
+    email = form.email;
     const user = await authenticateUser(form.email, form.password);
     const deviceId = deviceIdFrom(request);
     if (deviceId) {
@@ -38,11 +45,11 @@ export const POST = withLogging(async (request: Request) => {
     }
     return redirect("/", sessionCookie(user.id));
   } catch (error) {
-    if (error instanceof ApiError) return redirect(`/signin?authError=${encodeURIComponent(error.message)}`);
+    if (error instanceof ApiError) return backWithError(error.message, email);
     if (error instanceof z.ZodError) {
-      return redirect(`/signin?authError=${encodeURIComponent(error.issues[0]?.message ?? "check the form and try again")}`);
+      return backWithError(error.issues[0]?.message ?? "Please check the form and try again.", email);
     }
-    return redirect(`/signin?authError=${encodeURIComponent("sign-in failed — try again")}`);
+    return backWithError("Sign-in did not go through — please try again.", email);
   }
 });
 

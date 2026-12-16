@@ -100,7 +100,7 @@ export async function registerUser(email: string, passwordHash: string) {
   const normalized = email.trim().toLowerCase();
   const existing = await prisma.user.findUnique({ where: { email: normalized } });
   if (existing && !existing.isAnonymous) {
-    throw new ApiError("CONFLICT", "An account with this email already exists — sign in instead");
+    throw new ApiError("CONFLICT", "An account with this email already exists — try signing in instead.");
   }
   if (existing) {
     return prisma.user.update({
@@ -118,10 +118,10 @@ export async function authenticateUser(email: string, password: string) {
   const normalized = email.trim().toLowerCase();
   const user = await prisma.user.findUnique({ where: { email: normalized } });
   if (!user || user.isAnonymous || !user.passwordHash) {
-    throw new ApiError("UNAUTHORIZED", "Invalid email or password");
+    throw new ApiError("UNAUTHORIZED", "That email and password don't match an account. Check them and try again.");
   }
   const ok = await verifyPassword(password, user.passwordHash);
-  if (!ok) throw new ApiError("UNAUTHORIZED", "Invalid email or password");
+  if (!ok) throw new ApiError("UNAUTHORIZED", "That email and password don't match an account. Check them and try again.");
   return user;
 }
 

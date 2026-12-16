@@ -12,14 +12,14 @@ Status: feature-complete course bar — both graded workflows (W1, W2) demo end-
 
 ## Stack
 
-Next.js 16 (App Router, TypeScript) · Prisma 7 + PostgreSQL 16 · worker container (tsx job runner) · Docker Compose · Ollama Cloud (`deepseek-v4.1-flash:1214-cloud`, max-level thinking) for hosted claim extraction with a deterministic mock fallback.
+Next.js 16 (App Router, TypeScript) · Prisma 7 + PostgreSQL 16 · worker container (tsx job runner) · Docker Compose · a local Ollama server (`deepseek-v4.1-flash:cloud`, thinking at maximum) for claim extraction and evidence judging, with a deterministic sentence-split fallback when the model is unreachable.
 
 ## Setup
 
 Prerequisites: Node 22, Docker with Compose, npm.
 
 ```sh
-cp .env.example .env        # fill in values (see the table below; OLLAMA_API_KEY is optional)
+cp .env.example .env        # values are optional; see the table below
 npm ci
 docker compose up --build   # postgres → migrate (migrations + seed) → web → worker
 ```
@@ -28,7 +28,7 @@ docker compose up --build   # postgres → migrate (migrations + seed) → web �
 - Seed data: demo user `demo@claimatlas.local` (PRO plan with a ledger grant), sample corpus papers, one sample map.
 - Migrations/seed run automatically in compose; standalone: `npm run db:migrate`, `npm run db:seed`.
 
-For development without compose: `npm run dev` (web on :3000) plus `npm run worker` (extraction loop) — the worker reads `OLLAMA_API_KEY` from its environment; source `.env` first (`set -a; source .env; set +a`).
+For development without compose: `npm run dev` (web on :3000) plus `npm run worker` (extraction loop). Both talk to the Ollama server on this machine (`http://127.0.0.1:11434`) — no API key. From inside Docker the worker reaches the host at `http://host.docker.internal:11434`.
 
 ## Environment variables
 
@@ -38,16 +38,15 @@ Safe example values — all of these live in `.env` (git-ignored); [.env.example
 |---|---|---|---|
 | `DATABASE_URL` | `postgresql://claimatlas:claimatlas@localhost:5432/claimatlas` | web, worker, migrations | main Postgres connection; port 5432 is the compose postgres |
 | `TEST_DATABASE_URL` | `postgresql://claimatlas:claimatlas@localhost:5433/claimatlas` | integration tests | must point at the compose test DB (:5433), never the main DB |
-| `OLLAMA_API_KEY` | `1f12…` (your Ollama Cloud key) | worker | server-only, never `NEXT_PUBLIC_*`; unset/empty ⇒ the mock provider runs and hosted extraction is refused for non-entitled tiers |
-| `OLLAMA_BASE_URL` | `https://ollama.com` | worker | hosted endpoint; only honored when `OLLAMA_API_KEY` is set |
-| `OLLAMA_MODEL` | `deepseek-v4.1-flash:1214-cloud` | worker | hosted extraction model (max-level thinking enabled) |
+| `OLLAMA_BASE_URL` | `http://127.0.0.1:11434` | worker, web | the Ollama server on this machine; defaults there, refuses any non-local host |
+| `OLLAMA_DOCKER_BASE_URL` | `http://host.docker.internal:11434` | compose | what the containers use to reach the host's Ollama |
 | `AUTH_SECRET` | `dev-only-change-me` (set a real random string outside dev) | web | HMAC key for the signed session + OAuth-state cookies |
 | `STORAGE_PATH` | `/data/uploads` | web (defined) | reserved for file storage; current code extracts PDF text in-memory and does not write files |
 
 ## Workflow 1 — start from a paper (upload → map → verify → export)
 
 1. Open **/upload** (Workspace → "Upload a paper"), attach a text PDF (≤ 50 MB), upload. The server extracts and normalizes the text; broken PDFs fail honestly with a reason and can be retried.
-2. The extraction job runs (hosted model or mock) and the page lists the paper's **claims** with strength scores.
+2. The extraction job runs (local model, or sentence-split fallback when Ollama is unreachable) and the page lists the paper's **claims**.
 3. Tick the claims worth mapping (preselected), give the map a title (optional), press **Build map** — the map is created with your claims and matched against the corpus (expansion creates evidence edges).
 4. On the map page: click a claim to open the **Inspector**; each evidence edge shows relation, paper, confidence, and the exact quote — press **✓ Verify** or **✕ Reject** to record your review.
 5. **Promote** more claims from the tray (corpus claims not yet on the map), **✕** removes a claim from the map, edit/delete your own authored claims inline, rename or delete the map from the header.

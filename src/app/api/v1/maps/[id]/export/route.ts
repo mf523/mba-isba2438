@@ -20,6 +20,9 @@ export const GET = withLogging(async (request: Request, { params }: Params) => {
     ];
     for (const mc of map.mapClaims) {
       lines.push(`### ${mc.claim.text}`);
+      if (!mc.claim.isUserAuthored && mc.claim.extractionMethod === "SENTENCE") {
+        lines.push("*Sentence candidate; not extracted by the model.*");
+      }
       if (mc.claim.strengthScore !== null) {
         lines.push(`*Strength: ${mc.claim.strengthScore}/100*`);
       }
@@ -30,9 +33,10 @@ export const GET = withLogging(async (request: Request, { params }: Params) => {
       }
       for (const edge of mc.claim.edges) {
         const ref = edge.evidencePaper.arxivId ? ` (arXiv:${edge.evidencePaper.arxivId})` : "";
-        const state = edge.verificationEvents[0]?.action ?? edge.verifyState;
+        const state = edge.verifyState;
         lines.push(`- **${edge.relation}** — [${state}] ${edge.evidencePaper.title ?? "Untitled"}${ref}`);
         lines.push(`  > ${edge.quote}`);
+        if (edge.gateExplanation) lines.push(`  ${edge.gateExplanation}`);
       }
       lines.push("");
     }

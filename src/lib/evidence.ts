@@ -34,3 +34,13 @@ export function independentEvidence<T extends { evidencePaper: PaperIdentity }>(
 ): T[] {
   return edges.filter((edge) => !isSamePaper(source, edge.evidencePaper));
 }
+
+export function evidenceForDisplay<T extends { judgedByModel?: boolean; gateExplanation?: string | null }>(edge: T) {
+  if (edge.judgedByModel) return edge;
+  return {
+    ...edge,
+    relation: "RELATED" as const,
+    confidence: null,
+    gateExplanation: edge.gateExplanation ?? "Related paper only. This link has not been assessed by the model.",
+  };
+}

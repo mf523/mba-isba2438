@@ -2,7 +2,7 @@ import { getPrisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/identity";
 import { ApiError, handleApiError } from "@/lib/http/errors";
 import { withLogging } from "@/lib/http/logger";
-import { isSamePaper, paperIdentitySelect } from "@/lib/evidence";
+import { evidenceForDisplay, isSamePaper, paperIdentitySelect } from "@/lib/evidence";
 import { visibleClaimPapersWhere, visiblePapersWhere } from "@/lib/papers";
 
 type Params = { params: Promise<{ id: string }> };
@@ -31,7 +31,7 @@ export const GET = withLogging(async (request: Request, { params }: Params) => {
       throw new ApiError("NOT_FOUND", "edge not found");
     }
     return Response.json(
-      { edge: { ...edge, claim: { id: edge.claim.id, text: edge.claim.text } } },
+      { edge: evidenceForDisplay({ ...edge, claim: { id: edge.claim.id, text: edge.claim.text } }) },
       { headers: { "cache-control": "no-store" } },
     );
   } catch (error) {

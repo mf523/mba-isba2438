@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ExtractionResultSchema } from "../../src/lib/extraction/schema";
 import { MockProvider } from "../../src/lib/extraction/mock";
-import { hostedOllamaConfigFromEnv, HostedOllamaProvider } from "../../src/lib/extraction/hosted";
+import { LocalOllamaProvider } from "../../src/lib/extraction/ollama";
 import type { ExtractionPaperInput, ExtractionProvider } from "../../src/lib/extraction/types";
 
 interface ManifestPaper {
@@ -23,8 +23,6 @@ const fixtures: ExtractionPaperInput[] = FIXTURE_IDS.map((id) => {
   if (!paper) throw new Error(`fixture ${id} missing from corpus manifest`);
   return { arxivId: paper.arxivId, title: paper.title, fullText: paper.abstract };
 });
-
-const hostedConfig = hostedOllamaConfigFromEnv();
 
 describe("provider contract (TDD s11 parity gate)", () => {
   it("corpus manifest yields the required fixture papers", () => {
@@ -47,6 +45,8 @@ describe("provider contract (TDD s11 parity gate)", () => {
 
   it("MockProvider output satisfies the shared shape both providers must return", async () => {
     const result = await new MockProvider().extract(fixtures[0]);
+    expect(result.method).toBe("SENTENCE");
+    expect(result.claims.every((claim) => claim.strengthScore === null)).toBe(true);
     expect(Array.isArray(result.claims)).toBe(true);
     expect(Array.isArray(result.relations)).toBe(true);
     for (const claim of result.claims) {
@@ -55,17 +55,8 @@ describe("provider contract (TDD s11 parity gate)", () => {
     }
   });
 
-  (hostedConfig ? it : it.skip)("HostedOllamaProvider produces Zod-valid output for the same fixtures", async () => {
-    const provider = new HostedOllamaProvider(hostedConfig!);
-    for (const fixture of fixtures) {
-      const result = await provider.extract(fixture);
-      expect(ExtractionResultSchema.safeParse(result).success).toBe(true);
-    }
-  });
-
   it("every provider implementation conforms to the ExtractionProvider interface", () => {
-    const providers: ExtractionProvider[] = [new MockProvider()];
-    if (hostedConfig) providers.push(new HostedOllamaProvider(hostedConfig));
+    const providers: ExtractionProvider[] = [new MockProvider(), new LocalOllamaProvider()];
     for (const provider of providers) {
       expect(typeof provider.name).toBe("string");
       expect(typeof provider.extract).toBe("function");

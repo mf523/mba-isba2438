@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { independentEvidence, isSamePaper } from "../../src/lib/evidence";
+import { evidenceForDisplay, independentEvidence, isSamePaper } from "../../src/lib/evidence";
 
 const source = { id: "upload", title: "Attention Is All You Need", arxivId: "1706.03762v2" };
 const independent = { id: "bert", title: "BERT: Pre-training of Deep Bidirectional Transformers", arxivId: "1810.04805" };
@@ -30,4 +30,11 @@ describe("independent evidence", () => {
       valid,
     ])).toEqual([valid]);
   });
+});
+
+it("does not display legacy keyword matches as supporting evidence", () => {
+  const legacy = { id: "legacy", relation: "SUPPORTS", confidence: 0.9, judgedByModel: false, gateExplanation: null };
+  expect(evidenceForDisplay(legacy)).toMatchObject({ relation: "RELATED", confidence: null });
+  const assessed = { ...legacy, judgedByModel: true };
+  expect(evidenceForDisplay(assessed)).toEqual(assessed);
 });

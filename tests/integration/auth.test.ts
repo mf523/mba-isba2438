@@ -74,7 +74,8 @@ d("accounts: email + password", () => {
     const register = (await import("../../src/app/api/auth/register/route")).POST;
     const response = await register(form("/api/auth/register", { email: EMAIL, password: PASSWORD }));
     expect(response.status).toBe(302);
-    expect(response.headers.get("location")).toContain("already%20exists");
+    expect(response.headers.get("location")).toContain("signupError=");
+    expect(response.headers.get("location")).toContain(encodeURIComponent(EMAIL));
     expect(response.headers.get("set-cookie")).toBeNull();
   });
 
@@ -82,7 +83,7 @@ d("accounts: email + password", () => {
     const register = (await import("../../src/app/api/auth/register/route")).POST;
     const response = await register(form("/api/auth/register", { email: `short-${Date.now()}@example.com`, password: "short" }));
     expect(response.status).toBe(302);
-    expect(response.headers.get("location")).toContain("8%20characters");
+    expect(response.headers.get("location")).toContain("Please+use+at+least+8+characters");
   });
 
   it("signs in with the right password and refuses the wrong one", async () => {
@@ -90,7 +91,8 @@ d("accounts: email + password", () => {
 
     const wrong = await signin(form("/api/auth/signin", { email: EMAIL, password: "definitely-not-it" }));
     expect(wrong.status).toBe(302);
-    expect(wrong.headers.get("location")).toContain("Invalid%20email%20or%20password");
+    expect(wrong.headers.get("location")).toContain("signinError=");
+    expect(wrong.headers.get("location")).toContain(encodeURIComponent(EMAIL));
     expect(wrong.headers.get("set-cookie")).toBeNull();
 
     const ok = await signin(form("/api/auth/signin", { email: EMAIL, password: PASSWORD }));
@@ -103,7 +105,7 @@ d("accounts: email + password", () => {
     const signin = (await import("../../src/app/api/auth/signin/route")).POST;
     const unknown = await signin(form("/api/auth/signin", { email: `nobody-${Date.now()}@example.com`, password: PASSWORD }));
     expect(unknown.status).toBe(302);
-    expect(unknown.headers.get("location")).toContain("Invalid%20email%20or%20password");
+    expect(unknown.headers.get("location")).toContain("signinError=");
   });
 
   it("clears the session on signout", async () => {

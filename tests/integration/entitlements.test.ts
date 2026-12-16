@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PrismaClient } from "../../src/generated/prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
+import { MockProvider } from "../../src/lib/extraction/mock";
 
 const TEST_DATABASE_URL = process.env.TEST_DATABASE_URL;
 const d = TEST_DATABASE_URL ? describe : describe.skip;
@@ -60,20 +61,19 @@ async function paperWithJob(ownerId: string | null, suffix: string) {
 }
 
 d("entitlements in the extraction pipeline", () => {
-  it("anonymous owner: extraction runs the WebLLM stand-in and writes NO trial grant", async () => {
+  it("anonymous owner: sentence fallback completes without a trial grant", async () => {
     const user = await seededUser("FREE", true, "anon-trial-check");
     const { job } = await paperWithJob(user.id, "anon");
     const { runExtractionJob } = await import("../../src/lib/jobs/extraction-orchestrator");
-    await runExtractionJob(job.id, "worker-test");
+    await runExtractionJob(job.id, "worker-test", prisma, new MockProvider());
     await expect(prisma.extractionJob.findUniqueOrThrow({ where: { id: job.id } })).resolves.toMatchObject({ status: "DONE" });
     expect(await prisma.creditEntry.count({ where: { userId: user.id, kind: "GRANT" } })).toBe(0);
     expect(await prisma.claim.count({ where: { paperId: job.paperId } })).toBe(3);
   });
 
-  it("registered FREE: first 5 extractions charge GRANT rows, 6th is demoted (still completes)", async () => {
+  it("registered FREE: all extractions complete without trial charges or a downgrade", async () => {
     const user = await seededUser("FREE", false, "trial-user");
     const { runExtractionJob } = await import("../../src/lib/jobs/extraction-orchestrator");
-    const { MockProvider } = await import("../../src/lib/extraction/mock");
     process.env.OLLAMA_API_KEY = "test-key-trial-suite";
     try {
       for (let i = 1; i <= 6; i += 1) {
@@ -81,7 +81,7 @@ d("entitlements in the extraction pipeline", () => {
         await runExtractionJob(job.id, "worker-test", undefined, new MockProvider());
         await expect(prisma.extractionJob.findUniqueOrThrow({ where: { id: job.id } })).resolves.toMatchObject({ status: "DONE" });
         const grants = await prisma.creditEntry.count({ where: { userId: user.id, kind: "GRANT" } });
-        expect(grants).toBe(Math.min(i, 5));
+        expect(grants).toBe(0);
       }
     } finally {
       delete process.env.OLLAMA_API_KEY;
@@ -94,14 +94,14 @@ d("entitlements in the extraction pipeline", () => {
       }),
     );
     const body = await response.json();
-    expect(body.trialRemaining).toBe(0);
+    expect(body.trialRemaining).toBeNull();
   });
 
   it("PAID owner: extraction never charges a GRANT", async () => {
     const user = await seededUser("PRO", false, "paid-user");
     const { job } = await paperWithJob(user.id, "paid");
     const { runExtractionJob } = await import("../../src/lib/jobs/extraction-orchestrator");
-    await runExtractionJob(job.id, "worker-test");
+    await runExtractionJob(job.id, "worker-test", prisma, new MockProvider());
     await expect(prisma.extractionJob.findUniqueOrThrow({ where: { id: job.id } })).resolves.toMatchObject({ status: "DONE" });
     expect(await prisma.creditEntry.count({ where: { userId: user.id, kind: "GRANT" } })).toBe(0);
   });

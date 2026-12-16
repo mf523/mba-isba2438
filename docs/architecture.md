@@ -13,7 +13,7 @@ reflects the code as it stands — see `prisma/schema.prisma`, `src/app/api/`,
 - **Hypothesis-first users**: state a claim of their own (no paper needed) and
   get the corpus evidence for and against it.
 - **Anonymous visitors** (device cookie, capped at 3 uploads/hour) and
-  **registered users** (email & password sign-up, capped-hosted-extraction trial, no
+  **registered users** (email & password sign-up, no
   upload cap); every verification is attributed to the reviewing user.
 
 ## Components and responsibilities
@@ -22,9 +22,9 @@ reflects the code as it stands — see `prisma/schema.prisma`, `src/app/api/`,
 |---|---|---|---|
 | Browser UI | React (Next.js App Router) | pages `/`, `/upload`, `/maps/new`, `/maps/[id]`; prop-driven map components; draft + saved-draft lists in `localStorage`; calling the API and the SSE stream | direct DB access; secrets |
 | Web container | `next start` (:3000) | all HTTP: route handlers under `/api/v1` + `/api/auth`; PDF text extraction (unpdf, in-memory); uniform error envelope, validation, idempotency, rate limits, request logs; **creating evidence links** (map expansion matches claims against the corpus and writes `Edge` rows); SSE updates; queuing extraction jobs | running LLM extraction; PDF file storage |
-| Worker container | `tsx src/worker.ts` loop | claiming `ExtractionJob` rows (lease + heartbeat), running **claim extraction** via the orchestrator: hosted Ollama `deepseek-v4.1-flash:1214-cloud` with max-level thinking, JSON-in-prompt + one Zod repair round-trip (the worker heartbeats the job lease during the call and the HTTP request gets a 10-minute ceiling, so long thinking can neither time out nor lose the job) or the deterministic mock fallback per entitlement tier; writing claims + strength scores | creating evidence links; crawling arXiv (no handler — a queued `CrawlJob` fails honestly); HTTP serving |
+| Worker container | `tsx src/worker.ts` loop | claiming `ExtractionJob` rows (lease + heartbeat), running **claim extraction** via the orchestrator: the local Ollama server (`deepseek-v4.1-flash:cloud`, `think: "max"`, JSON-in-prompt + one repair round-trip; the worker heartbeats the job lease during the call and the HTTP request gets a 10-minute ceiling, so long thinking can neither time out nor lose the job) or a deterministic sentence-split fallback; every expand also has the model **judge each evidence link** SUPPORTS / CONTRADICTS / UNRELATED and unrelated links are dropped; when no model is reachable, keyword matches are only labeled RELATED, never SUPPORTS; writing claims | creating evidence links; crawling arXiv (no handler — a queued `CrawlJob` fails honestly); HTTP serving |
 | PostgreSQL 16 | container + `pgdata` volume | all persistence (11 Prisma models), unique keys, indexes | — |
-| Ollama Cloud | `ollama.com` | hosted `deepseek-v4.1-flash:1214-cloud` inference (`think: "high"`) | anything else — called only by the worker |
+| Ollama (this machine) | `127.0.0.1:11434` (`host.docker.internal:11434` from containers) | `deepseek-v4.1-flash:cloud` with `think: "max"` — claim extraction and evidence-link judging; no API key; unreachable ⇒ sentence-split fallback labels keyword matches RELATED | anything else — called only by the worker |
 
 The compose file also defines a shared `uploads` volume; current code never
 writes files to it (PDF text is extracted in-memory and stored in the
@@ -50,12 +50,12 @@ flowchart LR
     subgraph worker["Worker container (tsx loop)"]
         LOOP["claim job → run → heartbeat<br/>→ requeue-stale → fail"]
         ORCH["extraction orchestrator<br/>(runExtractionJob)"]
-        HOSTED["Ollama hosted deepseek-v4.1-flash:1214-cloud<br/>max thinking, JSON-in-prompt + Zod repair"]
+        HOSTED["Local Ollama deepseek-v4.1-flash:cloud<br/>think max — extract + judge evidence"]
         MOCK["MockProvider stand-in"]
     end
 
     PG[("PostgreSQL 16<br/>11 models · pgdata volume")]
-    OLLAMA["Ollama Cloud (ollama.com)"]
+    OLLAMA["Ollama on this machine<br/>127.0.0.1:11434"]
 
     UI <--> STORE
     UI -->|"fetch + EventSource"| RT
@@ -68,9 +68,9 @@ flowchart LR
     EXPAND -->|"Edge rows"| PG
     RT -->|"queue ExtractionJob"| PG
     LOOP -->|"claim + heartbeat"| PG
-    ORCH -->|"Claim + strength rows"| PG
+    ORCH -->|"Claim rows"| PG
     LOOP --- ORCH
-    ORCH -->|"tier allows"| HOSTED
+    ORCH --> HOSTED
     ORCH --> MOCK
     HOSTED <--> OLLAMA
     SSE -->|"map/deleted events + 2s poll fallback"| UI
@@ -147,7 +147,7 @@ erDiagram
         string paperId FK "null = user-authored"
         string userId FK
         text text
-        int strengthScore "0-100, LLM-scored"
+        int strengthScore "nullable — null with the local model"
         bool isUserAuthored
     }
     EDGE {

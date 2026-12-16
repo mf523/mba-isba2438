@@ -4,11 +4,12 @@ const prisma = vi.hoisted(() => ({
   map: { findFirst: vi.fn() },
   claim: { findMany: vi.fn() },
   paper: { findMany: vi.fn() },
-  edge: { createMany: vi.fn(), findFirst: vi.fn() },
+  edge: { upsert: vi.fn(), updateMany: vi.fn(), findFirst: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ getPrisma: () => prisma }));
 vi.mock("@/lib/identity", () => ({ requireUser: async () => ({ id: "owner" }) }));
 
+import { LocalOllamaProvider } from "../../src/lib/extraction/ollama";
 import { mapDetailPayload } from "../../src/lib/maps";
 import { GET as exportMap } from "../../src/app/api/v1/maps/[id]/export/route";
 import { GET as getEdge } from "../../src/app/api/v1/edges/[id]/route";
@@ -23,7 +24,7 @@ const params = { params: Promise.resolve({ id: "map" }) };
 function edge(paper = evidence) {
   return {
     id: `edge-${paper.id}`, evidencePaper: paper, relation: "SUPPORTS", quote: `Quote from ${paper.id}`,
-    verificationEvents: [], verifyState: "UNREVIEWED",
+    verificationEvents: [], verifyState: "UNREVIEWED", judgedByModel: true,
   };
 }
 
@@ -46,7 +47,9 @@ beforeEach(() => {
   vi.spyOn(console, "log").mockImplementation(() => {});
   prisma.map.findFirst.mockResolvedValue(mapFixture());
   prisma.claim.findMany.mockResolvedValue([]);
-  prisma.edge.createMany.mockResolvedValue({ count: 1 });
+  prisma.edge.upsert.mockResolvedValue({ id: "new-edge" });
+  prisma.edge.updateMany.mockResolvedValue({ count: 1 });
+  vi.spyOn(LocalOllamaProvider.prototype, "judgeEvidence").mockRejectedValue(new Error("offline"));
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -120,7 +123,7 @@ describe("map and tray visibility", () => {
 
 describe("evidence expansion", () => {
   it("skips the source paper and corpus copies before ranking evidence", async () => {
-    prisma.claim.findMany.mockResolvedValue([{ ...candidate("claim", "Attention transformer research improves learning"), paperId: source.id }]);
+    prisma.claim.findMany.mockResolvedValue([{ ...candidate("claim", "Attention transformer research improves learning"), paperId: source.id, edges: [] }]);
     prisma.paper.findMany.mockResolvedValue([
       source,
       { ...source, id: "title-copy", arxivId: null, title: "ATTENTION research.pdf" },
@@ -129,20 +132,59 @@ describe("evidence expansion", () => {
     ]);
     const response = await expandMap(new Request("http://localhost/api/v1/maps/map/expand", { method: "POST" }), params);
     expect(await response.json()).toEqual({ edgesCreated: 1 });
-    expect(prisma.edge.createMany).toHaveBeenCalledTimes(1);
-    expect(prisma.edge.createMany).toHaveBeenCalledWith(expect.objectContaining({
-      data: [expect.objectContaining({ claimId: "claim", evidencePaperId: evidence.id })],
-      skipDuplicates: true,
+    expect(prisma.edge.upsert).toHaveBeenCalledTimes(1);
+    expect(prisma.edge.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({ claimId: "claim", evidencePaperId: evidence.id, relation: "RELATED", judgedByModel: false, confidence: null }),
     }));
   });
 
   it("still finds corpus evidence when starting from a user's claim", async () => {
-    prisma.claim.findMany.mockResolvedValue([{ id: "root", text: "Attention transformer research", paperId: null, paper: null }]);
+    prisma.claim.findMany.mockResolvedValue([{ id: "root", text: "Attention transformer research", paperId: null, paper: null, edges: [] }]);
     prisma.paper.findMany.mockResolvedValue([{ ...source, textNormalized: "Attention transformer research." }]);
     const response = await expandMap(new Request("http://localhost/api/v1/maps/map/expand", { method: "POST" }), params);
     expect(await response.json()).toEqual({ edgesCreated: 1 });
-    expect(prisma.edge.createMany).toHaveBeenCalledWith(expect.objectContaining({
-      data: [expect.objectContaining({ claimId: "root", evidencePaperId: source.id })],
+    expect(prisma.edge.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({ claimId: "root", evidencePaperId: source.id, relation: "RELATED" }),
     }));
+  });
+});
+
+describe("semantic evidence persistence", () => {
+  it("keeps supporting/contradicting judgments and drops an existing unrelated link", async () => {
+    prisma.claim.findMany.mockResolvedValue([{
+      id: "claim", text: "Attention transformer research", paper: null,
+      edges: [{ id: "old", evidencePaperId: "unrelated", judgedByModel: false, deletedAt: null }],
+    }]);
+    prisma.paper.findMany.mockResolvedValue(["support", "contradict", "unrelated"].map((id) => ({
+      id, title: `Attention transformer research ${id}`, arxivId: null, fullText: "Attention transformer research.", textNormalized: null,
+    })));
+    vi.mocked(LocalOllamaProvider.prototype.judgeEvidence).mockResolvedValue([
+      { id: "claim:support", relation: "SUPPORTS", quote: "Attention transformer research.", explanation: "Supports the claim." },
+      { id: "claim:contradict", relation: "CONTRADICTS", quote: "Attention transformer research.", explanation: "Contradicts the claim." },
+      { id: "claim:unrelated", relation: "UNRELATED", quote: "", explanation: "Does not address the claim." },
+    ]);
+    const response = await expandMap(new Request("http://localhost/api/v1/maps/map/expand", { method: "POST" }), params);
+    expect(await response.json()).toEqual({ edgesCreated: 2 });
+    expect(prisma.edge.upsert.mock.calls.map(([input]) => input.create.relation)).toEqual(["SUPPORTS", "CONTRADICTS"]);
+    for (const [input] of prisma.edge.upsert.mock.calls) {
+      expect(input.create.judgedByModel).toBe(true);
+      expect(input.update.verifyState).toBe("UNREVIEWED");
+    }
+    expect(prisma.edge.updateMany).toHaveBeenCalledWith({
+      where: { claimId: "claim", evidencePaperId: "unrelated" },
+      data: { deletedAt: expect.any(Date), judgedByModel: true },
+    });
+  });
+
+  it("does not rejudge an existing model-assessed link or duplicate it", async () => {
+    prisma.claim.findMany.mockResolvedValue([{
+      id: "claim", text: "Attention transformer research", paper: null,
+      edges: [{ id: "known", evidencePaperId: evidence.id, judgedByModel: true, deletedAt: null }],
+    }]);
+    prisma.paper.findMany.mockResolvedValue([{ ...evidence, fullText: "Attention transformer research.", textNormalized: null }]);
+    const response = await expandMap(new Request("http://localhost/api/v1/maps/map/expand", { method: "POST" }), params);
+    expect(await response.json()).toEqual({ edgesCreated: 0 });
+    expect(LocalOllamaProvider.prototype.judgeEvidence).not.toHaveBeenCalled();
+    expect(prisma.edge.upsert).not.toHaveBeenCalled();
   });
 });

@@ -11,10 +11,11 @@ import Tray from "@/components/map/Tray";
 
 interface EdgeRow {
   id: string;
-  relation: "SUPPORTS" | "CONTRADICTS" | "EXTENDS" | "BACKGROUND";
+  relation: "SUPPORTS" | "CONTRADICTS" | "EXTENDS" | "BACKGROUND" | "RELATED";
   confidence: number | null;
   quote: string | null;
-  verifyState: "UNVERIFIED" | "VERIFIED" | "REJECTED";
+  verifyState: "UNREVIEWED" | "VERIFIED" | "REJECTED";
+  gateExplanation: string | null;
   evidencePaper: { id: string; arxivId: string | null; title: string | null };
   verificationEvents: { action: string }[];
 }
@@ -24,6 +25,7 @@ interface ClaimDetail {
   text: string;
   strengthScore: number | null;
   isUserAuthored: boolean;
+  extractionMethod: "MODEL" | "SENTENCE";
   userId: string;
   edges: EdgeRow[];
 }
@@ -35,7 +37,7 @@ interface MapResponse {
     rootClaim: { id: string; text: string } | null;
     mapClaims: { claimId: string; position: number; claim: ClaimDetail }[];
   };
-  tray: { id: string; text: string; strengthScore: number | null }[];
+  tray: { id: string; text: string; strengthScore: number | null; extractionMethod: "MODEL" | "SENTENCE" }[];
 }
 
 export default function MapCanvasPage({ params }: { params: Promise<{ id: string }> }) {
@@ -129,6 +131,7 @@ function Canvas({ mapId }: { mapId: string }) {
     setError(null);
     try {
       await api(`/api/v1/claims/${claimId}`, { method: "PATCH", body: JSON.stringify({ text }) });
+      await api(`/api/v1/maps/${mapId}/expand`, { method: "POST" });
       await load();
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : "Could not update the claim.");

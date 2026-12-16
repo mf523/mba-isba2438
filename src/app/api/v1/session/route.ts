@@ -5,7 +5,6 @@ import {
   sessionUserIdFrom,
   getPrisma,
 } from "@/lib/identity";
-import { trialGrantsUsed, TRIAL_PAPERS } from "@/lib/entitlements";
 import { withLogging } from "@/lib/http/logger";
 
 export const GET = withLogging(async (request: Request) => {
@@ -14,10 +13,8 @@ export const GET = withLogging(async (request: Request) => {
     if (sessionUserId) {
       const user = await getPrisma().user.findUnique({ where: { id: sessionUserId } });
       if (user && !user.isAnonymous) {
-        const trialRemaining =
-          user.plan === "FREE" ? Math.max(0, TRIAL_PAPERS - (await trialGrantsUsed(user.id))) : null;
         return Response.json(
-          { userId: user.id, email: user.email, isAnonymous: false, plan: user.plan, trialRemaining },
+          { userId: user.id, email: user.email, isAnonymous: false, plan: user.plan, trialRemaining: null },
           { headers: { "cache-control": "no-store" } },
         );
       }

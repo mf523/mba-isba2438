@@ -468,3 +468,12 @@ body {
   border-radius: 8px;
   font: inherit;
 }
+
+.auth-card {
+  border: 1px solid #d0d7de;
+  border-radius: 12px;
+  padding: 1rem 1.25rem 0.5rem;
+  margin: 1rem 0;
+  max-width: 26rem;
+  background: #fff;
+}

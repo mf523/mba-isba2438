@@ -1,0 +1,4 @@
+ALTER TYPE "Relation" ADD VALUE 'RELATED';
+CREATE TYPE "ExtractionMethod" AS ENUM ('MODEL', 'SENTENCE');
+ALTER TABLE "Claim" ADD COLUMN "extractionMethod" "ExtractionMethod" NOT NULL DEFAULT 'SENTENCE';
+ALTER TABLE "Edge" ADD COLUMN "judgedByModel" BOOLEAN NOT NULL DEFAULT false;

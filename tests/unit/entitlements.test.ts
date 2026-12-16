@@ -1,33 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { tierFor, hostedExtractionAllowed, TRIAL_PAPERS } from "@/lib/entitlements";
+import { selectProvider, tierFor, TRIAL_PAPERS } from "@/lib/entitlements";
 
-describe("entitlement tier matrix (TDD D2, PRD §5.1)", () => {
-  it("anonymous subject → ANONYMOUS, no hosted extraction", () => {
-    expect(tierFor(null, 0)).toBe("ANONYMOUS");
-    expect(tierFor({ id: "u", plan: "FREE", isAnonymous: true }, 0)).toBe("ANONYMOUS");
-    expect(hostedExtractionAllowed("ANONYMOUS")).toBe(false);
-  });
-
-  it("registered FREE under the cap → FREE_TRIAL, hosted allowed", () => {
-    expect(tierFor({ id: "u", plan: "FREE", isAnonymous: false }, 0)).toBe("FREE_TRIAL");
-    expect(tierFor({ id: "u", plan: "FREE", isAnonymous: false }, TRIAL_PAPERS - 1)).toBe("FREE_TRIAL");
-    expect(hostedExtractionAllowed("FREE_TRIAL")).toBe(true);
-  });
-
-  it("registered FREE at/over the cap → FREE_POST_TRIAL, hosted denied", () => {
-    expect(tierFor({ id: "u", plan: "FREE", isAnonymous: false }, TRIAL_PAPERS)).toBe("FREE_POST_TRIAL");
-    expect(tierFor({ id: "u", plan: "FREE", isAnonymous: false }, TRIAL_PAPERS + 3)).toBe("FREE_POST_TRIAL");
-    expect(hostedExtractionAllowed("FREE_POST_TRIAL")).toBe(false);
-  });
-
-  it("paid plans → PAID regardless of trial count, hosted allowed", () => {
-    for (const plan of ["PRO", "PAYG"]) {
-      expect(tierFor({ id: "u", plan, isAnonymous: false }, 99)).toBe("PAID");
-    }
-    expect(hostedExtractionAllowed("PAID")).toBe(true);
-  });
-
-  it("hosted is denied for every tier when unconfigured (selectProvider falls back)", () => {
-    expect(hostedExtractionAllowed("FREE_TRIAL")).toBe(true);
+describe("local extraction for every user", () => {
+  it.each([
+    { subject: null, used: 0, tier: "ANONYMOUS" },
+    { subject: { id: "anonymous", plan: "FREE", isAnonymous: true }, used: 99, tier: "ANONYMOUS" },
+    { subject: { id: "free", plan: "FREE", isAnonymous: false }, used: 0, tier: "FREE_TRIAL" },
+    { subject: { id: "free-used", plan: "FREE", isAnonymous: false }, used: TRIAL_PAPERS + 1, tier: "FREE_POST_TRIAL" },
+    { subject: { id: "pro", plan: "PRO", isAnonymous: false }, used: 99, tier: "PAID" },
+    { subject: { id: "payg", plan: "PAYG", isAnonymous: false }, used: 99, tier: "PAID" },
+  ])("uses local Ollama without trial charges for $tier", ({ subject, used, tier }) => {
+    const selection = selectProvider(subject, used);
+    expect(tierFor(subject, used)).toBe(tier);
+    expect(selection.provider.name).toBe("local-ollama");
+    expect(selection.chargeTrial).toBe(false);
   });
 });

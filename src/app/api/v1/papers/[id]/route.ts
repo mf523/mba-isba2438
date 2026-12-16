@@ -22,7 +22,8 @@ export const GET = withLogging(async (request: Request, { params }: Params) => {
         parseReason: true,
         textNormalized: true,
         createdAt: true,
-        claims: { select: { id: true, text: true, strengthScore: true, isUserAuthored: true } },
+        claims: { select: { id: true, text: true, strengthScore: true, isUserAuthored: true, extractionMethod: true } },
+        extractionJobs: { orderBy: { createdAt: "desc" }, take: 1, select: { status: true, error: true } },
       },
     });
     if (!paper) throw new ApiError("NOT_FOUND", "paper not found");

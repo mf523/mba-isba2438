@@ -8,6 +8,7 @@ interface ClaimCardProps {
     text: string;
     strengthScore: number | null;
     isUserAuthored: boolean;
+    extractionMethod?: "MODEL" | "SENTENCE";
     edges: unknown[];
   };
   isRoot: boolean;
@@ -85,6 +86,7 @@ export default function ClaimCard({ claim, isRoot, open, owned, busy, onInspect,
         )}
       </div>
       <p className="muted">
+        {!claim.isUserAuthored && claim.extractionMethod === "SENTENCE" ? "Sentence candidate · " : ""}
         {claim.edges.length === 0
           ? "no evidence linked"
           : `${claim.edges.length} evidence link${claim.edges.length === 1 ? "" : "s"}`}
