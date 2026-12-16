@@ -89,11 +89,11 @@ export class LocalOllamaProvider implements ExtractionProvider {
     const fullText = paper.fullText;
     const result = await this.structured(
       [
-        "Read the entire supplied paper, including later results, discussion, conclusions and appendices, before choosing claims. Do not stop at the abstract or opening pages.",
+        "Take claims only from the paper's abstract and its Introduction section. If the paper has no section called Introduction, use the first section after the abstract. Ignore the title, authors and every later section.",
         "Extract only the paper's few most important claims, up to six, ordered from most to least central. Return fewer when warranted; do not invent claims to fill a quota or repeat the same finding.",
         "A claim is a finding or conclusion that this paper argues for. Never use the title, authors, affiliations, notices, background about earlier work, future plans, or a description of the method as a claim. A description of how a method works is not a finding about what it achieves.",
         "Write each claim as one sentence that stands on its own, naming the method or system instead of 'we' or 'our model'. Preserve the paper's qualifications, key numbers and comparisons.",
-        "For each claim, copy one short verbatim supporting quote from the paper (under 300 characters, from a single sentence). Omit claims for which the paper provides no supporting quote.",
+        "For each claim, copy one short verbatim supporting quote from those sections (under 300 characters, from a single sentence). Omit claims for which the paper provides no supporting quote.",
         "Return only claims. Links to other papers are judged separately; do not return relations or evidence-link judgments. Return an empty claims array if the paper contains no findings or conclusions.",
         'Schema: {"claims":[{"text":string,"supportingQuotes":[string]}]}.',
       ].join(" "),
@@ -121,10 +121,10 @@ export class LocalOllamaProvider implements ExtractionProvider {
       { pairs: pairs.map(({ id, claim, paper }) => ({ id, claim, paperId: paper.id })), papers },
       JudgementsSchema,
     );
-    const expected = new Map(pairs.map((pair) => [pair.id, pair]));
+    const pairById = new Map(pairs.map((pair) => [pair.id, pair]));
     const seen = new Set<string>();
     const grounded = result.judgements.filter((judgement) => {
-      const pair = expected.get(judgement.id);
+      const pair = pairById.get(judgement.id);
       if (!pair || seen.has(judgement.id)) throw new ProviderError(this.name, "Ollama returned unexpected judgment IDs");
       seen.add(judgement.id);
       return (
@@ -132,7 +132,6 @@ export class LocalOllamaProvider implements ExtractionProvider {
         containsQuote(pair.paper.fullText.slice(0, MAX_EVIDENCE_CHARS), judgement.quote)
       );
     });
-    if (seen.size !== expected.size) throw new ProviderError(this.name, "Ollama omitted evidence judgments");
     return grounded;
   }
 }

@@ -74,7 +74,7 @@ describe("local Ollama", () => {
     await new LocalOllamaProvider().extract(paper);
     const body = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
     const instruction = String(body.messages[0].content);
-    expect(instruction).toContain("Read the entire supplied paper");
+    expect(instruction).toContain("Take claims only from the paper's abstract and its Introduction section");
     expect(instruction).toContain("few most important claims, up to six");
     expect(instruction).toContain("A claim is a finding or conclusion that this paper argues for");
     expect(instruction).toContain("Never use the title, authors");
@@ -144,8 +144,13 @@ describe("local Ollama", () => {
     expect(result).toHaveLength(1);
   });
 
+  it("returns no judgments when the model omits some, instead of inventing keyword matches", async () => {
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockImplementation(() => reply({ judgements: [] })));
+    expect(await new LocalOllamaProvider().judgeEvidence([pair])).toEqual([]);
+    expect(await assessEvidenceLinks([pair])).toEqual([]);
+  });
+
   it.each([
-    { name: "missing", judgements: [] },
     { name: "duplicate", judgements: [judgement, judgement] },
     { name: "unknown ID", judgements: [{ ...judgement, id: "unknown" }] },
   ])("falls back to RELATED for $name judgments", async ({ judgements }) => {
