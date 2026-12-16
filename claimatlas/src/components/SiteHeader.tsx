@@ -1,4 +1,5 @@
 import { cookies } from "next/headers";
+import Link from "next/link";
 import { getPrisma } from "@/lib/identity";
 import { sessionUserIdFrom } from "@/lib/identity";
 
@@ -28,6 +29,11 @@ export default async function SiteHeader() {
   }
   return (
     <header className="site-header">
+      <nav className="site-nav">
+        <Link href="/">Workspace</Link>
+        <Link href="/upload">Upload</Link>
+        <Link href="/maps/new">New claim map</Link>
+      </nav>
       <span className="muted">
         {email ? (
           <>

@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { api } from "@/lib/client";
 import AuthErrorNote from "@/components/AuthErrorNote";
+import UploadsList from "@/components/UploadsList";
 
 interface MapRow {
   id: string;
@@ -53,6 +54,8 @@ export default function WorkspacePage() {
           </ul>
         )}
       </section>
+
+      <UploadsList />
     </main>
   );
 }

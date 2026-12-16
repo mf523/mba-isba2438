@@ -1,8 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useState, use } from "react";
+import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { api } from "@/lib/client";
+import { api, ApiClientError } from "@/lib/client";
+import MapHeader from "@/components/map/MapHeader";
+import ClaimCard from "@/components/map/ClaimCard";
+import Inspector from "@/components/map/Inspector";
+import Tray from "@/components/map/Tray";
 
 interface EdgeRow {
   id: string;
@@ -19,6 +24,7 @@ interface ClaimDetail {
   text: string;
   strengthScore: number | null;
   isUserAuthored: boolean;
+  userId: string;
   edges: EdgeRow[];
 }
 
@@ -38,10 +44,13 @@ export default function MapCanvasPage({ params }: { params: Promise<{ id: string
 }
 
 function Canvas({ mapId }: { mapId: string }) {
+  const router = useRouter();
   const [data, setData] = useState<MapResponse | null>(null);
+  const [sessionUserId, setSessionUserId] = useState<string | null>(null);
   const [notFound, setNotFound] = useState(false);
   const [inspecting, setInspecting] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -53,6 +62,10 @@ function Canvas({ mapId }: { mapId: string }) {
   }, [mapId]);
 
   useEffect(() => {
+    api<{ userId: string }>("/api/v1/session")
+      .then((s) => setSessionUserId(s.userId))
+      .catch(() => setSessionUserId(null));
+
     const initial = setTimeout(load, 0);
 
     let poll: ReturnType<typeof setInterval> | null = null;
@@ -83,48 +96,78 @@ function Canvas({ mapId }: { mapId: string }) {
     };
   }, [load, mapId]);
 
-  if (notFound) {
-    return (
-      <main className="workspace">
-        <p className="error-box" role="alert">Map not found.</p>
-        <Link href="/" className="btn">Back to workspace</Link>
-      </main>
-    );
-  }
-  if (!data) {
-    return <main className="workspace"><p className="muted">Loading map…</p></main>;
-  }
-
-  const { map, tray } = data;
-  const claimById = new Map(map.mapClaims.map((mc) => [mc.claimId, mc.claim]));
-  const inspectingClaim = inspecting ? claimById.get(inspecting) : null;
-
-  async function patchMap(mapClaims: { claimId: string; position: number }[]) {
+  async function patchMap(body: Record<string, unknown>, failureMessage: string) {
     setError(null);
     try {
-      await api(`/api/v1/maps/${mapId}`, {
-        method: "PATCH",
-        body: JSON.stringify({ mapClaims }),
-      });
+      await api(`/api/v1/maps/${mapId}`, { method: "PATCH", body: JSON.stringify(body) });
       await load();
     } catch {
-      setError("Could not update the map.");
+      setError(failureMessage);
     }
+  }
+
+  async function renameMap(title: string) {
+    setBusy(true);
+    await patchMap({ title }, "Could not rename the map.");
+    setBusy(false);
+  }
+
+  async function deleteMap() {
+    setBusy(true);
+    setError(null);
+    try {
+      await api(`/api/v1/maps/${mapId}`, { method: "DELETE" });
+      router.push("/");
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : "Could not delete the map.");
+      setBusy(false);
+    }
+  }
+
+  async function editClaim(claimId: string, text: string) {
+    setBusy(true);
+    setError(null);
+    try {
+      await api(`/api/v1/claims/${claimId}`, { method: "PATCH", body: JSON.stringify({ text }) });
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : "Could not update the claim.");
+    }
+    setBusy(false);
+  }
+
+  async function deleteClaim(claimId: string) {
+    setBusy(true);
+    setInspecting(null);
+    setError(null);
+    try {
+      await api(`/api/v1/claims/${claimId}`, { method: "DELETE" });
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : "Could not delete the claim.");
+    }
+    setBusy(false);
+  }
+
+  async function patchMapClaims(mapClaims: { claimId: string; position: number }[]) {
+    await patchMap({ mapClaims }, "Could not update the map.");
   }
 
   async function prune(claimId: string) {
     setInspecting(null);
-    await patchMap(
-      map.mapClaims
+    if (!data) return;
+    await patchMapClaims(
+      data.map.mapClaims
         .filter((mc) => mc.claimId !== claimId)
         .map((mc, i) => ({ claimId: mc.claimId, position: i })),
     );
   }
 
   async function promote(claimId: string) {
-    await patchMap([
-      ...map.mapClaims.map((mc) => ({ claimId: mc.claimId, position: mc.position })),
-      { claimId, position: map.mapClaims.length },
+    if (!data) return;
+    await patchMapClaims([
+      ...data.map.mapClaims.map((mc) => ({ claimId: mc.claimId, position: mc.position })),
+      { claimId, position: data.map.mapClaims.length },
     ]);
   }
 
@@ -141,22 +184,32 @@ function Canvas({ mapId }: { mapId: string }) {
     }
   }
 
+  if (notFound) {
+    return (
+      <main className="workspace">
+        <p className="error-box" role="alert">Map not found.</p>
+        <Link href="/" className="btn">Back to workspace</Link>
+      </main>
+    );
+  }
+  if (!data) {
+    return <main className="workspace"><p className="muted">Loading map…</p></main>;
+  }
+
+  const { map, tray } = data;
+  const claimById = new Map(map.mapClaims.map((mc) => [mc.claimId, mc.claim]));
+  const inspectingClaim = inspecting ? claimById.get(inspecting) ?? null : null;
+
   return (
     <main className={`workspace wide ${inspectingClaim ? "with-inspector" : ""}`}>
-      <header className="canvas-header">
-        <Link href="/" className="back">← Workspace</Link>
-        <div>
-          <h1 data-testid="map-title">{map.title}</h1>
-          {map.rootClaim && (
-            <p className="root-claim" data-testid="root-claim">
-              <span className="badge root">root</span> {map.rootClaim.text}
-            </p>
-          )}
-        </div>
-        <a className="btn" href={`/api/v1/maps/${mapId}/export`} download>
-          Export Markdown
-        </a>
-      </header>
+      <MapHeader
+        mapId={mapId}
+        title={map.title}
+        rootClaim={map.rootClaim}
+        busy={busy}
+        onRename={renameMap}
+        onDelete={deleteMap}
+      />
 
       {error && <p className="error-box" role="alert">{error}</p>}
 
@@ -166,102 +219,31 @@ function Canvas({ mapId }: { mapId: string }) {
         ) : (
           <ul className="claim-grid">
             {map.mapClaims.map(({ claim }) => (
-              <li
+              <ClaimCard
                 key={claim.id}
-                className={`claim-card ${inspecting === claim.id ? "open" : ""} ${map.rootClaim?.id === claim.id ? "root" : ""}`}
-                data-testid="claim-card"
-              >
-                <div className="claim-card-head">
-                  <button className="claim-text" onClick={() => setInspecting(claim.id)}>
-                    {claim.text}
-                  </button>
-                  <button
-                    className="icon-btn"
-                    title="Remove from map"
-                    onClick={() => prune(claim.id)}
-                  >
-                    ✕
-                  </button>
-                </div>
-                <p className="muted">
-                  {claim.edges.length === 0
-                    ? "no evidence linked"
-                    : `${claim.edges.length} evidence link${claim.edges.length === 1 ? "" : "s"}`}
-                  {claim.strengthScore !== null ? ` · strength ${claim.strengthScore}/100` : ""}
-                </p>
-              </li>
+                claim={claim}
+                isRoot={map.rootClaim?.id === claim.id}
+                open={inspecting === claim.id}
+                owned={Boolean(sessionUserId && claim.isUserAuthored && claim.userId === sessionUserId)}
+                busy={busy}
+                onInspect={() => setInspecting(claim.id)}
+                onPrune={() => void prune(claim.id)}
+                onEdit={(text) => editClaim(claim.id, text)}
+                onDelete={() => deleteClaim(claim.id)}
+              />
             ))}
           </ul>
         )}
       </section>
 
-      {inspectingClaim && (
-        <aside className="inspector" data-testid="inspector">
-          <header>
-            <h2>Inspector</h2>
-            <button className="icon-btn" onClick={() => setInspecting(null)}>✕</button>
-          </header>
-          <p className="inspector-claim">{inspectingClaim.text}</p>
-          {inspectingClaim.edges.length === 0 ? (
-            <p className="muted">No evidence for this claim in the corpus yet.</p>
-          ) : (
-            <ul className="edge-list">
-              {inspectingClaim.edges.map((edge) => {
-                const state = edge.verificationEvents[0]?.action ?? edge.verifyState;
-                return (
-                  <li key={edge.id} data-testid="edge-row">
-                    <p>
-                      <span className={`badge ${edge.relation.toLowerCase()} ${state.toLowerCase()}`}>
-                        {edge.relation} · {state}
-                      </span>
-                    </p>
-                    <p className="edge-paper">{edge.evidencePaper.title ?? "Untitled"}</p>
-                    {edge.evidencePaper.arxivId && (
-                      <p className="muted">arXiv:{edge.evidencePaper.arxivId}</p>
-                    )}
-                    {edge.confidence !== null && (
-                      <p className="muted">confidence {(edge.confidence * 100).toFixed(0)}%</p>
-                    )}
-                    {edge.quote && <blockquote>{edge.quote}</blockquote>}
-                    <div className="verify-actions">
-                      <button
-                        className="btn small"
-                        onClick={() => verify(edge, "VERIFIED")}
-                      >
-                        ✓ Verify
-                      </button>
-                      <button
-                        className="btn small danger"
-                        onClick={() => verify(edge, "REJECTED")}
-                      >
-                        ✕ Reject
-                      </button>
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </aside>
-      )}
+      <Inspector
+        claim={inspectingClaim}
+        busy={busy}
+        onClose={() => setInspecting(null)}
+        onVerify={verify}
+      />
 
-      <section className="tray">
-        <h2>Tray — claims from the corpus</h2>
-        {tray.length === 0 ? (
-          <p className="muted">Nothing to promote yet.</p>
-        ) : (
-          <ul className="tray-list">
-            {tray.map((c) => (
-              <li key={c.id}>
-                <span>{c.text}</span>
-                <button className="btn small" onClick={() => promote(c.id)}>
-                  + Promote
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+      <Tray items={tray} busy={busy} onPromote={promote} />
     </main>
   );
 }

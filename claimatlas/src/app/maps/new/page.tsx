@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api, ApiClientError } from "@/lib/client";
 import { clearClaimDraft, loadClaimDraft, saveClaimDraft } from "@/lib/claim-draft";
@@ -11,11 +11,9 @@ export default function NewClaimMapPage() {
   const [restored, setRestored] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const storage = useRef<Storage | null>(null);
 
   useEffect(() => {
     try {
-      storage.current = window.localStorage;
       const draft = loadClaimDraft(window.localStorage);
       if (draft) {
         const frame = requestAnimationFrame(() => {
@@ -31,7 +29,7 @@ export default function NewClaimMapPage() {
 
   function update(value: string) {
     setText(value);
-    if (storage.current) saveClaimDraft(storage.current, value);
+    saveClaimDraft(window.localStorage, value);
   }
 
   async function create() {
@@ -52,7 +50,7 @@ export default function NewClaimMapPage() {
         }),
       });
       await api(`/api/v1/maps/${map.id}/expand`, { method: "POST" });
-      if (storage.current) clearClaimDraft(storage.current);
+      clearClaimDraft(window.localStorage);
       router.push(`/maps/${map.id}`);
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : "Could not create the map.");

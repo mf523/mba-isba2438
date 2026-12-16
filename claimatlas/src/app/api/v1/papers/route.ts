@@ -13,8 +13,12 @@ export const GET = withLogging(async (request: Request) => {
     await requireUser(request);
     const { cursor, limit } = cursorParams(request);
     const prisma = getPrisma();
+    const source = new URL(request.url).searchParams.get("source");
     const papers = await prisma.paper.findMany({
-      where: { parseStatus: "OK" },
+      where: {
+        parseStatus: "OK",
+        ...(source === "UPLOAD" || source === "CORPUS" ? { source } : {}),
+      },
       orderBy: { id: "asc" },
       take: limit,
       ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
