@@ -1,8 +1,7 @@
 import { expect, test } from "./helpers";
 import { trackConsoleErrors } from "./helpers";
 
-test("W2: claim-first map → corpus expansion → promote from tray → prune", async ({ page }) => {
-  const consoleErrors = trackConsoleErrors(page);
+test("W2: claim-first map → corpus expansion → promote from tray → prune", async ({ page }) => {  const consoleErrors = trackConsoleErrors(page);
   await page.goto("/maps/new");
 
   await page.locator(".text-area").fill(
@@ -31,5 +30,24 @@ test("W2: claim-first map → corpus expansion → promote from tray → prune",
   await page.getByRole("link", { name: "Export Markdown" }).click();
   expect((await download).suggestedFilename()).toMatch(/\.md$/);
 
+  expect(consoleErrors).toEqual([]);
+});
+
+test("W2 draft: unsent claim text survives a refresh, then clears after submit", async ({ page }) => {
+  const consoleErrors = trackConsoleErrors(page);
+  await page.goto("/maps/new");
+
+  const draft = "Domain-specific pre-training beats fine-tuning for low-resource tasks.";
+  await page.locator(".text-area").fill(draft);
+  await page.reload();
+  await expect(page.locator(".text-area")).toHaveValue(draft);
+  await expect(page.getByRole("status")).toContainText("Draft restored");
+
+  await page.getByRole("button", { name: "Create claim map" }).click();
+  await page.waitForURL(/\/maps\//);
+  await expect(page.getByTestId("root-claim")).toContainText("Domain-specific pre-training");
+
+  await page.goto("/maps/new");
+  await expect(page.locator(".text-area")).toHaveValue("");
   expect(consoleErrors).toEqual([]);
 });

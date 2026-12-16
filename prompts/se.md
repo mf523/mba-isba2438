@@ -14,4 +14,9 @@
 - as PE, you complete a job and show the result.
 - as PE, do you know, you are blocking the team work?
 - as PE, you need to run the demo, so that PM can validate the functions implemented.
-- do a quick assessment, how much coding job is completed?
+- do a quick assessment, how much coding job is completed?- (2026-12-15, deadline day) Today is deadline day and the owner is directing you personally, so work from this prompt, not the work queue. Get the unpushed docs/tpm commits onto main, then prove the app runs from a clean clone with Docker Compose, including both workflows and data surviving a restart, and fix whatever blocks that. Open a pull request, don't merge it, and report what you fixed and what you verified.
+- (2026-12-15) Continue if you have next steps, or stop and ask for clarification if you are unsure how to proceed.
+- (2026-12-15) Next owner-directed step: make every API route answer invalid input with a clear validation error instead of a server error, using the validation helper the project already has. Add a simple server log line for each API request, so a create can be shown returning 201 alongside its log. Cover both with tests, open a pull request without merging it, and report what you changed and verified.
+- (2026-12-15) which branch are you working on?
+- (2026-12-15) The repo owner directs you today, outside the work queue: you work directly on the main branch, and you finish every round with passing tests, a commit, a push and a short report. Finish your current API work and push it. In your report, include the Docker evidence from the last round: both workflows and the restart test on the full stack.
+- (2026-12-15) Add a useful browser LocalStorage feature: saving claim drafts on the "start from your own claim" page and restoring them after a refresh, with sensible handling of empty or corrupt stored data. Also record today's rounds in the devlog and the prompt log, including the Docker evidence from round one.

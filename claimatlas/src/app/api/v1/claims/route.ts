@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { getPrisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/identity";
-import { ApiError, handleApiError } from "@/lib/http/errors";
+import { handleApiError } from "@/lib/http/errors";
 import { withIdempotency } from "@/lib/http/idempotency";
 import { parseJsonBody } from "@/lib/http/validate";
 import { withLogging } from "@/lib/http/logger";
