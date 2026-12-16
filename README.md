@@ -30,6 +30,10 @@ docker compose up --build   # postgres → migrate (migrations + seed) → web �
 
 For development without compose: `npm run dev` (web on :3000) plus `npm run worker` (extraction loop). Both talk to the Ollama server on this machine (`http://127.0.0.1:11434`) — no API key. From inside Docker the worker reaches the host at `http://host.docker.internal:11434`.
 
+### Quick start: try an example
+
+On the home page, click **Try an example paper** beside **Upload a paper**. In one click, ClaimAtlas fetches [Attention Is All You Need](https://arxiv.org/pdf/1706.03762) from arXiv, uses the normal upload and extraction pipeline, selects the first three claims, builds their evidence map, and opens it. The PDF is fetched only when clicked and is not bundled in the repo. If arXiv cannot be reached, the page shows an error so you can retry or upload a downloaded copy yourself.
+
 ## Environment variables
 
 Safe example values — all of these live in `.env` (git-ignored); [.env.example](.env.example) is the template.

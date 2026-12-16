@@ -2,6 +2,7 @@ import { z } from "zod";
 
 export type ApiErrorCode =
   | "BAD_REQUEST"
+  | "BAD_GATEWAY"
   | "UNAUTHORIZED"
   | "PAYMENT_REQUIRED"
   | "FORBIDDEN"
@@ -17,6 +18,7 @@ export type FieldErrors = Record<string, string[]>;
 
 const STATUS_BY_CODE: Record<ApiErrorCode, number> = {
   BAD_REQUEST: 400,
+  BAD_GATEWAY: 502,
   UNAUTHORIZED: 401,
   PAYMENT_REQUIRED: 402,
   FORBIDDEN: 403,

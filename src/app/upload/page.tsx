@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api, ApiClientError } from "@/lib/client";
+import { createPaperMap, rankPaperClaims } from "@/lib/paper-map";
 
 interface ClaimRow {
   id: string;
@@ -62,9 +63,7 @@ export default function UploadPage() {
             setStage("failed");
           } else if (paper.parseStatus === "OK" && (paper.claims.length > 0 || job?.status === "DONE")) {
             stopPolling();
-            const sorted = [...paper.claims].sort(
-              (a, b) => (b.strengthScore ?? -1) - (a.strengthScore ?? -1),
-            );
+            const sorted = rankPaperClaims(paper.claims);
             setClaims(sorted);
             setExtractionNotice(job?.error ?? (sorted.length === 0 ? "No claims were found in this paper. Try another paper or start from your own claim." : null));
             setSelected(new Set(sorted.slice(0, 3).map((c) => c.id)));
@@ -102,14 +101,10 @@ export default function UploadPage() {
     if (!paperId || selected.size === 0) return;
     setStage("building");
     try {
-      const { map } = await api<{ map: { id: string } }>("/api/v1/maps", {
-        method: "POST",
-        body: JSON.stringify({
-          title: title || claims.find((c) => selected.has(c.id))?.text.slice(0, 80) || "Paper map",
-          mapClaims: [...selected].map((claimId, position) => ({ claimId, position })),
-        }),
-      });
-      await api(`/api/v1/maps/${map.id}/expand`, { method: "POST" });
+      const map = await createPaperMap(
+        [...selected],
+        title || claims.find((c) => selected.has(c.id))?.text.slice(0, 80) || "Paper map",
+      );
       router.push(`/maps/${map.id}`);
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : "Could not build the map.");

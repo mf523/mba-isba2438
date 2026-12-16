@@ -14,6 +14,7 @@ describe("error envelope", () => {
       ["CONFLICT", 409],
       ["UNPROCESSABLE_ENTITY", 422],
       ["INTERNAL", 500],
+      ["BAD_GATEWAY", 502],
     ];
     for (const [code, status] of cases) {
       const response = handleApiError(new ApiError(code, "boom"));
