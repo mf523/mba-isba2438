@@ -216,35 +216,37 @@ function Canvas({ mapId }: { mapId: string }) {
 
       {error && <p className="error-box" role="alert">{error}</p>}
 
-      <section className="canvas" data-testid="canvas">
-        {map.mapClaims.length === 0 ? (
-          <p className="muted">No claims on this map yet — promote some from the tray below.</p>
-        ) : (
-          <ul className="claim-grid">
-            {map.mapClaims.map(({ claim }) => (
-              <ClaimCard
-                key={claim.id}
-                claim={claim}
-                isRoot={map.rootClaim?.id === claim.id}
-                open={inspecting === claim.id}
-                owned={Boolean(sessionUserId && claim.isUserAuthored && claim.userId === sessionUserId)}
-                busy={busy}
-                onInspect={() => setInspecting(claim.id)}
-                onPrune={() => void prune(claim.id)}
-                onEdit={(text) => editClaim(claim.id, text)}
-                onDelete={() => deleteClaim(claim.id)}
-              />
-            ))}
-          </ul>
-        )}
-      </section>
+      <div className="map-body">
+        <section className="canvas" data-testid="canvas">
+          {map.mapClaims.length === 0 ? (
+            <p className="muted">No claims on this map yet — add some from the suggestions below.</p>
+          ) : (
+            <ul className="claim-grid">
+              {map.mapClaims.map(({ claim }) => (
+                <ClaimCard
+                  key={claim.id}
+                  claim={claim}
+                  isRoot={map.rootClaim?.id === claim.id}
+                  open={inspecting === claim.id}
+                  owned={Boolean(sessionUserId && claim.isUserAuthored && claim.userId === sessionUserId)}
+                  busy={busy}
+                  onInspect={() => setInspecting(claim.id)}
+                  onPrune={() => void prune(claim.id)}
+                  onEdit={(text) => editClaim(claim.id, text)}
+                  onDelete={() => deleteClaim(claim.id)}
+                />
+              ))}
+            </ul>
+          )}
+        </section>
 
-      <Inspector
-        claim={inspectingClaim}
-        busy={busy}
-        onClose={() => setInspecting(null)}
-        onVerify={verify}
-      />
+        <Inspector
+          claim={inspectingClaim}
+          busy={busy}
+          onClose={() => setInspecting(null)}
+          onVerify={verify}
+        />
+      </div>
 
       <Tray items={tray} busy={busy} onPromote={promote} />
     </main>

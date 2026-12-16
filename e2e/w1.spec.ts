@@ -30,8 +30,8 @@ test("W1: upload → extract → claim pick → map assembly → verify → expo
   if (edgeCount === 0) {
     test.info().annotations.push({ type: "note", description: "no corpus edges matched for this fixture" });
   } else {
-    await edgeRows.first().getByRole("button", { name: "✓ Verify" }).click();
-    await expect(edgeRows.first().locator(".badge")).toContainText("VERIFIED");
+    await edgeRows.first().getByRole("button", { name: "✓ Agree" }).click();
+    await expect(edgeRows.first().locator(".badge")).toContainText("you agreed");
   }
 
   const download = page.waitForEvent("download");

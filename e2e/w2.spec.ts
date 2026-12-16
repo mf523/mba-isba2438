@@ -1,7 +1,7 @@
 import { expect, test } from "./helpers";
 import { trackConsoleErrors } from "./helpers";
 
-test("W2: claim-first map → corpus expansion → promote from tray → prune", async ({ page }) => {  const consoleErrors = trackConsoleErrors(page);
+test("W2: claim-first map → corpus expansion → add a suggested claim → prune", async ({ page }) => {  const consoleErrors = trackConsoleErrors(page);
   await page.goto("/maps/new");
 
   await page.locator(".text-area").fill(
@@ -20,7 +20,7 @@ test("W2: claim-first map → corpus expansion → promote from tray → prune",
   const trayItems = page.locator(".tray-list li");
   await expect(trayItems.first()).toBeVisible();
   const before = await page.getByTestId("claim-card").count();
-  await trayItems.first().getByRole("button", { name: "+ Promote" }).click();
+  await trayItems.first().getByRole("button", { name: "+ Add to map" }).click();
   await expect(page.getByTestId("claim-card")).toHaveCount(before + 1);
 
   await page.getByTestId("claim-card").nth(1).locator(".icon-btn").click();

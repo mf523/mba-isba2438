@@ -69,18 +69,18 @@ export default function ClaimCard({ claim, isRoot, open, owned, busy, onInspect,
           </button>
         )}
         <button className="icon-btn" title="Remove from map" onClick={onPrune} disabled={busy}>
-          ✕
+          Remove
         </button>
         {owned && !editing && (
           <>
-            <button className="icon-btn" title="Edit claim" onClick={startEdit} disabled={busy}>✎</button>
+            <button className="icon-btn" title="Edit claim" onClick={startEdit} disabled={busy}>Edit</button>
             <button
               className="icon-btn"
               title={confirmingDelete ? "Click again to delete" : "Delete claim"}
               onClick={() => void submitDelete()}
               disabled={busy}
             >
-              {confirmingDelete ? "Sure?" : "🗑"}
+              {confirmingDelete ? "Sure?" : "Delete"}
             </button>
           </>
         )}
@@ -90,7 +90,9 @@ export default function ClaimCard({ claim, isRoot, open, owned, busy, onInspect,
         {claim.edges.length === 0
           ? "no evidence linked"
           : `${claim.edges.length} evidence link${claim.edges.length === 1 ? "" : "s"}`}
-        {claim.strengthScore !== null ? ` · strength ${claim.strengthScore}/100` : ""}
+        {claim.extractionMethod === "MODEL" && claim.strengthScore !== null
+          ? ` · model strength ${claim.strengthScore}/100 — how strongly the source backs this claim`
+          : ""}
       </p>
     </li>
   );

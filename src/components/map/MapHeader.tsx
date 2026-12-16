@@ -38,8 +38,19 @@ export default function MapHeader({ mapId, title, rootClaim, busy, onRename, onD
 
   return (
     <header className="canvas-header">
-      <Link href="/" className="back">← Workspace</Link>
-      <div>
+      <span className="canvas-header-actions">
+        <Link href="/" className="back">← Workspace</Link>
+        <span className="canvas-header-buttons">
+          <button className="btn small" onClick={startRename} disabled={busy}>Rename</button>
+          <button className="btn small danger" onClick={() => void submitDelete()} disabled={busy}>
+            {confirming ? "Really delete?" : "Delete map"}
+          </button>
+          <a className="btn small" href={`/api/v1/maps/${mapId}/export`} download>
+            Export Markdown
+          </a>
+        </span>
+      </span>
+      <div className="canvas-title-block">
         {editing ? (
           <span className="rename-row">
             <input
@@ -63,19 +74,10 @@ export default function MapHeader({ mapId, title, rootClaim, busy, onRename, onD
         )}
         {rootClaim && (
           <p className="root-claim" data-testid="root-claim">
-            <span className="badge root">root</span> {rootClaim.text}
+            <span className="badge root">Starting claim</span> {rootClaim.text}
           </p>
         )}
       </div>
-      <span className="canvas-header-actions">
-        <button className="btn small" onClick={startRename} disabled={busy}>Rename</button>
-        <button className="btn small danger" onClick={() => void submitDelete()} disabled={busy}>
-          {confirming ? "Really delete?" : "Delete map"}
-        </button>
-        <a className="btn" href={`/api/v1/maps/${mapId}/export`} download>
-          Export Markdown
-        </a>
-      </span>
     </header>
   );
 }

@@ -7,9 +7,24 @@ interface EdgeRow {
   quote: string | null;
   verifyState: "UNREVIEWED" | "VERIFIED" | "REJECTED";
   gateExplanation: string | null;
+  judgedByModel?: boolean;
   evidencePaper: { id: string; arxivId: string | null; title: string | null };
   verificationEvents: { action: string }[];
 }
+
+const RELATION_WORDS: Record<EdgeRow["relation"], string> = {
+  SUPPORTS: "Supports",
+  CONTRADICTS: "Contradicts",
+  EXTENDS: "Extends",
+  BACKGROUND: "Background for",
+  RELATED: "Related",
+};
+
+const STATE_WORDS: Record<EdgeRow["verifyState"], string> = {
+  UNREVIEWED: "not reviewed yet",
+  VERIFIED: "you agreed",
+  REJECTED: "you rejected",
+};
 
 interface InspectorProps {
   claim: { id: string; text: string; edges: EdgeRow[] } | null;
@@ -23,8 +38,10 @@ export default function Inspector({ claim, busy, onClose, onVerify }: InspectorP
   return (
     <aside className="inspector" data-testid="inspector">
       <header>
-        <h2>Inspector</h2>
-        <button className="icon-btn" onClick={onClose}>✕</button>
+        <h2>Evidence for this claim</h2>
+        <button className="icon-btn" aria-label="Close evidence panel" title="Close" onClick={onClose}>
+          Close
+        </button>
       </header>
       <p className="inspector-claim">{claim.text}</p>
       {claim.edges.length === 0 ? (
@@ -32,29 +49,38 @@ export default function Inspector({ claim, busy, onClose, onVerify }: InspectorP
       ) : (
         <ul className="edge-list">
           {claim.edges.map((edge) => {
-            const state = edge.verifyState;
             return (
-              <li key={edge.id} data-testid="edge-row">
+              <li key={edge.id} data-testid="edge-row" className={`edge-${edge.relation.toLowerCase()}`}>
                 <p>
-                  <span className={`badge ${edge.relation.toLowerCase()} ${state.toLowerCase()}`}>
-                    {edge.relation} · {state}
+                  <span className={`badge ${edge.relation.toLowerCase()} ${edge.verifyState.toLowerCase()}`}>
+                    {RELATION_WORDS[edge.relation]} — {STATE_WORDS[edge.verifyState]}
                   </span>
                 </p>
-                <p className="edge-paper">{edge.evidencePaper.title ?? "Untitled"}</p>
+                <p className="edge-paper">
+                  {edge.evidencePaper.arxivId ? (
+                    <a href={`https://arxiv.org/abs/${edge.evidencePaper.arxivId}`} target="_blank" rel="noreferrer">
+                      {edge.evidencePaper.title ?? "Untitled"}
+                    </a>
+                  ) : (
+                    (edge.evidencePaper.title ?? "Untitled")
+                  )}
+                </p>
                 {edge.evidencePaper.arxivId && (
                   <p className="muted">arXiv:{edge.evidencePaper.arxivId}</p>
                 )}
-                {edge.confidence !== null && (
-                  <p className="muted">confidence {(edge.confidence * 100).toFixed(0)}%</p>
+                {edge.judgedByModel && edge.confidence !== null && (
+                  <p className="muted">
+                    Model confidence {Math.round(edge.confidence * 100)}% — how sure the model was about this link.
+                  </p>
                 )}
                 {edge.quote && <blockquote>{edge.quote}</blockquote>}
                 {edge.gateExplanation && <p className="muted">{edge.gateExplanation}</p>}
                 <div className="verify-actions">
                   <button className="btn small" onClick={() => void onVerify(edge, "VERIFIED")} disabled={busy}>
-                    ✓ Verify
+                    ✓ Agree
                   </button>
                   <button className="btn small danger" onClick={() => void onVerify(edge, "REJECTED")} disabled={busy}>
-                    ✕ Reject
+                    ✕ Disagree
                   </button>
                 </div>
               </li>

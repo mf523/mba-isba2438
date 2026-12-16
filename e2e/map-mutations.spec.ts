@@ -2,7 +2,7 @@ import { expect, test } from "./helpers";
 import { trackConsoleErrors } from "./helpers";
 import { VALID_PDF } from "./fixtures";
 
-test("map mutations: rename map, edit own root claim, honest delete guard, promote, delete map", async ({ page }) => {
+test("map mutations: rename map, edit own root claim, honest delete guard, add suggestion, delete map", async ({ page }) => {
   const consoleErrors = trackConsoleErrors(page);
   await page.goto("/maps/new");
 
@@ -30,7 +30,7 @@ test("map mutations: rename map, edit own root claim, honest delete guard, promo
 
   const trayItems = page.locator(".tray-list li");
   await expect(trayItems.first()).toBeVisible();
-  await trayItems.first().getByRole("button", { name: "+ Promote" }).click();
+  await trayItems.first().getByRole("button", { name: "+ Add to map" }).click();
   await expect(page.getByTestId("claim-card")).toHaveCount(2);
 
   const promoted = page.getByTestId("claim-card").nth(1);

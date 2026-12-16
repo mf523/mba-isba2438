@@ -9,16 +9,16 @@ interface TrayProps {
 export default function Tray({ items, busy, onPromote }: TrayProps) {
   return (
     <section className="tray">
-      <h2>Tray — claims from the shared corpus and your papers</h2>
+      <h2>Suggested claims — from the shared corpus and your papers</h2>
       {items.length === 0 ? (
-        <p className="muted">Nothing to promote yet.</p>
+        <p className="muted">No suggestions right now.</p>
       ) : (
         <ul className="tray-list">
           {items.map((c) => (
             <li key={c.id}>
-              <span>{c.text}{c.extractionMethod === "SENTENCE" && <small className="muted"> · Sentence candidate</small>}</span>
+              <span>{c.text}{c.extractionMethod === "SENTENCE" && <small className="muted"> · sentence candidate</small>}</span>
               <button className="btn small" onClick={() => void onPromote(c.id)} disabled={busy}>
-                + Promote
+                + Add to map
               </button>
             </li>
           ))}
