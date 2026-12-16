@@ -46,6 +46,8 @@ export const GET = withLogging(async (request: Request, { params }: Params) => {
           if (closed) return;
           try {
             const payload = await mapDetailPayload(id, user.id);
+            // The client can disconnect while the query is in flight.
+            if (closed) return;
             const next = createHash("sha1")
               .update(JSON.stringify(payload.map))
               .digest("hex");
@@ -58,7 +60,12 @@ export const GET = withLogging(async (request: Request, { params }: Params) => {
               controller.enqueue(encoder.encode(": keepalive\n\n"));
             }
           } catch {
-            controller.enqueue(encoder.encode("event: deleted\ndata: {}\n\n"));
+            if (closed) return;
+            try {
+              controller.enqueue(encoder.encode("event: deleted\ndata: {}\n\n"));
+            } catch {
+              // stream already closed by the client
+            }
             finish();
           }
         };
