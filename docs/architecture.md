@@ -147,7 +147,7 @@ erDiagram
         string paperId FK "null = user-authored"
         string userId FK
         text text
-        int strengthScore "nullable — null with the local model"
+        int strengthScore "nullable — null with the Ollama model"
         bool isUserAuthored
     }
     EDGE {

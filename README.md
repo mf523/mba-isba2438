@@ -50,7 +50,7 @@ Safe example values — all of these live in `.env` (git-ignored); [.env.example
 ## Workflow 1 — start from a paper (upload → map → verify → export)
 
 1. Open **/upload** (Workspace → "Upload a paper"), attach a text PDF (≤ 50 MB), upload. The server extracts and normalizes the text; broken PDFs fail honestly with a reason and can be retried.
-2. The extraction job runs (local model, or sentence-split fallback when Ollama is unreachable) and the page lists the paper's **claims**.
+2. The extraction job runs (Ollama model, or sentence-split fallback when Ollama is unreachable) and the page lists the paper's **claims**.
 3. Tick the claims worth mapping (preselected), give the map a title (optional), press **Build map** — the map is created with your claims and matched against the corpus (expansion creates evidence edges).
 4. On the map page: click a claim to open the **Inspector**; each evidence edge shows relation, paper, confidence, and the exact quote — press **✓ Verify** or **✕ Reject** to record your review.
 5. **Promote** more claims from the tray (corpus claims not yet on the map), **✕** removes a claim from the map, edit/delete your own authored claims inline, rename or delete the map from the header.

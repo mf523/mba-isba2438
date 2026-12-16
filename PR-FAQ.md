@@ -1,5 +1,7 @@
 # PR/FAQ — ClaimAtlas *(working name)*
 
+> Scope update, 2026-12-15: the in-browser WebLLM model is out of scope. Claim extraction and evidence judging for every user run on the Ollama model `deepseek-v4.1-flash:cloud` through the Ollama server on the host machine, with no API key and no per-tier model placement. Any section below that describes WebLLM, a hosted-model trial or `OLLAMA_API_KEY` is superseded.
+
 ## Press Release
 
 ---

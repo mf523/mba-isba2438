@@ -1,5 +1,7 @@
 # TDD — ClaimAtlas *(working name)* — Technical Design Document
 
+> Scope update, 2026-12-15: the in-browser WebLLM model is out of scope. Claim extraction and evidence judging for every user run on the Ollama model `deepseek-v4.1-flash:cloud` through the Ollama server on the host machine, with no API key and no per-tier model placement. Any section below that describes WebLLM, a hosted-model trial or `OLLAMA_API_KEY` is superseded.
+
 **Status:** v1.1 (principal-engineer review folded in) · **Owner:** [you] · **Companions:** [PR-FAQ.md](PR-FAQ.md) (why) · [PRD.md](PRD.md) (what) · [storyboard.html](storyboard.html) (UX)
 **Hard constraints:** [tech_arch.md](course_requirements/tech_arch.md) · [func.md](course_requirements/func.md) · [design_arch.md](course_requirements/design_arch.md)
 
