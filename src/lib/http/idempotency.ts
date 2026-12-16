@@ -45,12 +45,23 @@ export async function withIdempotency(
     return Response.json(body, { status });
   } catch (error) {
     if (error instanceof ApiError) throw error;
-    const race = await prisma.idempotencyRecord.findUnique({ where: { key } });
-    if (race && race.userId === userId) {
-      return new Response(race.responseBody, {
-        status: race.status,
-        headers: { "content-type": "application/json", "idempotent-replay": "true" },
-      });
+    // A parallel same-key request may not have written its record yet when
+    // this one fails — poll briefly so the loser replays instead of 409ing.
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline) {
+      const race = await prisma.idempotencyRecord.findUnique({ where: { key } });
+      if (race) {
+        if (race.userId !== userId || race.method !== method || race.path !== path) {
+          throw new ApiError("CONFLICT", "Idempotency-Key already used for a different request");
+        }
+        if (race.expiresAt > new Date()) {
+          return new Response(race.responseBody, {
+            status: race.status,
+            headers: { "content-type": "application/json", "idempotent-replay": "true" },
+          });
+        }
+      }
+      await new Promise((resolve) => setTimeout(resolve, 200));
     }
     throw error;
   }
