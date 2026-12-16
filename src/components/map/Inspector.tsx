@@ -75,13 +75,26 @@ export default function Inspector({ claim, busy, onClose, onVerify, onRemove }: 
                   </p>
                 )}
                 {edge.quote && <blockquote>{edge.quote}</blockquote>}
-                {edge.gateExplanation && <p className="muted">{edge.gateExplanation}</p>}
+                {edge.gateExplanation && (
+                  <p className="edge-reason" data-testid="edge-reason">
+                    <span className="edge-reason-label">Model summary</span>
+                    {edge.gateExplanation}
+                  </p>
+                )}
                 <div className="verify-actions">
-                  <button className="btn small" onClick={() => void onVerify(edge, "VERIFIED")} disabled={busy}>
-                    ✓ Agree
+                  <button
+                    className={`btn small ${edge.verifyState === "VERIFIED" ? "agreed" : ""}`}
+                    onClick={() => void onVerify(edge, "VERIFIED")}
+                    disabled={busy || edge.verifyState === "VERIFIED"}
+                  >
+                    {edge.verifyState === "VERIFIED" ? "✓ Agreed" : "✓ Agree"}
                   </button>
-                  <button className="btn small danger" onClick={() => void onVerify(edge, "REJECTED")} disabled={busy}>
-                    ✕ Disagree
+                  <button
+                    className={`btn small danger ${edge.verifyState === "REJECTED" ? "disagreed" : ""}`}
+                    onClick={() => void onVerify(edge, "REJECTED")}
+                    disabled={busy || edge.verifyState === "REJECTED"}
+                  >
+                    {edge.verifyState === "REJECTED" ? "✕ Disagreed" : "✕ Disagree"}
                   </button>
                   <button className="btn small" onClick={() => void onRemove(edge)} disabled={busy}>
                     Remove link

@@ -441,7 +441,55 @@ body {
   padding-left: 0.7rem;
   color: var(--muted);
   font-size: 0.88rem;
+  font-style: italic;
   margin: 0.4rem 0;
+}
+
+/* The model's one-line reading of the quote, set apart from the paper's own words. */
+.edge-reason {
+  background: #fff8e1;
+  border: 1px solid #f3e2a9;
+  border-radius: 8px;
+  padding: 0.5rem 0.7rem;
+  font-size: 0.9rem;
+  margin: 0.5rem 0;
+}
+
+.edge-reason-label {
+  display: block;
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #8a6d1a;
+  margin-bottom: 0.15rem;
+}
+
+/* Review state wins over the relation colour once the user has decided. */
+.edge-list .badge.verified {
+  background: #2e7d32;
+  color: #fff;
+}
+
+.edge-list .badge.rejected {
+  background: #c62828;
+  color: #fff;
+}
+
+.verify-actions .btn.agreed:disabled {
+  background: #e6f4e7;
+  border-color: #a9d6ad;
+  color: #2e7d32;
+  opacity: 1;
+  cursor: default;
+}
+
+.verify-actions .btn.disagreed:disabled {
+  background: #fdecea;
+  border-color: #f0b8b1;
+  color: #c62828;
+  opacity: 1;
+  cursor: default;
 }
 
 .verify-actions {
