@@ -1,11 +1,12 @@
 import { getPrisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/identity";
 import { ApiError, handleApiError } from "@/lib/http/errors";
+import { withLogging } from "@/lib/http/logger";
 import { withIdempotency } from "@/lib/http/idempotency";
 
 type Params = { params: Promise<{ id: string }> };
 
-export async function GET(request: Request, { params }: Params) {
+export const GET = withLogging(async (request: Request, { params }: Params) => {
   try {
     await requireUser(request);
     const { id } = await params;
@@ -28,9 +29,9 @@ export async function GET(request: Request, { params }: Params) {
   } catch (error) {
     return handleApiError(error);
   }
-}
+});
 
-export async function DELETE(request: Request, { params }: Params) {
+export const DELETE = withLogging(async (request: Request, { params }: Params) => {
   try {
     const user = await requireUser(request);
     const { id } = await params;
@@ -70,6 +71,6 @@ export async function DELETE(request: Request, { params }: Params) {
   } catch (error) {
     return handleApiError(error);
   }
-}
+});
 
 export const dynamic = "force-dynamic";

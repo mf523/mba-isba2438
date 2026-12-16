@@ -1,3 +1,5 @@
+import { z } from "zod";
+
 export type ApiErrorCode =
   | "BAD_REQUEST"
   | "UNAUTHORIZED"
@@ -53,6 +55,14 @@ export class ApiError extends Error {
 export function handleApiError(error: unknown): Response {
   if (error instanceof ApiError) {
     return error.toResponse();
+  }
+  if (error instanceof z.ZodError) {
+    const flattened = z.flattenError(error);
+    return new ApiError(
+      "UNPROCESSABLE_ENTITY",
+      "validation failed",
+      flattened.fieldErrors as FieldErrors,
+    ).toResponse();
   }
   const name = (error as { name?: string } | null)?.name;
   if (name === "PrismaClientKnownRequestError") {

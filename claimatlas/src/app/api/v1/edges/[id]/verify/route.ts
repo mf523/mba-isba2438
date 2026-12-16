@@ -3,6 +3,8 @@ import { getPrisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/identity";
 import { ApiError, handleApiError } from "@/lib/http/errors";
 import { withIdempotency } from "@/lib/http/idempotency";
+import { parseJsonBody } from "@/lib/http/validate";
+import { withLogging } from "@/lib/http/logger";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -10,7 +12,7 @@ const verifySchema = z.object({
   action: z.enum(["VERIFIED", "REJECTED"]),
 });
 
-export async function PATCH(request: Request, { params }: Params) {
+export const PATCH = withLogging(async (request: Request, { params }: Params) => {
   try {
     const user = await requireUser(request);
     const { id } = await params;
@@ -26,10 +28,7 @@ export async function PATCH(request: Request, { params }: Params) {
     });
     if (!edge) throw new ApiError("NOT_FOUND", "edge not found");
 
-    const body = await request.json().catch(() => {
-      throw new ApiError("BAD_REQUEST", "request body must be valid JSON");
-    });
-    const input = verifySchema.parse(body);
+    const input = await parseJsonBody(request, verifySchema);
 
     return await withIdempotency(request, user.id, async () => {
       const [updated] = await prisma.$transaction([
@@ -46,6 +45,6 @@ export async function PATCH(request: Request, { params }: Params) {
   } catch (error) {
     return handleApiError(error);
   }
-}
+});
 
 export const dynamic = "force-dynamic";

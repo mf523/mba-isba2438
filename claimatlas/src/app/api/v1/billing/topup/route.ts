@@ -3,18 +3,17 @@ import { getPrisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/identity";
 import { ApiError, handleApiError } from "@/lib/http/errors";
 import { withIdempotency } from "@/lib/http/idempotency";
+import { parseJsonBody } from "@/lib/http/validate";
+import { withLogging } from "@/lib/http/logger";
 
 const topupSchema = z.object({
   amountCents: z.number().int().min(100).max(100_000),
 });
 
-export async function POST(request: Request) {
+export const POST = withLogging(async (request: Request) => {
   try {
     const user = await requireUser(request);
-    const body = await request.json().catch(() => {
-      throw new ApiError("BAD_REQUEST", "request body must be valid JSON");
-    });
-    const input = topupSchema.parse(body);
+    const input = await parseJsonBody(request, topupSchema);
 
     const idempotencyKey = request.headers.get("idempotency-key");
     if (!idempotencyKey) {
@@ -52,6 +51,6 @@ export async function POST(request: Request) {
   } catch (error) {
     return handleApiError(error);
   }
-}
+});
 
 export const dynamic = "force-dynamic";

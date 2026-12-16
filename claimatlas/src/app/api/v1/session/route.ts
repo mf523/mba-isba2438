@@ -6,8 +6,9 @@ import {
   getPrisma,
 } from "@/lib/identity";
 import { trialGrantsUsed, TRIAL_PAPERS } from "@/lib/entitlements";
+import { withLogging } from "@/lib/http/logger";
 
-export async function GET(request: Request) {
+export const GET = withLogging(async (request: Request) => {
   try {
     const sessionUserId = sessionUserIdFrom(request);
     if (sessionUserId) {
@@ -30,6 +31,6 @@ export async function GET(request: Request) {
   } catch {
     return Response.json({ error: { code: "INTERNAL", message: "session bootstrap failed" } }, { status: 500 });
   }
-}
+});
 
 export const dynamic = "force-dynamic";

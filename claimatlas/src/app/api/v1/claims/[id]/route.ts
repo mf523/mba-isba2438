@@ -3,6 +3,8 @@ import { getPrisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/identity";
 import { ApiError, handleApiError } from "@/lib/http/errors";
 import { withIdempotency } from "@/lib/http/idempotency";
+import { parseJsonBody } from "@/lib/http/validate";
+import { withLogging } from "@/lib/http/logger";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -11,7 +13,7 @@ const patchSchema = z.object({
   strengthScore: z.number().int().min(0).max(100).nullable().optional(),
 });
 
-export async function PATCH(request: Request, { params }: Params) {
+export const PATCH = withLogging(async (request: Request, { params }: Params) => {
   try {
     const user = await requireUser(request);
     const { id } = await params;
@@ -22,10 +24,7 @@ export async function PATCH(request: Request, { params }: Params) {
     if (!claim.isUserAuthored) throw new ApiError("FORBIDDEN", "only user-authored claims can be edited");
     if (claim.userId !== user.id) throw new ApiError("FORBIDDEN", "only the claim's creator can edit it");
 
-    const body = await request.json().catch(() => {
-      throw new ApiError("BAD_REQUEST", "request body must be valid JSON");
-    });
-    const input = patchSchema.parse(body);
+    const input = await parseJsonBody(request, patchSchema);
     if (Object.keys(input).length === 0) {
       throw new ApiError("BAD_REQUEST", "nothing to update");
     }
@@ -37,9 +36,9 @@ export async function PATCH(request: Request, { params }: Params) {
   } catch (error) {
     return handleApiError(error);
   }
-}
+});
 
-export async function DELETE(request: Request, { params }: Params) {
+export const DELETE = withLogging(async (request: Request, { params }: Params) => {
   try {
     const user = await requireUser(request);
     const { id } = await params;
@@ -69,6 +68,6 @@ export async function DELETE(request: Request, { params }: Params) {
   } catch (error) {
     return handleApiError(error);
   }
-}
+});
 
 export const dynamic = "force-dynamic";

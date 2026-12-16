@@ -3,6 +3,8 @@ import { getPrisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/identity";
 import { ApiError, handleApiError } from "@/lib/http/errors";
 import { withIdempotency } from "@/lib/http/idempotency";
+import { parseJsonBody } from "@/lib/http/validate";
+import { withLogging } from "@/lib/http/logger";
 import { MAP_CREATION_LIMIT_PER_HOUR, mapsInLastHour } from "@/lib/ratelimit";
 import { cursorParams, pageResponse } from "@/lib/pagination";
 
@@ -15,16 +17,13 @@ const createSchema = z.object({
     .default([]),
 });
 
-export async function POST(request: Request) {
+export const POST = withLogging(async (request: Request) => {
   try {
     const user = await requireUser(request);
     if ((await mapsInLastHour(user.id)) >= MAP_CREATION_LIMIT_PER_HOUR) {
       throw new ApiError("FORBIDDEN", "map creation rate limit exceeded (20/hour)");
     }
-    const body = await request.json().catch(() => {
-      throw new ApiError("BAD_REQUEST", "request body must be valid JSON");
-    });
-    const input = createSchema.parse(body);
+    const input = await parseJsonBody(request, createSchema);
 
     return await withIdempotency(request, user.id, async () => {
       const prisma = getPrisma();
@@ -50,9 +49,9 @@ export async function POST(request: Request) {
   } catch (error) {
     return handleApiError(error);
   }
-}
+});
 
-export async function GET(request: Request) {
+export const GET = withLogging(async (request: Request) => {
   try {
     const user = await requireUser(request);
     const { cursor, limit } = cursorParams(request);
@@ -67,6 +66,6 @@ export async function GET(request: Request) {
   } catch (error) {
     return handleApiError(error);
   }
-}
+});
 
 export const dynamic = "force-dynamic";

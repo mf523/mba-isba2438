@@ -1,9 +1,10 @@
 import { getPrisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/identity";
 import { handleApiError } from "@/lib/http/errors";
+import { withLogging } from "@/lib/http/logger";
 import { cursorParams, pageResponse } from "@/lib/pagination";
 
-export async function GET(request: Request) {
+export const GET = withLogging(async (request: Request) => {
   try {
     const user = await requireUser(request);
     const { cursor, limit } = cursorParams(request);
@@ -18,6 +19,6 @@ export async function GET(request: Request) {
   } catch (error) {
     return handleApiError(error);
   }
-}
+});
 
 export const dynamic = "force-dynamic";

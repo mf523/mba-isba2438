@@ -1,8 +1,9 @@
 import { ApiError, handleApiError } from "@/lib/http/errors";
+import { withLogging } from "@/lib/http/logger";
 import { newOauthState, oauthStateCookie } from "@/lib/identity";
 import { googleAuthorizeUrl, googleConfig } from "@/lib/oauth";
 
-export async function GET(request: Request) {
+export const GET = withLogging(async (request: Request) => {
   try {
     const config = googleConfig();
     if (!config) {
@@ -24,6 +25,6 @@ export async function GET(request: Request) {
   } catch (error) {
     return handleApiError(error);
   }
-}
+});
 
 export const dynamic = "force-dynamic";

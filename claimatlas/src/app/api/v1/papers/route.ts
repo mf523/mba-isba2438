@@ -3,11 +3,12 @@ import { deviceIdFrom, deviceCookie, getOrCreateAnonymousUser, requireUser } fro
 import { ANON_UPLOAD_LIMIT_PER_HOUR, uploadsInLastHour } from "@/lib/ratelimit";
 import { normalizeText, isParseable } from "@/lib/parse/normalize";
 import { ApiError, handleApiError } from "@/lib/http/errors";
+import { withLogging } from "@/lib/http/logger";
 import { cursorParams, pageResponse } from "@/lib/pagination";
 
 const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
 
-export async function GET(request: Request) {
+export const GET = withLogging(async (request: Request) => {
   try {
     await requireUser(request);
     const { cursor, limit } = cursorParams(request);
@@ -23,7 +24,7 @@ export async function GET(request: Request) {
   } catch (error) {
     return handleApiError(error);
   }
-}
+});
 
 async function extractPdfText(file: File): Promise<string> {
   const { extractText, getDocumentProxy } = await import("unpdf");
@@ -33,7 +34,7 @@ async function extractPdfText(file: File): Promise<string> {
   return text;
 }
 
-export async function POST(request: Request) {
+export const POST = withLogging(async (request: Request) => {
   try {
     let deviceId = deviceIdFrom(request);
     if (!deviceId) {
@@ -114,6 +115,6 @@ export async function POST(request: Request) {
   } catch (error) {
     return handleApiError(error);
   }
-}
+});
 
 export const dynamic = "force-dynamic";

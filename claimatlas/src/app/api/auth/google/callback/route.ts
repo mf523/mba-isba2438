@@ -7,8 +7,9 @@ import {
   sessionCookie,
 } from "@/lib/identity";
 import { exchangeCodeForProfile, googleConfig } from "@/lib/oauth";
+import { withLogging } from "@/lib/http/logger";
 
-export async function GET(request: Request) {
+export const GET = withLogging(async (request: Request) => {
   const url = new URL(request.url);
   const fail = (reason: string) =>
     new Response(null, {
@@ -57,6 +58,6 @@ export async function GET(request: Request) {
   } catch (error) {
     return fail(error instanceof Error ? error.message : "sign-in failed");
   }
-}
+});
 
 export const dynamic = "force-dynamic";

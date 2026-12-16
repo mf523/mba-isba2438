@@ -3,6 +3,8 @@ import { getPrisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/identity";
 import { ApiError, handleApiError } from "@/lib/http/errors";
 import { withIdempotency } from "@/lib/http/idempotency";
+import { parseJsonBody } from "@/lib/http/validate";
+import { withLogging } from "@/lib/http/logger";
 import { mapDetailPayload } from "@/lib/maps";
 
 type Params = { params: Promise<{ id: string }> };
@@ -16,7 +18,7 @@ const patchSchema = z.object({
     .optional(),
 });
 
-export async function GET(request: Request, { params }: Params) {
+export const GET = withLogging(async (request: Request, { params }: Params) => {
   try {
     const user = await requireUser(request);
     const { id } = await params;
@@ -25,9 +27,9 @@ export async function GET(request: Request, { params }: Params) {
   } catch (error) {
     return handleApiError(error);
   }
-}
+});
 
-export async function PATCH(request: Request, { params }: Params) {
+export const PATCH = withLogging(async (request: Request, { params }: Params) => {
   try {
     const user = await requireUser(request);
     const { id } = await params;
@@ -36,10 +38,7 @@ export async function PATCH(request: Request, { params }: Params) {
     const map = await prisma.map.findFirst({ where: { id, ownerId: user.id }, select: { id: true } });
     if (!map) throw new ApiError("NOT_FOUND", "map not found");
 
-    const body = await request.json().catch(() => {
-      throw new ApiError("BAD_REQUEST", "request body must be valid JSON");
-    });
-    const input = patchSchema.parse(body);
+    const input = await parseJsonBody(request, patchSchema);
 
     return await withIdempotency(request, user.id, async () => {
       const updated = await prisma.$transaction(async (tx) => {
@@ -69,9 +68,9 @@ export async function PATCH(request: Request, { params }: Params) {
   } catch (error) {
     return handleApiError(error);
   }
-}
+});
 
-export async function DELETE(request: Request, { params }: Params) {
+export const DELETE = withLogging(async (request: Request, { params }: Params) => {
   try {
     const user = await requireUser(request);
     const { id } = await params;
@@ -91,6 +90,6 @@ export async function DELETE(request: Request, { params }: Params) {
   } catch (error) {
     return handleApiError(error);
   }
-}
+});
 
 export const dynamic = "force-dynamic";

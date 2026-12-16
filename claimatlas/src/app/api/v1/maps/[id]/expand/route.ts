@@ -1,6 +1,7 @@
 import { getPrisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/identity";
 import { ApiError, handleApiError } from "@/lib/http/errors";
+import { withLogging } from "@/lib/http/logger";
 import { withIdempotency } from "@/lib/http/idempotency";
 
 type Params = { params: Promise<{ id: string }> };
@@ -31,7 +32,7 @@ function firstSentenceContaining(text: string, words: string[]): string | null {
   return null;
 }
 
-export async function POST(request: Request, { params }: Params) {
+export const POST = withLogging(async (request: Request, { params }: Params) => {
   try {
     const user = await requireUser(request);
     const { id } = await params;
@@ -91,6 +92,6 @@ export async function POST(request: Request, { params }: Params) {
   } catch (error) {
     return handleApiError(error);
   }
-}
+});
 
 export const dynamic = "force-dynamic";
