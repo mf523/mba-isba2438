@@ -11,7 +11,7 @@ test("sign-in affordance renders for anonymous users", async ({ page }) => {
 test("unconfigured sign-in lands back home with a friendly message (CI has no Google creds)", async ({
   page,
 }) => {
-  const response = await page.request.get("/api/auth/google/start");
+  const response = await page.request.get("/api/auth/google/start", { maxRedirects: 0 });
   expect(response.status()).toBe(302);
   const location = response.headers()["location"];
   expect(location).toContain("/?authError=");
