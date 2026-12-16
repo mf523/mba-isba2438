@@ -5,6 +5,10 @@ import {
 import { ProviderError, type ExtractionPaperInput, type ExtractionProvider } from "./types";
 
 const DEFAULT_BASE_URL = "https://ollama.com";
+export const DEFAULT_MODEL = "deepseek-v4.1-flash:1214-cloud";
+// Thinking models deliberate before answering — give the HTTP call a generous
+// ceiling (the worker keeps the job lease alive with heartbeats meanwhile).
+export const HOSTED_TIMEOUT_MS = 600_000;
 const REPAIR_PROMPT =
   "The previous response was not valid JSON matching the schema. Respond with ONLY the corrected JSON object, no prose.";
 
@@ -20,7 +24,7 @@ export function hostedOllamaConfigFromEnv(): HostedOllamaConfig | null {
   return {
     baseUrl: process.env.OLLAMA_BASE_URL ?? DEFAULT_BASE_URL,
     apiKey,
-    model: process.env.OLLAMA_MODEL ?? "gpt-oss:20b",
+    model: process.env.OLLAMA_MODEL ?? DEFAULT_MODEL,
   };
 }
 
@@ -49,8 +53,9 @@ export class HostedOllamaProvider implements ExtractionProvider {
         model: this.config.model,
         messages: [{ role: "user", content: prompt }],
         stream: false,
+        think: "high",
       }),
-      signal: AbortSignal.timeout(120_000),
+      signal: AbortSignal.timeout(HOSTED_TIMEOUT_MS),
     });
     if (!response.ok) {
       throw new ProviderError(this.name, `HTTP ${response.status} from Ollama`);

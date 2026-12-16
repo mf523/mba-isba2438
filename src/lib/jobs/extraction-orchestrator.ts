@@ -2,6 +2,7 @@ import type { PrismaClient } from "../../generated/prisma/client";
 import { getPrisma } from "../prisma";
 import { heartbeatExtractionJob, failExtractionJob } from "./extraction-claimer";
 import type { ExtractionProvider } from "../extraction/types";
+import type { ExtractionResult } from "../extraction/schema";
 import { selectProvider, trialGrantsUsed } from "../entitlements";
 
 export async function runExtractionJob(
@@ -28,11 +29,21 @@ export async function runExtractionJob(
     const trialUsed = subject ? await trialGrantsUsed(subject.id) : 0;
     const { provider: selected, tier, chargeTrial } = selectProvider(subject, trialUsed);
     const provider: ExtractionProvider = providerOverride ?? selected;
-    const result = await provider.extract({
-      arxivId: paper.arxivId,
-      title: paper.title ?? "",
-      fullText: paper.textNormalized ?? "",
-    });
+    // Thinking models can run for minutes — keep the lease alive during the
+    // call so the 60s stale-requeue never steals a RUNNING job mid-flight.
+    const heartbeatTimer = setInterval(() => {
+      void heartbeatExtractionJob(jobId, workerId, client);
+    }, 20_000);
+    let result: ExtractionResult;
+    try {
+      result = await provider.extract({
+        arxivId: paper.arxivId,
+        title: paper.title ?? "",
+        fullText: paper.textNormalized ?? "",
+      });
+    } finally {
+      clearInterval(heartbeatTimer);
+    }
 
     if (chargeTrial && tier === "FREE_TRIAL") {
       const usedAfter = await client.creditEntry.count({

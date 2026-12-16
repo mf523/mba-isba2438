@@ -12,7 +12,7 @@ Status: feature-complete course bar — both graded workflows (W1, W2) demo end-
 
 ## Stack
 
-Next.js 16 (App Router, TypeScript) · Prisma 7 + PostgreSQL 16 · worker container (tsx job runner) · Docker Compose · Ollama Cloud (`gpt-oss:20b`) for hosted claim extraction with a deterministic mock fallback.
+Next.js 16 (App Router, TypeScript) · Prisma 7 + PostgreSQL 16 · worker container (tsx job runner) · Docker Compose · Ollama Cloud (`deepseek-v4.1-flash:1214-cloud`, max-level thinking) for hosted claim extraction with a deterministic mock fallback.
 
 ## Setup
 
@@ -40,7 +40,7 @@ Safe example values — all of these live in `.env` (git-ignored); [.env.example
 | `TEST_DATABASE_URL` | `postgresql://claimatlas:claimatlas@localhost:5433/claimatlas` | integration tests | must point at the compose test DB (:5433), never the main DB |
 | `OLLAMA_API_KEY` | `1f12…` (your Ollama Cloud key) | worker | server-only, never `NEXT_PUBLIC_*`; unset/empty ⇒ the mock provider runs and hosted extraction is refused for non-entitled tiers |
 | `OLLAMA_BASE_URL` | `https://ollama.com` | worker | hosted endpoint; only honored when `OLLAMA_API_KEY` is set |
-| `OLLAMA_MODEL` | `gpt-oss:20b` | worker | hosted extraction model |
+| `OLLAMA_MODEL` | `deepseek-v4.1-flash:1214-cloud` | worker | hosted extraction model (max-level thinking enabled) |
 | `AUTH_SECRET` | `dev-only-change-me` (set a real random string outside dev) | web | HMAC key for the signed session + OAuth-state cookies |
 | `STORAGE_PATH` | `/data/uploads` | web (defined) | reserved for file storage; current code extracts PDF text in-memory and does not write files |
 

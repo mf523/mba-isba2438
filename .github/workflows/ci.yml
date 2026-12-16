@@ -52,6 +52,7 @@ jobs:
     timeout-minutes: 20
     env:
       DATABASE_URL: postgresql://claimatlas:claimatlas@localhost:5432/claimatlas
+      AUTH_SECRET: ci-e2e-secret-not-production
     services:
       postgres:
         image: postgres:16-alpine
