@@ -126,6 +126,18 @@ function Canvas({ mapId }: { mapId: string }) {
     }
   }
 
+  async function findEvidence() {
+    setBusy(true);
+    setError(null);
+    try {
+      await api(`/api/v1/maps/${mapId}/expand`, { method: "POST" });
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : "Could not check for evidence.");
+    }
+    setBusy(false);
+  }
+
   async function editClaim(claimId: string, text: string) {
     setBusy(true);
     setError(null);
@@ -220,6 +232,7 @@ function Canvas({ mapId }: { mapId: string }) {
         title={map.title}
         rootClaim={map.rootClaim}
         busy={busy}
+        onFindEvidence={findEvidence}
         onRename={renameMap}
         onDelete={deleteMap}
       />

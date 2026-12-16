@@ -10,9 +10,21 @@ interface MapHeaderProps {
   busy: boolean;
   onRename: (title: string) => Promise<void>;
   onDelete: () => Promise<void>;
+  onFindEvidence: () => Promise<void>;
 }
 
-export default function MapHeader({ mapId, title, rootClaim, busy, onRename, onDelete }: MapHeaderProps) {
+export default function MapHeader({ mapId, title, rootClaim, busy, onRename, onDelete, onFindEvidence }: MapHeaderProps) {
+  const [finding, setFinding] = useState(false);
+
+  async function findEvidence() {
+    setFinding(true);
+    try {
+      await onFindEvidence();
+    } finally {
+      setFinding(false);
+    }
+  }
+
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(title);
   const [confirming, setConfirming] = useState(false);
@@ -41,6 +53,9 @@ export default function MapHeader({ mapId, title, rootClaim, busy, onRename, onD
       <span className="canvas-header-actions">
         <Link href="/" className="back">← Workspace</Link>
         <span className="canvas-header-buttons">
+          <button className="btn small primary" onClick={() => void findEvidence()} disabled={busy} data-testid="find-evidence">
+            {finding ? "Checking evidence…" : "Find evidence"}
+          </button>
           <button className="btn small" onClick={startRename} disabled={busy}>Rename</button>
           <button className="btn small danger" onClick={() => void submitDelete()} disabled={busy}>
             {confirming ? "Really delete?" : "Delete map"}
