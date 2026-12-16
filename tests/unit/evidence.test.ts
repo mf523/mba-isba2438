@@ -38,3 +38,9 @@ it("does not display legacy keyword matches as supporting evidence", () => {
   const assessed = { ...legacy, judgedByModel: true };
   expect(evidenceForDisplay(assessed)).toEqual(assessed);
 });
+
+it("hides seed implementation notes while keeping a useful related-paper explanation", () => {
+  const seed = { judgedByModel: false, gateExplanation: "Seeded sample edge; hand-authored, not LLM-produced." };
+  expect(evidenceForDisplay(seed)).toMatchObject({ relation: "RELATED", gateExplanation: "Related paper only. Support or contradiction has not been established." });
+  expect(evidenceForDisplay({ ...seed, judgedByModel: true }).gateExplanation).toBeNull();
+});

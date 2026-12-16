@@ -46,10 +46,10 @@ export const POST = withLogging(async (request: Request, { params }: Params) => 
       let edgesCreated = 0;
       for (const pair of pairs) {
         const claim = claimByPair.get(pair.id)!;
-        const assessment = assessments.get(pair.id)!;
+        const assessment = assessments.get(pair.id);
         const where = { claimId: claim.id, evidencePaperId: pair.paper.id };
         const existing = claim.edges.find((edge) => edge.evidencePaperId === pair.paper.id);
-        if (assessment.relation === "UNRELATED") {
+        if (!assessment || assessment.relation === "UNRELATED") {
           if (existing) {
             await prisma.edge.updateMany({ where, data: { deletedAt: new Date(), judgedByModel: true } });
           }

@@ -3,6 +3,7 @@ import { deviceIdFrom, deviceCookie, getOrCreateAnonymousUser, requireUser } fro
 import { ANON_UPLOAD_LIMIT_PER_HOUR, uploadsInLastHour } from "@/lib/ratelimit";
 import { normalizeText, isParseable } from "@/lib/parse/normalize";
 import { ApiError } from "@/lib/http/errors";
+import { titleFromPdf } from "@/lib/parse/paper-title";
 
 export const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
 
@@ -18,8 +19,9 @@ export async function uploadContext(request: Request) {
   return { user, deviceId };
 }
 
-export async function savePaperUpload(file: File, ownerId: string, title = file.name.replace(/\.pdf$/i, "") || "Untitled upload") {
+export async function savePaperUpload(file: File, ownerId: string, suppliedTitle?: string) {
   if (file.size > MAX_UPLOAD_BYTES) throw new ApiError("PAYLOAD_TOO_LARGE", "file exceeds 50 MB limit");
+  let title = suppliedTitle?.trim() || file.name.replace(/\.pdf$/i, "") || "Untitled upload";
   let text = "";
   let parseReason: string | null = null;
   try {
@@ -27,6 +29,7 @@ export async function savePaperUpload(file: File, ownerId: string, title = file.
     const pdf = await getDocumentProxy(new Uint8Array(await file.arrayBuffer()));
     const extracted = await extractText(pdf, { mergePages: true });
     text = extracted.text;
+    title = (await titleFromPdf(pdf, text)) ?? title;
     if (!isParseable(text)) parseReason = "extracted text is too short — is this a text PDF (not a scan)?";
   } catch (error) {
     parseReason = `could not parse PDF: ${error instanceof Error ? error.message : "unknown error"}`;

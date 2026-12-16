@@ -130,7 +130,7 @@ describe("local Ollama", () => {
     ]);
   });
 
-  it("falls back to keyword matches only for the dropped links", async () => {
+  it("does not replace a dropped ungrounded link with a keyword match", async () => {
     const groundedPair = { ...pair, id: "grounded" };
     const ungroundedPair = { ...pair, id: "ungrounded" };
     vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockResolvedValue(reply({
@@ -141,7 +141,7 @@ describe("local Ollama", () => {
     })));
     const result = await assessEvidenceLinks([groundedPair, ungroundedPair]);
     expect(result[0]).toMatchObject({ id: "grounded", relation: "SUPPORTS", judgedByModel: true });
-    expect(result[1]).toMatchObject({ id: "ungrounded", relation: "RELATED", judgedByModel: false });
+    expect(result).toHaveLength(1);
   });
 
   it.each([

@@ -132,6 +132,7 @@ export class LocalOllamaProvider implements ExtractionProvider {
         containsQuote(pair.paper.fullText.slice(0, MAX_EVIDENCE_CHARS), judgement.quote)
       );
     });
+    if (seen.size !== expected.size) throw new ProviderError(this.name, "Ollama omitted evidence judgments");
     return grounded;
   }
 }

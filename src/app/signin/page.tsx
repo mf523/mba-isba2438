@@ -20,7 +20,7 @@ export default async function SignInPage({
   const signin = formError(params, "signinError");
   const signup = formError(params, "signupError");
   return (
-    <main className="page narrow">
+    <main className="workspace">
       <h1>Sign in to ClaimAtlas</h1>
       <p className="muted">
         Use the same browser as before and everything you made anonymously — maps, uploads and

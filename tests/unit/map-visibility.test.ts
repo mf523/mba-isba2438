@@ -109,6 +109,19 @@ describe("map and tray visibility", () => {
     expect(markdown).not.toContain("Quote from upload");
   });
 
+  it("omits internal claim and seed notes from exported maps", async () => {
+    const map = mapFixture();
+    Object.assign(map.mapClaims[0].claim, { isUserAuthored: false, extractionMethod: "SENTENCE" });
+    Object.assign(map.mapClaims[0].claim.edges[1], {
+      judgedByModel: false, gateExplanation: "Seeded sample edge; hand-authored, not LLM-produced.",
+    });
+    prisma.map.findFirst.mockResolvedValue(map);
+    const response = await exportMap(new Request("http://localhost/api/v1/maps/map/export"), params);
+    const markdown = await response.text();
+    expect(markdown).not.toMatch(/Sentence candidate|Seeded sample edge|hand-authored|LLM-produced/i);
+    expect(markdown).toContain("Support or contradiction has not been established");
+  });
+
   it("does not expose a self-citation through the direct edge endpoint", async () => {
     prisma.edge.findFirst.mockResolvedValue({ ...edge(source), claim: candidate("claim", "Finding") });
     const response = await getEdge(new Request("http://localhost/api/v1/edges/self"), {
@@ -172,6 +185,28 @@ describe("semantic evidence persistence", () => {
     }
     expect(prisma.edge.updateMany).toHaveBeenCalledWith({
       where: { claimId: "claim", evidencePaperId: "unrelated" },
+      data: { deletedAt: expect.any(Date), judgedByModel: true },
+    });
+  });
+
+  it("removes an existing ungrounded link while saving the other valid judgments", async () => {
+    prisma.claim.findMany.mockResolvedValue([{
+      id: "claim", text: "Attention transformer research", paper: null,
+      edges: [{ id: "old", evidencePaperId: "ungrounded", judgedByModel: false, deletedAt: null }],
+    }]);
+    prisma.paper.findMany.mockResolvedValue(["grounded", "ungrounded"].map((id) => ({
+      id, title: `Attention transformer research ${id}`, arxivId: null, fullText: "Attention transformer research.", textNormalized: null,
+    })));
+    vi.mocked(LocalOllamaProvider.prototype.judgeEvidence).mockResolvedValue([
+      { id: "claim:grounded", relation: "SUPPORTS", quote: "Attention transformer research.", explanation: "Supports the claim." },
+    ]);
+    const response = await expandMap(new Request("http://localhost/api/v1/maps/map/expand", { method: "POST" }), params);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ edgesCreated: 1 });
+    expect(prisma.edge.upsert).toHaveBeenCalledTimes(1);
+    expect(prisma.edge.upsert.mock.calls[0][0].create).toMatchObject({ evidencePaperId: "grounded", relation: "SUPPORTS" });
+    expect(prisma.edge.updateMany).toHaveBeenCalledWith({
+      where: { claimId: "claim", evidencePaperId: "ungrounded" },
       data: { deletedAt: expect.any(Date), judgedByModel: true },
     });
   });

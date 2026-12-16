@@ -1,3 +1,4 @@
+import { paperTitleForDisplay } from "@/lib/parse/paper-title";
 import { getPrisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/identity";
 import { ApiError, handleApiError } from "@/lib/http/errors";
@@ -21,9 +22,11 @@ export const GET = withLogging(async (request: Request) => {
       orderBy: { id: "asc" },
       take: limit,
       ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
-      select: { id: true, arxivId: true, title: true, source: true, parseStatus: true, createdAt: true },
+      select: { id: true, arxivId: true, title: true, source: true, parseStatus: true, createdAt: true, fullText: true },
     });
-    return Response.json(pageResponse(papers, limit), { headers: { "cache-control": "no-store" } });
+    return Response.json(pageResponse(papers.map(({ fullText, ...paper }) => ({
+      ...paper, title: paper.source === "UPLOAD" ? paperTitleForDisplay(paper.title, fullText) : paper.title,
+    })), limit), { headers: { "cache-control": "no-store" } });
   } catch (error) {
     return handleApiError(error);
   }

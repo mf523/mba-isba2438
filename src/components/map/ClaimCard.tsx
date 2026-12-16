@@ -68,25 +68,26 @@ export default function ClaimCard({ claim, isRoot, open, owned, busy, onInspect,
             {claim.text}
           </button>
         )}
-        <button className="icon-btn" title="Remove from map" onClick={onPrune} disabled={busy}>
-          Remove
-        </button>
-        {owned && !editing && (
-          <>
-            <button className="icon-btn" title="Edit claim" onClick={startEdit} disabled={busy}>Edit</button>
-            <button
-              className="icon-btn"
-              title={confirmingDelete ? "Click again to delete" : "Delete claim"}
-              onClick={() => void submitDelete()}
-              disabled={busy}
-            >
-              {confirmingDelete ? "Sure?" : "Delete"}
-            </button>
-          </>
-        )}
+        <div className="claim-card-actions">
+          <button className="icon-btn" title="Remove from map" onClick={onPrune} disabled={busy}>
+            Remove
+          </button>
+          {owned && !editing && (
+            <>
+              <button className="icon-btn" title="Edit claim" onClick={startEdit} disabled={busy}>Edit</button>
+              <button
+                className="icon-btn"
+                title={confirmingDelete ? "Click again to delete" : "Delete claim"}
+                onClick={() => void submitDelete()}
+                disabled={busy}
+              >
+                {confirmingDelete ? "Sure?" : "Delete"}
+              </button>
+            </>
+          )}
+        </div>
       </div>
       <p className="muted">
-        {!claim.isUserAuthored && claim.extractionMethod === "SENTENCE" ? "Sentence candidate · " : ""}
         {claim.edges.length === 0
           ? "no evidence linked"
           : `${claim.edges.length} evidence link${claim.edges.length === 1 ? "" : "s"}`}

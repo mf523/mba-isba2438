@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   requireUser: vi.fn(),
   getOrCreateAnonymousUser: vi.fn(),
   uploadsInLastHour: vi.fn(),
+  getDocumentProxy: vi.fn(),
 }));
 
 vi.mock("@/lib/prisma", () => ({ getPrisma: () => mocks.prisma }));
@@ -22,7 +23,7 @@ vi.mock("@/lib/ratelimit", () => ({
   uploadsInLastHour: mocks.uploadsInLastHour,
 }));
 vi.mock("unpdf", () => ({
-  getDocumentProxy: vi.fn(),
+  getDocumentProxy: mocks.getDocumentProxy,
   extractText: async () => ({ text: "Research evidence supports this finding. ".repeat(10) }),
 }));
 
@@ -86,6 +87,34 @@ describe("paper visibility", () => {
     expect(mocks.prisma.paper.create).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ ownerId: "owner", source: "UPLOAD" }),
     }));
+  });
+
+  it("stores the PDF title instead of its upload filename", async () => {
+    mocks.getDocumentProxy.mockResolvedValue({ getMetadata: async () => ({ info: { Title: "Attention Is All You Need" } }) });
+    await POST(uploadRequest());
+    expect(mocks.prisma.paper.create).toHaveBeenCalledWith({ data: expect.objectContaining({ title: "Attention Is All You Need" }) });
+  });
+
+  it("returns real headings for older uploads without exposing their full text in the list", async () => {
+    mocks.prisma.paper.findMany.mockResolvedValue([{
+      id: "saved", title: "1706.03762", source: "UPLOAD", parseStatus: "OK",
+      fullText: "Attention Is All You Need\n\nAuthors\nAbstract\nResearch findings follow.",
+    }]);
+    const response = await GET(new Request("http://localhost/api/v1/papers?source=UPLOAD"));
+    const { items } = await response.json();
+    expect(items[0].title).toBe("Attention Is All You Need");
+    expect(items[0]).not.toHaveProperty("fullText");
+  });
+
+  it("reopens an owned upload with its title, saved claims and extraction state", async () => {
+    mocks.prisma.paper.findFirst.mockResolvedValue({
+      id: "saved", title: "1706.03762", source: "UPLOAD", parseStatus: "OK",
+      fullText: "Attention Is All You Need\n\nAuthors\nAbstract", claims: [{ id: "claim" }], extractionJobs: [{ status: "DONE" }],
+    });
+    const response = await getPaper(new Request("http://localhost/api/v1/papers/saved"), { params: Promise.resolve({ id: "saved" }) });
+    expect(await response.json()).toEqual({ paper: expect.objectContaining({
+      title: "Attention Is All You Need", claims: [{ id: "claim" }], extractionJobs: [{ status: "DONE" }],
+    }) });
   });
 
   it("still bootstraps a new anonymous uploader", async () => {

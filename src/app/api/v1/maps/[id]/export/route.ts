@@ -20,9 +20,6 @@ export const GET = withLogging(async (request: Request, { params }: Params) => {
     ];
     for (const mc of map.mapClaims) {
       lines.push(`### ${mc.claim.text}`);
-      if (!mc.claim.isUserAuthored && mc.claim.extractionMethod === "SENTENCE") {
-        lines.push("*Sentence candidate; not extracted by the model.*");
-      }
       if (mc.claim.strengthScore !== null) {
         lines.push(`*Strength: ${mc.claim.strengthScore}/100*`);
       }

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { api, ApiClientError } from "@/lib/client";
 
 interface PaperRow {
@@ -56,11 +57,13 @@ export default function UploadsList() {
         <ul className="map-list">
           {uploads.map((p) => (
             <li key={p.id} className="upload-row">
-              <span>
-                {p.title}
-                {p.parseStatus === "FAILED" ? <span className="badge failed">parse failed</span> : ""}
-              </span>
-              <span className="muted">{new Date(p.createdAt).toLocaleString()}</span>
+              <Link className="upload-link" href={`/upload?paper=${encodeURIComponent(p.id)}`}>
+                <span>
+                  {p.title}
+                  {p.parseStatus === "FAILED" ? <span className="badge failed">parse failed</span> : ""}
+                </span>
+                <span className="muted">{new Date(p.createdAt).toLocaleString()}</span>
+              </Link>
               <button className="btn small danger" onClick={() => void remove(p.id, p.title)}>
                 Delete
               </button>

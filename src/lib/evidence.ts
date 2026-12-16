@@ -36,11 +36,15 @@ export function independentEvidence<T extends { evidencePaper: PaperIdentity }>(
 }
 
 export function evidenceForDisplay<T extends { judgedByModel?: boolean; gateExplanation?: string | null }>(edge: T) {
-  if (edge.judgedByModel) return edge;
+  if (edge.judgedByModel) {
+    return edge.gateExplanation?.startsWith("Seeded sample edge")
+      ? { ...edge, gateExplanation: null }
+      : edge;
+  }
   return {
     ...edge,
     relation: "RELATED" as const,
     confidence: null,
-    gateExplanation: edge.gateExplanation ?? "Related paper only. This link has not been assessed by the model.",
+    gateExplanation: "Related paper only. Support or contradiction has not been established.",
   };
 }

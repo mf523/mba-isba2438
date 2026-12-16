@@ -1,3 +1,4 @@
+import { paperTitleForDisplay } from "@/lib/parse/paper-title";
 import { getPrisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/identity";
 import { ApiError, handleApiError } from "@/lib/http/errors";
@@ -21,13 +22,17 @@ export const GET = withLogging(async (request: Request, { params }: Params) => {
         parseStatus: true,
         parseReason: true,
         textNormalized: true,
+        fullText: true,
         createdAt: true,
         claims: { select: { id: true, text: true, strengthScore: true, isUserAuthored: true, extractionMethod: true } },
         extractionJobs: { orderBy: { createdAt: "desc" }, take: 1, select: { status: true, error: true } },
       },
     });
     if (!paper) throw new ApiError("NOT_FOUND", "paper not found");
-    return Response.json({ paper }, { headers: { "cache-control": "no-store" } });
+    const { fullText, ...details } = paper;
+    return Response.json({ paper: {
+      ...details, title: paper.source === "UPLOAD" ? paperTitleForDisplay(paper.title, fullText) : paper.title,
+    } }, { headers: { "cache-control": "no-store" } });
   } catch (error) {
     return handleApiError(error);
   }

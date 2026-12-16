@@ -16,7 +16,7 @@ export default function Tray({ items, busy, onPromote }: TrayProps) {
         <ul className="tray-list">
           {items.map((c) => (
             <li key={c.id}>
-              <span>{c.text}{c.extractionMethod === "SENTENCE" && <small className="muted"> · sentence candidate</small>}</span>
+              <span>{c.text}</span>
               <button className="btn small" onClick={() => void onPromote(c.id)} disabled={busy}>
                 + Add to map
               </button>
