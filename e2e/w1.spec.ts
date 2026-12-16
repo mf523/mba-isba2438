@@ -15,7 +15,7 @@ test("W1: upload → extract → claim pick → map assembly → verify → expo
   const claimPick = page.locator(".claim-pick li");
   await expect(claimPick).toHaveCount(3);
 
-  await page.getByPlaceholder("Map title (optional)").fill("Attention evidence map");
+  await page.getByLabel("Map title").fill("Attention evidence map");
   await page.getByRole("button", { name: "Build map" }).click();
 
   await page.waitForURL(/\/maps\//);

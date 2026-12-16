@@ -145,7 +145,7 @@ describe("local Ollama", () => {
   });
 
   it("returns no judgments when the model omits some, instead of inventing keyword matches", async () => {
-    vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockImplementation(() => reply({ judgements: [] })));
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockImplementation(async () => reply({ judgements: [] })));
     expect(await new LocalOllamaProvider().judgeEvidence([pair])).toEqual([]);
     expect(await assessEvidenceLinks([pair])).toEqual([]);
   });
