@@ -32,6 +32,20 @@ export default function UploadsList() {
     return () => cancelAnimationFrame(frame);
   }, []);
 
+  async function rename(id: string, current: string) {
+    setError(null);
+    const title = window.prompt("New paper title", current);
+    if (title === null) return;
+    const trimmed = title.trim();
+    if (!trimmed) return;
+    try {
+      await api(`/api/v1/papers/${id}`, { method: "PATCH", body: JSON.stringify({ title: trimmed }) });
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : "Could not rename the upload.");
+    }
+  }
+
   async function remove(id: string, title: string) {
     setError(null);
     if (!window.confirm(`Delete upload “${title}” and everything built on it (claims, edges, map entries)?`)) {
@@ -64,6 +78,9 @@ export default function UploadsList() {
                 </span>
                 <span className="muted">{new Date(p.createdAt).toLocaleString()}</span>
               </Link>
+              <button className="btn small" onClick={() => void rename(p.id, p.title)}>
+                Rename
+              </button>
               <button className="btn small danger" onClick={() => void remove(p.id, p.title)}>
                 Delete
               </button>

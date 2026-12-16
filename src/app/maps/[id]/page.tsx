@@ -187,6 +187,16 @@ function Canvas({ mapId }: { mapId: string }) {
     }
   }
 
+  async function removeEdge(edge: EdgeRow) {
+    setError(null);
+    try {
+      await api(`/api/v1/edges/${edge.id}`, { method: "DELETE" });
+      await load();
+    } catch {
+      setError("Could not remove the link.");
+    }
+  }
+
   if (notFound) {
     return (
       <main className="workspace">
@@ -245,6 +255,7 @@ function Canvas({ mapId }: { mapId: string }) {
           busy={busy}
           onClose={() => setInspecting(null)}
           onVerify={verify}
+          onRemove={removeEdge}
         />
       </div>
 

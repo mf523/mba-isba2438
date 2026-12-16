@@ -159,6 +159,35 @@ d("WO-003 CRUD API surface", () => {
     await prisma.user.delete({ where: { id: foreignUser.id } });
   });
 
+  it("renames an owned upload via PATCH and refuses foreign papers and bad titles", async () => {
+    const mod = await import("../../src/app/api/v1/papers/[id]/route");
+    const upload = await prisma.paper.create({
+      data: { source: "UPLOAD", ownerId: userId, title: "original title", fullText: "text", parseStatus: "OK" },
+    });
+    const corpus = await prisma.paper.create({ data: { source: "CORPUS", arxivId: "9999.00077", title: "corpus paper", fullText: "text" } });
+
+    const renamed = await mod.PATCH(req("PATCH", `/api/v1/papers/${upload.id}`, { deviceId: "crud", body: { title: "  renamed upload  " } }), { params: Promise.resolve({ id: upload.id }) });
+    expect(renamed.status).toBe(200);
+    const { paper } = await renamed.json();
+    expect(paper.title).toBe("renamed upload");
+    expect(await prisma.paper.findUnique({ where: { id: upload.id }, select: { title: true } })).toMatchObject({ title: "renamed upload" });
+
+    expect((await mod.PATCH(req("PATCH", `/api/v1/papers/${upload.id}`, { deviceId: "crud", body: { title: "" } }), { params: Promise.resolve({ id: upload.id }) })).status).toBe(422);
+    expect((await mod.PATCH(req("PATCH", `/api/v1/papers/${upload.id}`, { deviceId: "crud", body: { title: "x".repeat(201) } }), { params: Promise.resolve({ id: upload.id }) })).status).toBe(422);
+    expect((await mod.PATCH(req("PATCH", `/api/v1/papers/${corpus.id}`, { deviceId: "crud", body: { title: "hijack" } }), { params: Promise.resolve({ id: corpus.id }) })).status).toBe(403);
+
+    const other = await prisma.user.create({ data: { email: "rename-other@example.com" } });
+    const foreign = await prisma.paper.create({
+      data: { source: "UPLOAD", ownerId: other.id, title: "foreign upload", fullText: "text", parseStatus: "OK" },
+    });
+    expect((await mod.PATCH(req("PATCH", `/api/v1/papers/${foreign.id}`, { deviceId: "crud", body: { title: "hijack" } }), { params: Promise.resolve({ id: foreign.id }) })).status).toBe(403);
+
+    await prisma.paper.delete({ where: { id: corpus.id } });
+    await prisma.paper.delete({ where: { id: foreign.id } });
+    await prisma.paper.delete({ where: { id: upload.id } });
+    await prisma.user.delete({ where: { id: other.id } });
+  });
+
   it("rate-limits map creation (PE follow-up)", async () => {
     const mod = await import("../../src/app/api/v1/maps/route");
     const { MAP_CREATION_LIMIT_PER_HOUR } = await import("../../src/lib/ratelimit");
@@ -209,6 +238,44 @@ d("WO-003 CRUD API surface", () => {
     expect((await prisma.verificationEvent.findMany({ where: { edgeId: ownedEdge.id } }))).toHaveLength(2);
     const edge = await prisma.edge.findUnique({ where: { id: ownedEdge.id } });
     expect(edge?.verifyState).toBe("REJECTED");
+  });
+
+  it("soft-deletes an owned edge and refuses foreign edges", async () => {
+    const mod = await import("../../src/app/api/v1/edges/[id]/route");
+
+    const claim = await prisma.claim.create({ data: { text: "delete edge claim", isUserAuthored: true } });
+    await prisma.map.create({
+      data: { ownerId: userId, title: "delete edge map", mapClaims: { create: { claimId: claim.id, position: 0 } } },
+    });
+    const evidence = await prisma.paper.findFirst({ where: { arxivId: "9999.00001" } });
+    const ownedEdge = await prisma.edge.create({
+      data: { claimId: claim.id, evidencePaperId: evidence!.id, relation: "SUPPORTS", quote: "q", quoteNormalized: "q" },
+    });
+
+    const other = await prisma.user.create({ data: { email: "edge-delete-other@example.com" } });
+    const otherClaim = await prisma.claim.create({ data: { text: "other claim", isUserAuthored: true } });
+    await prisma.map.create({
+      data: { ownerId: other.id, title: "other map", mapClaims: { create: { claimId: otherClaim.id, position: 0 } } },
+    });
+    const foreignEdge = await prisma.edge.create({
+      data: { claimId: otherClaim.id, evidencePaperId: evidence!.id, relation: "SUPPORTS", quote: "q", quoteNormalized: "q" },
+    });
+
+    expect((await mod.DELETE(req("DELETE", `/api/v1/edges/${foreignEdge.id}`, { deviceId: "crud" }), { params: Promise.resolve({ id: foreignEdge.id }) })).status).toBe(404);
+    expect(await prisma.edge.findUnique({ where: { id: foreignEdge.id }, select: { deletedAt: true } })).toMatchObject({ deletedAt: null });
+
+    const removed = await mod.DELETE(req("DELETE", `/api/v1/edges/${ownedEdge.id}`, { deviceId: "crud" }), { params: Promise.resolve({ id: ownedEdge.id }) });
+    expect(removed.status).toBe(200);
+    const deleted = await prisma.edge.findUnique({ where: { id: ownedEdge.id }, select: { deletedAt: true } });
+    expect(deleted?.deletedAt).not.toBeNull();
+
+    expect((await mod.DELETE(req("DELETE", `/api/v1/edges/${ownedEdge.id}`, { deviceId: "crud" }), { params: Promise.resolve({ id: ownedEdge.id }) })).status).toBe(404);
+
+    await prisma.mapClaim.deleteMany({ where: { map: { ownerId: other.id } } });
+    await prisma.map.deleteMany({ where: { ownerId: other.id } });
+    await prisma.claim.deleteMany({ where: { userId: other.id } });
+    await prisma.edge.deleteMany({ where: { claimId: { in: [claim.id, otherClaim.id] } } });
+    await prisma.user.delete({ where: { id: other.id } });
   });
 
   it("maps Prisma P2003 to 422 for a bogus mapClaim reference (PE review F4)", async () => {

@@ -31,9 +31,10 @@ interface InspectorProps {
   busy: boolean;
   onClose: () => void;
   onVerify: (edge: EdgeRow, action: "VERIFIED" | "REJECTED") => Promise<void>;
+  onRemove: (edge: EdgeRow) => Promise<void>;
 }
 
-export default function Inspector({ claim, busy, onClose, onVerify }: InspectorProps) {
+export default function Inspector({ claim, busy, onClose, onVerify, onRemove }: InspectorProps) {
   if (!claim) return null;
   return (
     <aside className="inspector" data-testid="inspector">
@@ -81,6 +82,9 @@ export default function Inspector({ claim, busy, onClose, onVerify }: InspectorP
                   </button>
                   <button className="btn small danger" onClick={() => void onVerify(edge, "REJECTED")} disabled={busy}>
                     ✕ Disagree
+                  </button>
+                  <button className="btn small" onClick={() => void onRemove(edge)} disabled={busy}>
+                    Remove link
                   </button>
                 </div>
               </li>

@@ -4,9 +4,13 @@ import { requireUser } from "@/lib/identity";
 import { ApiError, handleApiError } from "@/lib/http/errors";
 import { withLogging } from "@/lib/http/logger";
 import { withIdempotency } from "@/lib/http/idempotency";
+import { parseJsonBody } from "@/lib/http/validate";
 import { visiblePapersWhere } from "@/lib/papers";
+import { z } from "zod";
 
 type Params = { params: Promise<{ id: string }> };
+
+const renameSchema = z.object({ title: z.string().trim().min(1).max(200) });
 
 export const GET = withLogging(async (request: Request, { params }: Params) => {
   try {
@@ -33,6 +37,33 @@ export const GET = withLogging(async (request: Request, { params }: Params) => {
     return Response.json({ paper: {
       ...details, title: paper.source === "UPLOAD" ? paperTitleForDisplay(paper.title, fullText) : paper.title,
     } }, { headers: { "cache-control": "no-store" } });
+  } catch (error) {
+    return handleApiError(error);
+  }
+});
+
+export const PATCH = withLogging(async (request: Request, { params }: Params) => {
+  try {
+    const user = await requireUser(request);
+    const { id } = await params;
+    const prisma = getPrisma();
+
+    const paper = await prisma.paper.findUnique({
+      where: { id },
+      select: { id: true, ownerId: true, source: true },
+    });
+    if (!paper) throw new ApiError("NOT_FOUND", "paper not found");
+    if (paper.source !== "UPLOAD" || paper.ownerId !== user.id) {
+      throw new ApiError("FORBIDDEN", "only your own uploads can be renamed");
+    }
+
+    const input = await parseJsonBody(request, renameSchema);
+    const updated = await prisma.paper.update({
+      where: { id },
+      data: { title: input.title },
+      select: { id: true, arxivId: true, title: true, source: true, parseStatus: true, parseReason: true, createdAt: true },
+    });
+    return Response.json({ paper: updated }, { headers: { "cache-control": "no-store" } });
   } catch (error) {
     return handleApiError(error);
   }

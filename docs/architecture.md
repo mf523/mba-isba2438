@@ -127,6 +127,7 @@ erDiagram
     USER {
         string id PK
         string email UK "nullable — anonymous users"
+        string passwordHash "null for anonymous users"
         enum plan "FREE | PAYG | PRO"
         int creditBalance
         bool isAnonymous
@@ -149,6 +150,7 @@ erDiagram
         text text
         int strengthScore "nullable — null with the Ollama model"
         bool isUserAuthored
+        enum extractionMethod "MODEL | SENTENCE"
     }
     EDGE {
         string id PK
@@ -158,6 +160,7 @@ erDiagram
         float confidence
         text quote
         enum verifyState "UNREVIEWED | VERIFIED | REJECTED"
+        bool judgedByModel
         datetime deletedAt "soft delete"
     }
     MAP {

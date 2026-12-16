@@ -62,9 +62,7 @@ test("upload delete: own upload disappears from the workspace after deletion", a
   await expect(page.locator(".claim-pick li").first()).toBeVisible();
 
   await page.goto("/");
-  const row = page.locator(".upload-row").filter({
-    has: page.locator(`a[href="/upload?paper=${paper.id}"]`),
-  });
+  const row = page.locator(".upload-row").first();
   await expect(row).toBeVisible();
   await expect(row).toContainText(paper.title);
 

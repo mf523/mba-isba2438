@@ -39,4 +39,27 @@ export const GET = withLogging(async (request: Request, { params }: Params) => {
   }
 });
 
+export const DELETE = withLogging(async (request: Request, { params }: Params) => {
+  try {
+    const user = await requireUser(request);
+    const { id } = await params;
+    const prisma = getPrisma();
+
+    const edge = await prisma.edge.findFirst({
+      where: {
+        id,
+        deletedAt: null,
+        claim: { mapClaims: { some: { map: { ownerId: user.id } } } },
+      },
+      select: { id: true },
+    });
+    if (!edge) throw new ApiError("NOT_FOUND", "edge not found");
+
+    await prisma.edge.update({ where: { id }, data: { deletedAt: new Date() } });
+    return Response.json({ deleted: id }, { headers: { "cache-control": "no-store" } });
+  } catch (error) {
+    return handleApiError(error);
+  }
+});
+
 export const dynamic = "force-dynamic";
