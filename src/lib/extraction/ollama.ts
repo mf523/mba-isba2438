@@ -123,15 +123,15 @@ export class LocalOllamaProvider implements ExtractionProvider {
     );
     const expected = new Map(pairs.map((pair) => [pair.id, pair]));
     const seen = new Set<string>();
-    for (const judgement of result.judgements) {
+    const grounded = result.judgements.filter((judgement) => {
       const pair = expected.get(judgement.id);
       if (!pair || seen.has(judgement.id)) throw new ProviderError(this.name, "Ollama returned unexpected judgment IDs");
       seen.add(judgement.id);
-      if (judgement.relation !== "UNRELATED" && !containsQuote(pair.paper.fullText.slice(0, MAX_EVIDENCE_CHARS), judgement.quote)) {
-        throw new ProviderError(this.name, "An evidence judgment had no quote in the paper");
-      }
-    }
-    if (seen.size !== expected.size) throw new ProviderError(this.name, "Ollama omitted evidence judgments");
-    return result.judgements;
+      return (
+        judgement.relation === "UNRELATED" ||
+        containsQuote(pair.paper.fullText.slice(0, MAX_EVIDENCE_CHARS), judgement.quote)
+      );
+    });
+    return grounded;
   }
 }

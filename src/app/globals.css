@@ -530,6 +530,11 @@ body {
   margin-left: 0.5rem;
 }
 
+.page {
+  margin: 4vh auto 4rem;
+  padding: 0 1.5rem;
+}
+
 .page.narrow {
   max-width: 26rem;
 }

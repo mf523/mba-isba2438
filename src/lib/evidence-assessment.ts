@@ -42,14 +42,19 @@ export async function assessEvidenceLinks(
   provider: Pick<LocalOllamaProvider, "judgeEvidence"> = new LocalOllamaProvider(),
 ): Promise<EvidenceAssessment[]> {
   if (pairs.length === 0) return [];
+  let judgements: EvidenceJudgement[];
   try {
-    return (await provider.judgeEvidence(pairs)).map((judgement) => ({ ...judgement, judgedByModel: true }));
+    judgements = await provider.judgeEvidence(pairs);
   } catch {
-    return pairs.map((pair) => {
-      const words = significantWords(pair.claim);
-      const sentences = pair.paper.fullText.split(/(?<=[.!?])\s+/);
-      const quote = sentences.find((sentence) => words.some((word) => sentence.toLowerCase().includes(word))) ?? "";
-      return { id: pair.id, relation: "RELATED", judgedByModel: false, quote: quote.slice(0, 500), explanation: KEYWORD_NOTICE };
-    });
+    judgements = [];
   }
+  const judged = new Map(judgements.map((judgement) => [judgement.id, judgement]));
+  return pairs.map((pair) => {
+    const judgement = judged.get(pair.id);
+    if (judgement) return { ...judgement, judgedByModel: true };
+    const words = significantWords(pair.claim);
+    const sentences = pair.paper.fullText.split(/(?<=[.!?])\s+/);
+    const quote = sentences.find((sentence) => words.some((word) => sentence.toLowerCase().includes(word))) ?? "";
+    return { id: pair.id, relation: "RELATED" as const, judgedByModel: false, quote: quote.slice(0, 500), explanation: KEYWORD_NOTICE };
+  });
 }

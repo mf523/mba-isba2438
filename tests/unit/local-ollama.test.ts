@@ -116,11 +116,38 @@ describe("local Ollama", () => {
     expect(await new LocalOllamaProvider().judgeEvidence([pair])).toEqual([judgement]);
   });
 
+  it("drops one ungrounded judgment and keeps the rest", async () => {
+    const groundedPair = { ...pair, id: "grounded" };
+    const ungroundedPair = { ...pair, id: "ungrounded" };
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockResolvedValue(reply({
+      judgements: [
+        { ...judgement, id: "grounded" },
+        { ...judgement, id: "ungrounded", quote: "An invented quote" },
+      ],
+    })));
+    expect(await new LocalOllamaProvider().judgeEvidence([groundedPair, ungroundedPair])).toEqual([
+      { ...judgement, id: "grounded" },
+    ]);
+  });
+
+  it("falls back to keyword matches only for the dropped links", async () => {
+    const groundedPair = { ...pair, id: "grounded" };
+    const ungroundedPair = { ...pair, id: "ungrounded" };
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockResolvedValue(reply({
+      judgements: [
+        { ...judgement, id: "grounded" },
+        { ...judgement, id: "ungrounded", quote: "An invented quote" },
+      ],
+    })));
+    const result = await assessEvidenceLinks([groundedPair, ungroundedPair]);
+    expect(result[0]).toMatchObject({ id: "grounded", relation: "SUPPORTS", judgedByModel: true });
+    expect(result[1]).toMatchObject({ id: "ungrounded", relation: "RELATED", judgedByModel: false });
+  });
+
   it.each([
     { name: "missing", judgements: [] },
     { name: "duplicate", judgements: [judgement, judgement] },
     { name: "unknown ID", judgements: [{ ...judgement, id: "unknown" }] },
-    { name: "ungrounded quote", judgements: [{ ...judgement, quote: "An invented quote" }] },
   ])("falls back to RELATED for $name judgments", async ({ judgements }) => {
     vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockResolvedValue(reply({ judgements })));
     const result = await assessEvidenceLinks([pair]);
