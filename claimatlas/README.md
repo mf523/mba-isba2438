@@ -2,7 +2,7 @@
 
 Turn one paper into a verifiable map of supporting and contradicting evidence across research. (Working name; PRD §1.)
 
-Status: M0 walking skeleton (milestone 0 of 4). See the [PRD](../PRD.md), [TDD](../TDD.md), and [roadmap](../ROADMAP.md) in the repo root.
+Status: feature-complete course bar (W1 + W2 demoable end-to-end). See the [PRD](../PRD.md), [TDD](../TDD.md), and [roadmap](../ROADMAP.md) in the repo root, and the [architecture overview](docs/architecture.md) — system diagram + entity relationship diagram, both generated from the current code.
 
 ## Stack
 
@@ -44,14 +44,9 @@ scripts/demo-restart.sh second   # safe to repeat — unique map per run
 ```
 
 A captured green double-run is in
-[docs/demo-restart-capture-2026-12-03.txt](docs/demo-restart-capture-2026-12-03.txt).
-
-Note: the script runs postgres in Docker (image-only compose service) and the
-web server on the host for the duration of the demo. The compose `web` /
-`worker` / `migrate` services use image builds that are deferred until host
-disk space is freed (see devlog session #6); the persistence claim under test
-is the `pgdata` volume, which behaves identically. Once images can be built,
-the same flow works with the full compose stack.
+[docs/demo-restart-capture-2026-12-03.txt](docs/demo-restart-capture-2026-12-03.txt);
+the same flow has since been verified on the full compose stack (image builds
+included) from a clean clone — see devlog session #13.
 
 ## Enable Google sign-in
 
