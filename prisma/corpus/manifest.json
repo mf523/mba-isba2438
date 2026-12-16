@@ -418,6 +418,118 @@
       ],
       "published": "2021-06-17",
       "url": "https://arxiv.org/abs/2106.09685"
+    },
+    {
+      "arxivId": "1803.02155",
+      "version": "1803.02155v2",
+      "title": "Self-Attention with Relative Position Representations",
+      "abstract": "Relying entirely on an attention mechanism, the Transformer introduced by Vaswani et al. (2017) achieves state-of-the-art results for machine translation. In contrast to recurrent and convolutional neural networks, it does not explicitly model relative or absolute position information in its structure. Instead, it requires adding representations of absolute positions to its inputs. In this work we present an alternative approach, extending the self-attention mechanism to efficiently consider representations of the relative positions, or distances between sequence elements. On the WMT 2014 English-to-German and English-to-French translation tasks, this approach yields improvements of 1.3 BLEU and 0.3 BLEU over absolute position representations, respectively. Notably, we observe that combining relative and absolute position representations yields no further improvement in translation quality. We describe an efficient implementation of our method and cast it as an instance of relation-aware self-attention mechanisms that can generalize to arbitrary graph-labeled inputs.",
+      "primaryCategory": "cs.CL",
+      "authors": [
+        "Peter Shaw",
+        "Jakob Uszkoreit",
+        "Ashish Vaswani"
+      ],
+      "published": "2018-03-06",
+      "url": "https://arxiv.org/abs/1803.02155"
+    },
+    {
+      "arxivId": "1804.09849",
+      "version": "1804.09849v2",
+      "title": "The Best of Both Worlds: Combining Recent Advances in Neural Machine Translation",
+      "abstract": "The past year has witnessed rapid advances in sequence-to-sequence (seq2seq) modeling for Machine Translation (MT). The classic RNN-based approaches to MT were first out-performed by the convolutional seq2seq model, which was then out-performed by the more recent Transformer model. Each of these new approaches consists of a fundamental architecture accompanied by a set of modeling and training techniques that are in principle applicable to other seq2seq architectures. In this paper, we tease apart the new architectures and their accompanying techniques in two ways. First, we identify several key modeling and training techniques, and apply them to the RNN architecture, yielding a new RNMT+ model that outperforms all of the three fundamental architectures on the benchmark WMT'14 English to French and English to German tasks. Second, we analyze the properties of each fundamental seq2seq architecture and devise new hybrid architectures intended to combine their strengths. Our hybrid models obtain further improvements, outperforming the RNMT+ model on both benchmark datasets.",
+      "primaryCategory": "cs.CL",
+      "authors": [
+        "Mia Xu Chen",
+        "Orhan Firat",
+        "Ankur Bapna",
+        "Melvin Johnson",
+        "Wolfgang Macherey",
+        "George Foster",
+        "Llion Jones",
+        "Niki Parmar",
+        "Mike Schuster",
+        "Zhifeng Chen",
+        "Yonghui Wu",
+        "Macduff Hughes"
+      ],
+      "published": "2018-04-26",
+      "url": "https://arxiv.org/abs/1804.09849"
+    },
+    {
+      "arxivId": "1805.01052",
+      "version": "1805.01052v1",
+      "title": "Constituency Parsing with a Self-Attentive Encoder",
+      "abstract": "We demonstrate that replacing an LSTM encoder with a self-attentive architecture can lead to improvements to a state-of-the-art discriminative constituency parser. The use of attention makes explicit the manner in which information is propagated between different locations in the sentence, which we use to both analyze our model and propose potential improvements. For example, we find that separating positional and content information in the encoder can lead to improved parsing accuracy. Additionally, we evaluate different approaches for lexical representation. Our parser achieves new state-of-the-art results for single models trained on the Penn Treebank: 93.55 F1 without the use of any external data, and 95.13 F1 when using pre-trained word representations. Our parser also outperforms the previous best-published accuracy figures on 8 of the 9 languages in the SPMRL dataset.",
+      "primaryCategory": "cs.CL",
+      "authors": [
+        "Nikita Kitaev",
+        "Dan Klein"
+      ],
+      "published": "2018-05-02",
+      "url": "https://arxiv.org/abs/1805.01052"
+    },
+    {
+      "arxivId": "1806.00187",
+      "version": "1806.00187v3",
+      "title": "Scaling Neural Machine Translation",
+      "abstract": "Sequence to sequence learning models still require several days to reach state of the art performance on large benchmark datasets using a single machine. This paper shows that reduced precision and large batch training can speedup training by nearly 5x on a single 8-GPU machine with careful tuning and implementation. On WMT'14 English-German translation, we match the accuracy of Vaswani et al. (2017) in under 5 hours when training on 8 GPUs and we obtain a new state of the art of 29.3 BLEU after training for 85 minutes on 128 GPUs. We further improve these results to 29.8 BLEU by training on the much larger Paracrawl dataset. On the WMT'14 English-French task, we obtain a state-of-the-art BLEU of 43.2 in 8.5 hours on 128 GPUs.",
+      "primaryCategory": "cs.CL",
+      "authors": [
+        "Myle Ott",
+        "Sergey Edunov",
+        "David Grangier",
+        "Michael Auli"
+      ],
+      "published": "2018-06-01",
+      "url": "https://arxiv.org/abs/1806.00187"
+    },
+    {
+      "arxivId": "1807.03819",
+      "version": "1807.03819v3",
+      "title": "Universal Transformers",
+      "abstract": "Recurrent neural networks (RNNs) sequentially process data by updating their state with each new data point, and have long been the de facto choice for sequence modeling tasks. However, their inherently sequential computation makes them slow to train. Feed-forward and convolutional architectures have recently been shown to achieve superior results on some sequence modeling tasks such as machine translation, with the added advantage that they concurrently process all inputs in the sequence, leading to easy parallelization and faster training times. Despite these successes, however, popular feed-forward sequence models like the Transformer fail to generalize in many simple tasks that recurrent models handle with ease, e.g. copying strings or even simple logical inference when the string or formula lengths exceed those observed at training time. We propose the Universal Transformer (UT), a parallel-in-time self-attentive recurrent sequence model which can be cast as a generalization of the Transformer model and which addresses these issues. UTs combine the parallelizability and global receptive field of feed-forward sequence models like the Transformer with the recurrent inductive bias of RNNs. We also add a dynamic per-position halting mechanism and find that it improves accuracy on several tasks. In contrast to the standard Transformer, under certain assumptions, UTs can be shown to be Turing-complete. Our experiments show that UTs outperform standard Transformers on a wide range of algorithmic and language understanding tasks, including the challenging LAMBADA language modeling task where UTs achieve a new state of the art, and machine translation where UTs achieve a 0.9 BLEU improvement over Transformers on the WMT14 En-De dataset.",
+      "primaryCategory": "cs.CL",
+      "authors": [
+        "Mostafa Dehghani",
+        "Stephan Gouws",
+        "Oriol Vinyals",
+        "Jakob Uszkoreit",
+        "Łukasz Kaiser"
+      ],
+      "published": "2018-07-10",
+      "url": "https://arxiv.org/abs/1807.03819"
+    },
+    {
+      "arxivId": "1808.08946",
+      "version": "1808.08946v3",
+      "title": "Why Self-Attention? A Targeted Evaluation of Neural Machine Translation Architectures",
+      "abstract": "Recently, non-recurrent architectures (convolutional, self-attentional) have outperformed RNNs in neural machine translation. CNNs and self-attentional networks can connect distant words via shorter network paths than RNNs, and it has been speculated that this improves their ability to model long-range dependencies. However, this theoretical argument has not been tested empirically, nor have alternative explanations for their strong performance been explored in-depth. We hypothesize that the strong performance of CNNs and self-attentional networks could also be due to their ability to extract semantic features from the source text, and we evaluate RNNs, CNNs and self-attention networks on two tasks: subject-verb agreement (where capturing long-range dependencies is required) and word sense disambiguation (where semantic feature extraction is required). Our experimental results show that: 1) self-attentional networks and CNNs do not outperform RNNs in modeling subject-verb agreement over long distances; 2) self-attentional networks perform distinctly better than RNNs and CNNs on word sense disambiguation.",
+      "primaryCategory": "cs.CL",
+      "authors": [
+        "Gongbo Tang",
+        "Mathias Müller",
+        "Annette Rios",
+        "Rico Sennrich"
+      ],
+      "published": "2018-08-27",
+      "url": "https://arxiv.org/abs/1808.08946"
+    },
+    {
+      "arxivId": "1901.10430",
+      "version": "1901.10430v2",
+      "title": "Pay Less Attention with Lightweight and Dynamic Convolutions",
+      "abstract": "Self-attention is a useful mechanism to build generative models for language and images. It determines the importance of context elements by comparing each element to the current time step. In this paper, we show that a very lightweight convolution can perform competitively to the best reported self-attention results. Next, we introduce dynamic convolutions which are simpler and more efficient than self-attention. We predict separate convolution kernels based solely on the current time-step in order to determine the importance of context elements. The number of operations required by this approach scales linearly in the input length, whereas self-attention is quadratic. Experiments on large-scale machine translation, language modeling and abstractive summarization show that dynamic convolutions improve over strong self-attention models. On the WMT'14 English-German test set dynamic convolutions achieve a new state of the art of 29.7 BLEU.",
+      "primaryCategory": "cs.CL",
+      "authors": [
+        "Felix Wu",
+        "Angela Fan",
+        "Alexei Baevski",
+        "Yann N. Dauphin",
+        "Michael Auli"
+      ],
+      "published": "2019-01-29",
+      "url": "https://arxiv.org/abs/1901.10430"
     }
   ]
 }
