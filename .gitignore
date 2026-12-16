@@ -47,3 +47,6 @@ next-env.d.ts
 # playwright
 test-results/
 playwright-report/
+
+# local agent instructions (recreated by next dev — keep untracked)
+AGENTS.md
