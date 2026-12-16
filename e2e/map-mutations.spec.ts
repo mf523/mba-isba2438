@@ -40,7 +40,8 @@ test("map mutations: rename map, edit own root claim, honest delete guard, promo
   await page.getByRole("button", { name: "Delete map" }).click();
   await page.getByRole("button", { name: "Really delete?" }).click();
   await page.waitForURL("/");
-  await expect(page.locator(".map-list")).not.toContainText("Renamed mutation map");
+  await expect(page.getByText("Renamed mutation map")).toHaveCount(0);
+  await expect(page.getByText("No maps yet — upload a paper or start from a claim.")).toBeVisible();
   expect(consoleErrors).toEqual([]);
 });
 
