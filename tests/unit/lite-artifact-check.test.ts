@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { MODEL_BASE, MODEL_WASM } from "../../lite/lib/model/assets.mjs";
 import { inspectArtifact } from "../../lite/scripts/check-artifact.mjs";
 
 const dirs: string[] = [];
@@ -29,6 +30,19 @@ afterEach(() => {
 describe("Lite artifact check", () => {
   it("passes a clean static site, including prose that mentions what Lite does not do", () => {
     expect(inspectArtifact(site(CLEAN)).problems).toEqual([]);
+  });
+
+  it("allows the pinned model sources in the static configuration", () => {
+    const config = `const base = "${MODEL_BASE}", wasm = "${MODEL_WASM}";`;
+    expect(inspectArtifact(site({ ...CLEAN, "_next/static/chunks/model.js": config })).problems).toEqual([]);
+  });
+
+  it.each([
+    "https://huggingface.co/mlc-ai/Phi-4-mini-instruct-q4f16_1-MLC/resolve/main/",
+    "https://raw.githubusercontent.com/mlc-ai/binary-mlc-llm-libs/main/payload.wasm",
+  ])("rejects unpinned model URLs in the application (%s)", (url) => {
+    const output = site({ ...CLEAN, "_next/static/chunks/model.js": `fetch("${url}")` });
+    expect(inspectArtifact(output).problems[0]).toContain("reference to outside host");
   });
 
   it("fails when the build output is missing", () => {

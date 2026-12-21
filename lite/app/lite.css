@@ -77,3 +77,56 @@ body {
   background: #fff;
   cursor: pointer;
 }
+
+.lite dialog {
+  width: min(28rem, calc(100% - 2rem));
+  margin: auto;
+  padding: 1.25rem;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+}
+
+.lite dialog::backdrop {
+  background: rgb(26 29 41 / 55%);
+}
+
+.lite .model-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.75rem;
+}
+
+.lite button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+#discovery-claim {
+  display: block;
+  width: 100%;
+  margin-top: 0.25rem;
+  padding: 0.4rem 0.6rem;
+  color: inherit;
+  font: inherit;
+  background: #fff;
+  border: 1px solid var(--ink);
+  border-radius: 6px;
+}
+
+.evidence-results {
+  list-style: none;
+}
+
+.evidence-results li {
+  margin-top: 0.8rem;
+  padding-top: 0.8rem;
+  border-top: 1px solid var(--line);
+}
+
+.evidence-results blockquote {
+  margin: 0.4rem 0;
+  padding-left: 0.75rem;
+  border-left: 3px solid var(--line);
+  white-space: pre-wrap;
+}
