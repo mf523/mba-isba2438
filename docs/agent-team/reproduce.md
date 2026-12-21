@@ -90,6 +90,8 @@ No `repoRef`, setup/cleanup command, or execution-workspace policy is set in the
 
 ## 5. Create the four agents
 
+> **Every Claude agent needs `CLAUDE_CODE_EXECUTABLE`.** On the original host the setting is `CLAUDE_CODE_EXECUTABLE=/home/ubuntu/.local/bin/claude`. Steps 5a and 5b set it from `$CLAUDE_BIN` (step 0). Give the same `env` entry to any Claude agent you add later, before its first run. It is a path, not a credential. Without it the agent's runs fail ([lessons.md](lessons.md) L1). Codex agents don't need it.
+
 Shared runtime config (heartbeat off, wake on demand, the board user's subscription):
 
 ```bash

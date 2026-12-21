@@ -32,6 +32,7 @@
 - **Fix:** at 09:28:54 UTC the SDE agent's `adapterConfig` was changed to add `env.CLAUDE_CODE_EXECUTABLE`, pointing at the host's Claude Code (`/home/ubuntu/.local/bin/claude`, 2.1.353 at snapshot). The [Staff] agent has the same override. The next run, MYPA-9 at 09:29, worked.
 - **Still open:** MYPA-6 and MYPA-8 are still in **blocked** status.
 - **Recommendation:** close MYPA-6 and MYPA-8 as resolved. In [reproduce.md](reproduce.md), install Claude Code ≥ 2.1.280 on the host and set the override **before** the first run. Host upgrades to Claude Code apply to these agents automatically; the bundled engine doesn't.
+- **Owner's rule (added 2026-12-21 19:38 UTC):** every Claude agent gets `CLAUDE_CODE_EXECUTABLE=/home/ubuntu/.local/bin/claude`, including agents hired later. It is a path, not a credential. See [agents.md](agents.md#required-on-every-claude-agent).
 
 ### L2. Routine task stuck in a recovery loop (MYPA-5)
 

@@ -28,6 +28,22 @@ The managed instruction file lives at `<paperclip-home>/instances/default/compan
 
 At run time, every agent also receives Paperclip's own system prompt and wake payload, and the routine prompt when a routine wakes it. Those are not part of the instruction file.
 
+## Required on every Claude agent
+
+*Added 2026-12-21 19:38 UTC, after the snapshot above, at the owner's request.*
+
+Every agent on the `claude_local` adapter needs this environment variable. Without it, its runs fail before doing any work:
+
+```text
+CLAUDE_CODE_EXECUTABLE=/home/ubuntu/.local/bin/claude
+```
+
+- **Where it goes:** the agent's environment variables (`adapterConfig.env`), with type `plain`.
+- **It is not a credential.** It is the path to the host's Claude Code program, so it is written out here. The API still shows the value as redacted when you read an agent back.
+- **Why it is needed:** without it, Paperclip runs its bundled Claude Code (2.1.257). That version is too old for `claude-opus-5-5`, and the run stops with the error quoted in [lessons.md](lessons.md) L1. The path above pointed at Claude Code 2.1.353 when checked at 19:38 UTC.
+- **Which agents:** every Claude agent, whatever its model. That is the owner's rule. In this snapshot it means [SDM] and [Staff]. Set it on any Claude agent hired later, before its first run. Codex agents don't use it.
+- **On another host:** use the output of `command -v claude` instead ([reproduce.md](reproduce.md) step 0).
+
 ---
 
 ## [PM]-Codex-Sol-5.6
@@ -93,7 +109,7 @@ Paperclip default. The TPM's whole job description is the routine prompt.
 | Purpose | Software development engineer. Implements one `paperclip-ready` Linear issue per run and opens a PR. Called "SDM" in its name, but every prompt treats it as the SDE. |
 | URL key | `sdm-claude-opus-5-5-high` |
 | Adapter | `claude_local` (Claude Code) |
-| Engine binary | `env.CLAUDE_CODE_EXECUTABLE` is set (type `plain`). The API redacts the value. The Claude agents' runtime resolves it to `/home/ubuntu/.local/bin/claude`, which reported `2.1.353 (Claude Code)` at snapshot. Without this override, the bundled ACP engine (Claude Code 2.1.257) is used and the model fails. See [lessons.md](lessons.md) L1. |
+| Engine binary | `env.CLAUDE_CODE_EXECUTABLE` = `/home/ubuntu/.local/bin/claude` (type `plain`; the API shows it as redacted). That program reported `2.1.353 (Claude Code)` at snapshot. Without this override, the bundled ACP engine (Claude Code 2.1.257) is used and the model fails. See [Required on every Claude agent](#required-on-every-claude-agent) and [lessons.md](lessons.md) L1. |
 | Model | `claude-opus-5-5` |
 | Effort | `effort: high` |
 | Max turns per run | 1000 |
@@ -143,7 +159,7 @@ Note: the runner has no real `gh` binary, only a Paperclip wrapper that answers 
 | Purpose | Chief of staff: the user's main point of contact; coordinates and documents. |
 | URL key | `staff-claude-opus-5-5` |
 | Adapter | `claude_local` |
-| Engine binary | `env.CLAUDE_CODE_EXECUTABLE` set (redacted in the API; resolves to `/home/ubuntu/.local/bin/claude`, 2.1.353) |
+| Engine binary | `env.CLAUDE_CODE_EXECUTABLE` = `/home/ubuntu/.local/bin/claude` (2.1.353). See [Required on every Claude agent](#required-on-every-claude-agent). |
 | Model | `claude-opus-5-5` |
 | Effort | `effort: high`. The name doesn't say "high", but the setting is high. |
 | Max turns per run | 1000 |
@@ -167,11 +183,13 @@ When the user talks about what they are responsible for, or asks you to map or c
 
 ---
 
-## Secrets and environment values referenced (names only)
+## Secrets and environment values referenced
+
+Secrets are listed by name only. `CLAUDE_CODE_EXECUTABLE` is not a secret, so its value is written out.
 
 | Name | Where | Notes |
 |---|---|---|
-| `CLAUDE_CODE_EXECUTABLE` | `adapterConfig.env` of both Claude agents | Plain value (a path, not a secret), but the API redacts it. |
+| `CLAUDE_CODE_EXECUTABLE` | `adapterConfig.env` of every Claude agent | Not a secret: `/home/ubuntu/.local/bin/claude`. Required on every Claude agent (see [above](#required-on-every-claude-agent)). The API redacts it anyway. |
 | Claude subscription login | AI connection "My Claude subscription" | OAuth, held by Paperclip; never in the repo. |
 | OpenAI subscription login | AI connection "My OpenAI subscription" | OAuth, held by Paperclip. |
 | GitHub OAuth grant | Tool connection "GitHub" | Held in the Paperclip vault. Agents get git credentials through the managed broker (`PAPERCLIP_GITHUB_AUTH_MODE=managed`). |
