@@ -4,6 +4,10 @@ ClaimAtlas turns **one paper — or one of your own claims — into a verifiable
 
 Status: feature-complete course bar — both graded workflows (W1, W2) demo end-to-end. See the [PRD](PRD.md), [TDD](TDD.md), and [ROADMAP](ROADMAP.md), and the [architecture overview](docs/architecture.md) — a system diagram and an entity relationship diagram, both drawn from the current code.
 
+### ClaimAtlas Lite (separate edition, in progress)
+
+[ClaimAtlas Lite](lite/README.md) is a separate, browser-only edition built from `lite/` as a static site (`npm run lite:build`). Its promise is "Your papers never leave your computer." It has no server, database, accounts or bundled data. Everything a user creates stays in their own browser, under `claimatlas-lite:` storage keys, and is never shared with this full edition. Everything else in this README is about the full edition, which Lite leaves unchanged. Spec: [pm/lite-prd.md](pm/lite-prd.md).
+
 ## Who it is for
 
 - **Researchers and students writing a literature review**: upload the paper you're working from, check the extracted claims against the corpus, keep the evidence that holds up (✓ Verify / ✕ Reject), and export a Markdown scaffold with quotes and citations.
