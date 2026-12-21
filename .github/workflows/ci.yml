@@ -46,6 +46,33 @@ jobs:
       - run: npm run test:integration
       - run: npm run build
 
+  lite:
+    name: ClaimAtlas Lite (static build, artifact check, browser tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci
+      - name: Build Lite and inspect the artifact
+        run: npm run lite:build
+      - run: npx playwright install --with-deps chromium
+      - name: Lite browser tests (storage, reset, network)
+        run: npm run lite:test:e2e
+      - name: Upload Lite Playwright artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lite-playwright-artifacts
+          path: |
+            test-results/
+            lite/test-results/
+          retention-days: 5
+
   e2e:
     name: Playwright e2e (W1, W2, failure path)
     runs-on: ubuntu-latest

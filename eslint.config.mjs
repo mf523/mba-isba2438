@@ -12,6 +12,9 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // ClaimAtlas Lite build output (separate static edition in lite/).
+    "lite/.next/**",
+    "lite/out/**",
   ]),
 ]);
 
