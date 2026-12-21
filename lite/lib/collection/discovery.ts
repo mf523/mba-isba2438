@@ -5,7 +5,13 @@
  * The handle types below are the small part of that API Lite uses, so the
  * unit tests can supply plain objects in place of a real folder.
  */
-import { contentFingerprint, unreadableFingerprint, type PaperRecord } from "./records";
+import {
+  contentFingerprint,
+  isTooLarge,
+  oversizedFingerprint,
+  unreadableFingerprint,
+  type PaperRecord,
+} from "./records";
 
 export type FileHandleLike = { kind: "file"; name: string; getFile(): Promise<File> };
 export type DirectoryHandleLike = {
@@ -99,69 +105,99 @@ export async function fileAtPath(root: DirectoryHandleLike, path: string): Promi
 
 /** A found PDF with its fingerprint (see `PaperRecord.fingerprint`). */
 export type IdentifiedPdf = FoundPdf & { fingerprint: string };
+/** A found PDF after identification. `fingerprint` is null when it was not read because a kept paper is at its path. */
+export type CandidatePdf = FoundPdf & { fingerprint: string | null };
 
 export type AdditionPlan = {
   /** PDFs to add as new papers. */
   add: IdentifiedPdf[];
   /** Kept papers that were waiting for their file (or failed) and whose file was just picked again. */
-  reattach: { paperId: string; found: FoundPdf }[];
+  reattach: { paperId: string; found: IdentifiedPdf }[];
   /** PDFs that are already in the collection, or appear twice in this pick. */
   alreadyKept: FoundPdf[];
 };
 
-/**
- * Decides what a pick or a folder check adds. A PDF is the same paper as a
- * kept one when, inside the same remembered folder, it is at the same path,
- * or otherwise when it has the same contents (`identify`). Nothing already
- * kept is added twice, a PDF that appears twice in one pick is added once,
- * and different PDFs are never merged because their names and sizes match.
- *
- * Only PDFs not matched by path are read to identify them, so checking a
- * folder whose papers are all kept does not read every file again.
- *
- * `needsFile` says whether a kept paper is waiting for its file to be picked
- * again (multi-file browsers after a reload); such papers get the file back.
- */
-export async function planAdditions(
-  kept: readonly PaperRecord[],
-  found: readonly FoundPdf[],
-  folderId: string | null,
-  needsFile: (paper: PaperRecord) => boolean,
-  identify: (file: File) => Promise<string> = contentFingerprint,
-): Promise<AdditionPlan> {
-  const byFingerprint = new Map<string, PaperRecord>();
+function keptAtPath(kept: Iterable<PaperRecord>, folderId: string | null): Map<string, PaperRecord> {
   const byPath = new Map<string, PaperRecord>();
+  if (!folderId) return byPath;
   for (const paper of kept) {
-    byFingerprint.set(paper.fingerprint, paper);
     if (paper.origin.kind === "folder" && paper.origin.folderId === folderId) byPath.set(paper.origin.path, paper);
   }
+  return byPath;
+}
+
+/**
+ * Reads each found PDF once to identify it by its contents (`identify`).
+ *
+ * Not read: PDFs at the path of a kept paper in the same remembered folder (so checking a folder
+ * whose papers are all kept does not read every file again), and PDFs over `MAX_PDF_BYTES`, which
+ * are identified by `oversizedFingerprint(...)` from their size alone.
+ */
+export async function identifyFound(
+  kept: Iterable<PaperRecord>,
+  found: readonly FoundPdf[],
+  folderId: string | null,
+  identify: (file: File) => Promise<string> = contentFingerprint,
+): Promise<CandidatePdf[]> {
+  const byPath = keptAtPath(kept, folderId);
+  const candidates: CandidatePdf[] = [];
+  for (const pdf of found) {
+    if (folderId && byPath.has(pdf.path)) {
+      candidates.push({ ...pdf, fingerprint: null });
+    } else if (!pdf.file) {
+      candidates.push({ ...pdf, fingerprint: unreadableFingerprint(folderId, pdf.path) });
+    } else if (isTooLarge(pdf.file)) {
+      candidates.push({ ...pdf, fingerprint: oversizedFingerprint(folderId, pdf.path, pdf.file) });
+    } else {
+      try {
+        candidates.push({ ...pdf, fingerprint: await identify(pdf.file) });
+      } catch (error) {
+        // The file went away or changed while it was being read: kept as unreadable, with the reason.
+        candidates.push({ ...pdf, file: null, error: errorMessage(error), fingerprint: unreadableFingerprint(folderId, pdf.path) });
+      }
+    }
+  }
+  return candidates;
+}
+
+/**
+ * Decides what identified PDFs add, against the papers kept right now. A PDF is the same paper as a
+ * kept one when, inside the same remembered folder, it is at the same path, or otherwise when it has
+ * the same fingerprint. Nothing already kept is added twice, a PDF that appears twice in one pick is
+ * added once, and different PDFs are never merged because their names and sizes match.
+ *
+ * Synchronous on purpose: the caller applies the plan before anything else can change the
+ * collection, so a PDF added or given to a paper by a retry while the files were being read is
+ * recognised as kept instead of being added again.
+ *
+ * `needsFile` says whether a kept paper is waiting for its file to be picked again (multi-file
+ * browsers after a reload); such papers get the file back.
+ */
+export function decideAdditions(
+  kept: Iterable<PaperRecord>,
+  candidates: readonly CandidatePdf[],
+  folderId: string | null,
+  needsFile: (paper: PaperRecord) => boolean,
+): AdditionPlan {
+  const papers = [...kept];
+  const byPath = keptAtPath(papers, folderId);
+  const byFingerprint = new Map<string, PaperRecord>();
+  for (const paper of papers) byFingerprint.set(paper.fingerprint, paper);
 
   const plan: AdditionPlan = { add: [], reattach: [], alreadyKept: [] };
   const seen = new Set<string>();
   const reattached = new Set<string>();
 
-  for (const original of found) {
-    const atPath = folderId ? byPath.get(original.path) : undefined;
-    if (atPath) {
-      plan.alreadyKept.push(original);
+  for (const pdf of candidates) {
+    const { fingerprint } = pdf;
+    if ((folderId && byPath.has(pdf.path)) || fingerprint === null) {
+      plan.alreadyKept.push(pdf);
       continue;
     }
-
-    let pdf = original;
-    let fingerprint = unreadableFingerprint(folderId, pdf.path);
-    if (pdf.file) {
-      try {
-        fingerprint = await identify(pdf.file);
-      } catch (error) {
-        // The file went away or changed while it was being read: kept as unreadable, with the reason.
-        pdf = { ...pdf, file: null, error: errorMessage(error) };
-      }
-    }
-
     const match = pdf.file ? byFingerprint.get(fingerprint) : undefined;
     if (match) {
       if (!reattached.has(match.id) && needsFile(match)) {
-        plan.reattach.push({ paperId: match.id, found: pdf });
+        plan.reattach.push({ paperId: match.id, found: { ...pdf, fingerprint } });
         reattached.add(match.id);
       } else {
         plan.alreadyKept.push(pdf);
@@ -176,4 +212,15 @@ export async function planAdditions(
     plan.add.push({ ...pdf, fingerprint });
   }
   return plan;
+}
+
+/** `identifyFound` then `decideAdditions` against the same kept papers. */
+export async function planAdditions(
+  kept: readonly PaperRecord[],
+  found: readonly FoundPdf[],
+  folderId: string | null,
+  needsFile: (paper: PaperRecord) => boolean,
+  identify: (file: File) => Promise<string> = contentFingerprint,
+): Promise<AdditionPlan> {
+  return decideAdditions(kept, await identifyFound(kept, found, folderId, identify), folderId, needsFile);
 }

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { PaperCollection } from "../../lite/lib/collection/collection";
 import {
+  decideAdditions,
+  identifyFound,
   pickedFiles,
   planAdditions,
   scanFolder,
@@ -8,7 +10,7 @@ import {
   type FileHandleLike,
 } from "../../lite/lib/collection/discovery";
 import { classifyOpenError, extractPdf, MAX_PDF_BYTES } from "../../lite/lib/collection/extract";
-import type { Extract } from "../../lite/lib/collection/extractor";
+import { createWorkerExtractor, type Extract } from "../../lite/lib/collection/extractor";
 import { failure, FAILURE_MESSAGES, type ExtractionOutcome } from "../../lite/lib/collection/failures";
 import {
   RETAINED_PAPER_FIELDS,
@@ -94,9 +96,59 @@ const okOutcome = (file: File): ExtractionOutcome => ({
 /** Reads real PDFs, in process, the way the worker does. */
 const realExtract: Extract = async (file) => extractPdf(new Uint8Array(await file.arrayBuffer()), file.name);
 
-function makeCollection(store = new MemoryPaperStore(), extract: Extract = realExtract) {
+function makeCollection(store = new MemoryPaperStore(), extract: Extract = realExtract, identify?: (file: File) => Promise<string>) {
   let n = 0;
-  return new PaperCollection({ store, extract, now: () => NOW, newId: () => `paper-${++n}` });
+  return new PaperCollection({ store, extract, now: () => NOW, newId: () => `paper-${++n}`, identify });
+}
+
+/**
+ * A PDF just over the size limit. Its contents cannot be read: every read is recorded and refused,
+ * the way a very large file can fail to load into the tab.
+ */
+function oversizedFile(name: string) {
+  const reads: string[] = [];
+  const file = pdfFile(name);
+  Object.defineProperty(file, "size", { value: MAX_PDF_BYTES + 1 });
+  for (const method of ["arrayBuffer", "bytes", "text", "stream", "slice"]) {
+    Object.defineProperty(file, method, {
+      value: () => {
+        reads.push(method);
+        throw new Error("NotReadableError: read refused");
+      },
+    });
+  }
+  return { file, reads };
+}
+
+/** Identifies files by their contents, except that the test can hold the next call until it releases it. */
+function holdableIdentify() {
+  let hold: { arrived: Promise<void>; arrive: () => void; release: () => void; released: Promise<void> } | null = null;
+  const identify = async (file: File) => {
+    const current = hold;
+    hold = null;
+    if (current) {
+      current.arrive();
+      await current.released;
+    }
+    return contentFingerprint(file);
+  };
+  return {
+    identify,
+    /** Holds the next identification. `arrived` resolves when it starts; `release` lets it finish. */
+    holdNext() {
+      let arrive!: () => void;
+      let release!: () => void;
+      const arrived = new Promise<void>((r) => (arrive = r));
+      const released = new Promise<void>((r) => (release = r));
+      hold = { arrived, arrive, release, released };
+      return { arrived, release };
+    },
+  };
+}
+
+function expectNoDuplicateContents(papers: readonly PaperRecord[]) {
+  const fingerprints = papers.map((p) => p.fingerprint);
+  expect(new Set(fingerprints).size).toBe(fingerprints.length);
 }
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -215,6 +267,34 @@ describe("deduplication", () => {
     const plan = await planAdditions([waiting], [found(pdfFile("a.pdf"))], null, (p) => p.id === waiting.id);
     expect(plan.reattach).toEqual([{ paperId: waiting.id, found: expect.objectContaining({ name: "a.pdf" }) }]);
     expect(plan.add).toEqual([]);
+  });
+
+  it("decides again against the papers kept now: a PDF given to a paper while it was being identified is not added", async () => {
+    const pdf = pdfFile("a.pdf");
+    const candidates = await identifyFound([], [found(pdf)], null);
+    expect(decideAdditions([], candidates, null, () => false).add).toHaveLength(1);
+    // Meanwhile a retry gave the same PDF to a kept paper.
+    const retried = await kept(pdf, { status: "waiting" });
+    const plan = decideAdditions([retried], candidates, null, () => false);
+    expect(plan.add).toEqual([]);
+    expect(plan.alreadyKept.map((p) => p.name)).toEqual(["a.pdf"]);
+  });
+
+  it("does not read a PDF over the size limit; the same one picked again is recognised by name, size and date", async () => {
+    const { file, reads } = oversizedFile("huge.pdf");
+    const identify = async (f: File) => contentFingerprint(f);
+    const plan = await planAdditions([], [found(file), found(pdfFile("b.pdf"))], null, () => false, identify);
+    expect(reads).toEqual([]);
+    expect(plan.add.map((p) => [p.name, p.fingerprint.split("|")[0]])).toEqual([
+      ["huge.pdf", "oversized"],
+      ["b.pdf", expect.stringMatching(/^sha256:/)],
+    ]);
+    const record = await kept(pdfFile("b.pdf"));
+    const again = await planAdditions([{ ...record, id: "huge", fingerprint: plan.add[0].fingerprint }], [found(file)], null, () => false);
+    expect(again.alreadyKept.map((p) => p.name)).toEqual(["huge.pdf"]);
+    expect(reads).toEqual([]);
+    await expect(contentFingerprint(file)).rejects.toThrow(RangeError);
+    expect(reads).toEqual([]);
   });
 
   it("keeps a PDF that could not be read while identifying it, as unreadable", async () => {
@@ -339,6 +419,12 @@ describe("failure reasons", () => {
   it("refuses files over the size limit without reading them", async () => {
     const huge = { byteLength: MAX_PDF_BYTES + 1 } as Uint8Array;
     expect(await extract(huge)).toEqual(failure("too-large"));
+  });
+
+  it("the page's reader refuses files over the size limit from their size, without reading them", async () => {
+    const { file, reads } = oversizedFile("huge.pdf");
+    expect(await createWorkerExtractor()(file)).toEqual(failure("too-large"));
+    expect(reads).toEqual([]);
   });
 
   it("names password-protected PDFs", () => {
@@ -696,5 +782,189 @@ describe("storage problems", () => {
     const snapshot = collection.getSnapshot();
     expect(snapshot.papers[0]).toMatchObject({ status: "failed", failure: { code: "not-saved" } });
     expect(snapshot.problem).toContain("QuotaExceededError");
+  });
+});
+
+describe("no two papers with the same contents", () => {
+  it("folder check: a PDF given to a failed paper by Retry while the check was identifying it is not added again", async () => {
+    const ids = holdableIdentify();
+    const collection = makeCollection(new MemoryPaperStore(), realExtract, ids.identify);
+    await collection.open();
+    await collection.addFiles([pdfFile("broken.pdf", brokenPdf())]);
+    await collection.whenIdle();
+    const [failed] = collection.getSnapshot().papers;
+    expect(failed).toMatchObject({ status: "failed", failure: { code: "damaged" } });
+
+    const tree: Tree = {};
+    await collection.useFolder(folder("Papers", tree));
+    const discovered = pdfFile("paper.pdf");
+    tree["paper.pdf"] = discovered;
+
+    const held = ids.holdNext();
+    const check = collection.checkForNewPapers();
+    await held.arrived; // the check is identifying paper.pdf
+    expect(await collection.retry(failed.id, discovered)).toEqual({ ok: true });
+    held.release();
+
+    expect(await check).toMatchObject({ found: 1, added: 0, alreadyKept: 1 });
+    await collection.whenIdle();
+    const papers = collection.getSnapshot().papers;
+    expect(papers.map((p) => [p.id, p.status])).toEqual([[failed.id, "done"]]);
+    expectNoDuplicateContents(papers);
+    expect(collection.readyPapers()).toHaveLength(1);
+  });
+
+  it("multi-file: a PDF given to a failed paper by Retry while the pick was identifying it is not added again", async () => {
+    const ids = holdableIdentify();
+    const store = new MemoryPaperStore();
+    const collection = makeCollection(store, realExtract, ids.identify);
+    await collection.open();
+    await collection.addFiles([pdfFile("broken.pdf", brokenPdf())]);
+    await collection.whenIdle();
+    const [failed] = collection.getSnapshot().papers;
+
+    const picked = pdfFile("paper.pdf");
+    const held = ids.holdNext();
+    const pick = collection.addFiles([picked]);
+    await held.arrived;
+    expect(await collection.retry(failed.id, picked)).toEqual({ ok: true });
+    held.release();
+
+    expect(await pick).toMatchObject({ found: 1, added: 0, alreadyKept: 1 });
+    await collection.whenIdle();
+    expect(collection.getSnapshot().papers.map((p) => p.status)).toEqual(["done"]);
+    expectNoDuplicateContents(await store.loadPapers());
+  });
+
+  it("two picks of the same PDF at once add it once", async () => {
+    const ids = holdableIdentify();
+    const collection = makeCollection(new MemoryPaperStore(), realExtract, ids.identify);
+    await collection.open();
+    const held = ids.holdNext();
+    const first = collection.addFiles([pdfFile("a.pdf")]);
+    await held.arrived;
+    const second = await collection.addFiles([pdfFile("a.pdf", undefined, 1_900_000_000_000)]);
+    held.release();
+    expect(second).toMatchObject({ added: 1 });
+    expect(await first).toMatchObject({ added: 0, alreadyKept: 1 });
+    await collection.whenIdle();
+    expect(collection.getSnapshot().papers).toHaveLength(1);
+  });
+
+  it("folder: Retry of a paper whose file was replaced by a copy of another kept paper fails as a duplicate and stays retryable", async () => {
+    const store = new MemoryPaperStore();
+    const original = pdfFile("a.pdf");
+    const tree: Tree = { "a.pdf": original, "b.pdf": pdfFile("b.pdf", scannedPdf()) };
+    const collection = makeCollection(store);
+    await collection.open();
+    await collection.useFolder(folder("Papers", tree));
+    await collection.whenIdle();
+    const b = collection.getSnapshot().papers.find((p) => p.fileName === "b.pdf")!;
+    expect(b).toMatchObject({ status: "failed", failure: { code: "scanned" } });
+
+    // The user replaces b.pdf with a byte-for-byte copy of a.pdf and retries.
+    tree["b.pdf"] = pdfFile("b.pdf", new Uint8Array(await original.arrayBuffer()), 1_800_000_000_000);
+    expect(await collection.retry(b.id)).toEqual({ ok: true });
+    await collection.whenIdle();
+    let papers = collection.getSnapshot().papers;
+    const afterCopy = papers.find((p) => p.id === b.id)!;
+    expect(afterCopy).toMatchObject({ status: "failed", failure: { code: "duplicate" }, fingerprint: b.fingerprint, needs: null });
+    expect(afterCopy.failure!.message).toContain("(same contents as “a.pdf”)");
+    expect(collection.readyPapers().map((p) => p.fileName)).toEqual(["a.pdf"]);
+    expectNoDuplicateContents(await store.loadPapers());
+
+    // Then puts the right paper there and retries again.
+    const right = pdfFile("b.pdf", textPdf("The Right Paper B"), 1_900_000_000_000);
+    tree["b.pdf"] = right;
+    expect(await collection.retry(b.id)).toEqual({ ok: true });
+    await collection.whenIdle();
+    papers = collection.getSnapshot().papers;
+    expect(papers.find((p) => p.id === b.id)).toMatchObject({ status: "done", fingerprint: await contentFingerprint(right) });
+    expectNoDuplicateContents(papers);
+  });
+
+  it("folder: a failed, unreadable PDF that comes back as a copy of a kept paper is not read twice", async () => {
+    const original = pdfFile("a.pdf");
+    const tree: Tree = { "a.pdf": original, "locked.pdf": new Error("NotReadableError: busy") };
+    const collection = makeCollection();
+    await collection.open();
+    await collection.useFolder(folder("Papers", tree));
+    await collection.whenIdle();
+    const locked = collection.getSnapshot().papers.find((p) => p.fileName === "locked.pdf")!;
+    tree["locked.pdf"] = pdfFile("locked.pdf", new Uint8Array(await original.arrayBuffer()));
+    await collection.retry(locked.id);
+    await collection.whenIdle();
+    expect(collection.getSnapshot().papers.find((p) => p.id === locked.id)).toMatchObject({ status: "failed", failure: { code: "duplicate" } });
+    expect(collection.readyPapers()).toHaveLength(1);
+  });
+});
+
+describe("files over the size limit", () => {
+  it("multi-file: kept as failed (too large) without reading it; the other papers continue", async () => {
+    const { file, reads } = oversizedFile("huge.pdf");
+    const store = new MemoryPaperStore();
+    const collection = makeCollection(store);
+    await collection.open();
+    expect(await collection.addFiles([file, pdfFile("a.pdf"), pdfFile("b.pdf")])).toMatchObject({ found: 3, added: 3 });
+    await collection.whenIdle();
+
+    const byName = Object.fromEntries(collection.getSnapshot().papers.map((p) => [p.fileName, p]));
+    expect(byName["huge.pdf"]).toMatchObject({ status: "failed", failure: { code: "too-large" } });
+    expect(byName["a.pdf"].status).toBe("done");
+    expect(byName["b.pdf"].status).toBe("done");
+    expect(reads).toEqual([]);
+
+    // Retry does not read it either, and the same file picked again is not added twice.
+    expect(await collection.retry(byName["huge.pdf"].id)).toEqual({ ok: true });
+    await collection.whenIdle();
+    expect(collection.getSnapshot().papers.find((p) => p.fileName === "huge.pdf")).toMatchObject({ failure: { code: "too-large" } });
+    expect(await collection.addFiles([file])).toMatchObject({ added: 0, alreadyKept: 1 });
+    expect(reads).toEqual([]);
+    expect((await store.loadPapers()).find((p) => p.fileName === "huge.pdf")).toMatchObject({ failure: { code: "too-large" } });
+  });
+
+  it("multi-file: a corrected copy over the size limit is refused without reading it; a smaller one is read", async () => {
+    const collection = makeCollection();
+    await collection.open();
+    await collection.addFiles([pdfFile("scan.pdf", scannedPdf())]);
+    await collection.whenIdle();
+    const [failed] = collection.getSnapshot().papers;
+
+    const { file, reads } = oversizedFile("scan.pdf");
+    const result = await collection.retry(failed.id, file);
+    expect(result).toEqual({ ok: false, reason: `That file was not used: ${FAILURE_MESSAGES["too-large"]}` });
+    expect(reads).toEqual([]);
+    expect(collection.getSnapshot().papers[0]).toMatchObject({ status: "failed", failure: { code: "scanned" }, needs: null });
+
+    expect(await collection.retry(failed.id, pdfFile("scan.pdf", textPdf("Smaller Copy")))).toEqual({ ok: true });
+    await collection.whenIdle();
+    expect(collection.getSnapshot().papers[0]).toMatchObject({ status: "done", title: "Smaller Copy" });
+  });
+
+  it("folder: kept as failed (too large) without reading it; Retry reads a smaller replacement", async () => {
+    const { file, reads } = oversizedFile("huge.pdf");
+    const tree: Tree = { "a.pdf": pdfFile("a.pdf"), "huge.pdf": file, "z.pdf": pdfFile("z.pdf") };
+    const collection = makeCollection();
+    await collection.open();
+    await collection.useFolder(folder("Papers", tree));
+    await collection.whenIdle();
+
+    let huge = collection.getSnapshot().papers.find((p) => p.fileName === "huge.pdf")!;
+    expect(huge).toMatchObject({ status: "failed", failure: { code: "too-large" }, readsFromFolder: true });
+    expect(collection.getSnapshot().progress).toMatchObject({ total: 3, done: 2, failed: 1 });
+    expect(reads).toEqual([]);
+
+    // Retry while it is still too large does not read it.
+    await collection.retry(huge.id);
+    await collection.whenIdle();
+    expect(collection.getSnapshot().papers.find((p) => p.id === huge.id)).toMatchObject({ failure: { code: "too-large" } });
+    expect(await collection.checkForNewPapers()).toMatchObject({ added: 0, alreadyKept: 3 });
+    expect(reads).toEqual([]);
+
+    tree["huge.pdf"] = pdfFile("huge.pdf", textPdf("Compressed Copy"), 1_800_000_000_000);
+    expect(await collection.retry(huge.id)).toEqual({ ok: true });
+    await collection.whenIdle();
+    huge = collection.getSnapshot().papers.find((p) => p.id === huge.id)!;
+    expect(huge).toMatchObject({ status: "done", title: "Compressed Copy", fingerprint: expect.stringMatching(/^sha256:/) });
   });
 });

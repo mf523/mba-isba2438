@@ -8,12 +8,12 @@
  * The PDF bytes are only read here; nothing in this module stores them.
  */
 import { extractText, getDocumentProxy, getResolvedPDFJS } from "unpdf";
-import { failure, type ExtractionOutcome, type FailureCode } from "./failures";
+import { failure, MAX_PDF_BYTES, type ExtractionOutcome, type FailureCode } from "./failures";
+
+export { MAX_PDF_BYTES };
 
 /** Fewer visible characters than this means the PDF has no usable text (same rule as the full edition). */
 export const MIN_TEXT_CHARACTERS = 200;
-/** Larger files are refused rather than risking the browser tab's memory. */
-export const MAX_PDF_BYTES = 50 * 1024 * 1024;
 /** Pages inspected for pictures when a PDF has no text, to tell a scan from an empty document. */
 const PAGES_TO_INSPECT = 3;
 

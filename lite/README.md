@@ -25,7 +25,9 @@ Lite reads the PDFs on your computer, in this browser. It keeps the text it read
 | Damaged or incomplete | Download or export the PDF again, then **Retry** |
 | Password-protected | Save a copy without the password, then **Retry** |
 | Not a PDF, although its name ends in .pdf | Use the real PDF |
-| Empty file / larger than 50 MB | Use a different copy |
+| Empty file | Use a different copy |
+| Larger than 50 MB | Use a smaller copy (for example, compressed or split into parts). Lite does not read any of a file this large, so the rest of the collection carries on. |
+| Same contents as another paper in your collection | The file in the folder was replaced by a copy of a paper you already have; put back the paper you meant, then **Retry** |
 | Could not be read from your computer | The file was moved, renamed or deleted; put it back, then **Retry** |
 | Took too long / the reader stopped | **Retry**; if it fails again, the file is likely damaged |
 

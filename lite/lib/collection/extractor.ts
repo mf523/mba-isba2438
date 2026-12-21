@@ -4,7 +4,7 @@
  * reported as failed, and the worker is replaced, so one bad file cannot
  * stall the rest of the collection.
  */
-import { failure, type ExtractionOutcome } from "./failures";
+import { failure, MAX_PDF_BYTES, type ExtractionOutcome } from "./failures";
 
 export type WorkerRequest = { jobId: number; bytes: ArrayBuffer; fileName: string };
 export type WorkerResponse = { jobId: number; outcome: ExtractionOutcome };
@@ -24,6 +24,8 @@ export function createWorkerExtractor(timeLimitMs: number = EXTRACTION_TIME_LIMI
   let nextJob = 1;
 
   return async (file: File) => {
+    // Checked from the file's size, before any of it is read into memory.
+    if (file.size > MAX_PDF_BYTES) return failure("too-large");
     let bytes: ArrayBuffer;
     try {
       bytes = await file.arrayBuffer();

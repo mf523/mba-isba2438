@@ -14,11 +14,18 @@
  *   file fixed on disk is what Retry reads.
  * - A paper is shown as done only once its record and its text are saved
  *   together; until then it stays in processing.
+ * - No two papers have the same contents. Identifying a file means reading
+ *   it, which takes time while other picks and retries go on, so whether a
+ *   PDF is new is decided again, against the papers kept at that moment, just
+ *   before it is added or given to a paper.
+ * - A PDF over the size limit is never read, not even to identify it: it is
+ *   kept as failed with that reason.
  */
 import {
+  decideAdditions,
   fileAtPath,
+  identifyFound,
   pickedFiles,
-  planAdditions,
   scanFolder,
   type DirectoryHandleLike,
   type FolderScan,
@@ -27,6 +34,8 @@ import type { Extract } from "./extractor";
 import { failure as makeFailure, type Failure } from "./failures";
 import {
   contentFingerprint,
+  isContentFingerprint,
+  isTooLarge,
   newPaperRecord,
   progressOf,
   type PaperRecord,
@@ -267,13 +276,16 @@ export class PaperCollection {
       return { ok: false, reason: `This paper is read from the folder “${this.folder!.name}”. Fix the file there, then retry.` };
     }
     if (file) {
+      if (isTooLarge(file)) return { ok: false, reason: `That file was not used: ${makeFailure("too-large").failure.message}` };
       let fingerprint: string;
       try {
         fingerprint = await this.identify(file);
       } catch (error) {
         return { ok: false, reason: `That file could not be read: ${errorMessage(error)}` };
       }
-      const other = [...this.papers.values()].find((p) => p.id !== id && p.fingerprint === fingerprint);
+      // Checked again now that the file is read: the paper may have been retried meanwhile.
+      if (paper.status !== "failed" && paper.status !== "waiting") return { ok: false, reason: "This paper is already being read." };
+      const other = this.keptWith(fingerprint, id);
       if (other) {
         return { ok: false, reason: `That file is already in your collection as “${other.title ?? other.fileName}”.` };
       }
@@ -309,7 +321,11 @@ export class PaperCollection {
   }
 
   private async addFound(scan: FolderScan, folderId: string | null, source: AddSummary["source"]) {
-    const plan = await planAdditions([...this.papers.values()], scan.pdfs, folderId, (p) => this.needs(p) === "file", this.identify);
+    const candidates = await identifyFound(this.papers.values(), scan.pdfs, folderId, this.identify);
+    // Decided against the papers kept now, not before the files were read: a retry or another pick
+    // may have given the same PDF to a paper meanwhile. From here to the end of the loops below
+    // nothing waits, so nothing else can change the collection in between.
+    const plan = decideAdditions(this.papers.values(), candidates, folderId, (p) => this.needs(p) === "file");
     const now = this.now();
     const saves: PaperRecord[] = [];
 
@@ -323,6 +339,11 @@ export class PaperCollection {
       if (found.file) {
         // Folder papers are opened from the folder when they are read, so only picked files are held.
         if (!folderId) this.files.set(paper.id, found.file);
+        if (isTooLarge(found.file)) {
+          // Kept as failed with the reason, without reading any of it.
+          paper.status = "failed";
+          paper.failure = makeFailure("too-large").failure;
+        }
       } else {
         // Found but could not be opened: kept as failed, with the reason.
         paper.status = "failed";
@@ -345,6 +366,14 @@ export class PaperCollection {
     this.emit();
     this.pump();
     return summary;
+  }
+
+  /** Another kept paper with this fingerprint, if any. */
+  private keptWith(fingerprint: string, exceptId: string): PaperRecord | undefined {
+    for (const paper of this.papers.values()) {
+      if (paper.id !== exceptId && paper.fingerprint === fingerprint) return paper;
+    }
+    return undefined;
   }
 
   private nextReadable(): PaperRecord | undefined {
@@ -380,19 +409,29 @@ export class PaperCollection {
     let file: File | undefined;
     if (this.readsFromFolder(paper) && paper.origin.kind === "folder") {
       // Always the file as it is in the folder now, so a file fixed there since the last attempt is read.
+      let fingerprint: string;
       try {
         file = await fileAtPath(this.folder!.handle, paper.origin.path);
-        const changed =
-          file.size !== paper.size || file.lastModified !== paper.lastModified || !paper.fingerprint.startsWith("sha256:");
-        const fingerprint = changed ? await this.identify(file) : paper.fingerprint;
-        Object.assign(paper, { size: file.size, lastModified: file.lastModified, fingerprint });
+        if (isTooLarge(file)) return this.fail(paper, makeFailure("too-large").failure);
+        const changed = file.size !== paper.size || file.lastModified !== paper.lastModified || !isContentFingerprint(paper.fingerprint);
+        fingerprint = changed ? await this.identify(file) : paper.fingerprint;
       } catch (error) {
         return this.fail(paper, makeFailure("unreadable", errorMessage(error)).failure);
       }
+      // The file in the folder may now be a copy of another kept paper (it was replaced since it was
+      // added). It is not read twice; the paper keeps its earlier identity, so fixing the file and
+      // retrying reads it again.
+      const other = this.keptWith(fingerprint, paper.id);
+      if (other) {
+        const where = other.origin.kind === "folder" ? other.origin.path : other.fileName;
+        return this.fail(paper, makeFailure("duplicate", `same contents as “${where}”`).failure);
+      }
+      Object.assign(paper, { size: file.size, lastModified: file.lastModified, fingerprint });
     } else {
       file = this.files.get(paper.id);
     }
     if (!file) return this.fail(paper, makeFailure("unreadable").failure);
+    if (isTooLarge(file)) return this.fail(paper, makeFailure("too-large").failure);
 
     const outcome = await this.extract(file);
     if (this.closed) return;

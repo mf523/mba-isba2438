@@ -7,7 +7,7 @@
  * write goes through `toStoredPaper` / `toStoredText`, which accept only
  * those fields and refuse binary data of any kind.
  */
-import type { Failure } from "./failures";
+import { MAX_PDF_BYTES, type Failure } from "./failures";
 
 export type PaperStatus = "waiting" | "processing" | "done" | "failed";
 
@@ -26,7 +26,8 @@ export type PaperRecord = {
    * A SHA-256 hash of the file's contents ("sha256:<hex>"): the same PDF picked again, under any
    * name or modification time, has the same fingerprint, and two different PDFs never share one
    * even when their names and sizes match. Only the hash is kept, never the bytes it came from.
-   * A PDF that could not be opened gets `unreadableFingerprint(...)` until it is read.
+   * A PDF that could not be opened gets `unreadableFingerprint(...)` until it is read, and one over
+   * the size limit gets `oversizedFingerprint(...)`, since it is never read.
    */
   fingerprint: string;
   fileName: string;
@@ -74,8 +75,12 @@ export class RetentionError extends Error {
   }
 }
 
-/** Identifies a file by its contents. Reads the file once; the bytes are not kept. */
+/**
+ * Identifies a file by its contents. Reads the file once; the bytes are not kept. Files over
+ * `MAX_PDF_BYTES` are refused without being read: callers give them `oversizedFingerprint(...)`.
+ */
 export async function contentFingerprint(file: Blob): Promise<string> {
+  if (file.size > MAX_PDF_BYTES) throw new RangeError("The file is larger than 50 MB, so it was not read.");
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", await file.arrayBuffer()));
   return `sha256:${Array.from(digest, (b) => b.toString(16).padStart(2, "0")).join("")}`;
 }
@@ -83,6 +88,24 @@ export async function contentFingerprint(file: Blob): Promise<string> {
 /** The fingerprint of a PDF that was found but could not be opened, so its contents are unknown. */
 export function unreadableFingerprint(folderId: string | null, path: string): string {
   return `unreadable|${folderId ?? "files"}|${path}`;
+}
+
+/** True for a fingerprint made from the file's contents, as opposed to a stand-in for a file that was not read. */
+export function isContentFingerprint(fingerprint: string): boolean {
+  return fingerprint.startsWith("sha256:");
+}
+
+/** The PDF is over `MAX_PDF_BYTES`; its contents are never read, so it is identified by where it is, its size and its date. */
+export function isTooLarge(file: { size: number }): boolean {
+  return file.size > MAX_PDF_BYTES;
+}
+
+/**
+ * The fingerprint of a PDF too large to read: its contents are unknown, so the same file picked
+ * again is recognised by its name or path, size and modification time instead.
+ */
+export function oversizedFingerprint(folderId: string | null, path: string, file: { size: number; lastModified: number }): string {
+  return `oversized|${folderId ?? "files"}|${path}|${file.size}|${file.lastModified}`;
 }
 
 function isBinary(value: object): boolean {
