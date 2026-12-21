@@ -23,8 +23,10 @@ export type Quote = { id: string; text: string; claimId: string | null };
 export type PaperRecord = {
   id: string;
   /**
-   * File name + size: identifies the same file across picks and folder checks without reading it.
-   * The modification time is left out because copies and some pickers report a new one for the same file.
+   * A SHA-256 hash of the file's contents ("sha256:<hex>"): the same PDF picked again, under any
+   * name or modification time, has the same fingerprint, and two different PDFs never share one
+   * even when their names and sizes match. Only the hash is kept, never the bytes it came from.
+   * A PDF that could not be opened gets `unreadableFingerprint(...)` until it is read.
    */
   fingerprint: string;
   fileName: string;
@@ -72,8 +74,15 @@ export class RetentionError extends Error {
   }
 }
 
-export function fingerprintOf(file: { name: string; size: number }): string {
-  return `${file.name}|${file.size}`;
+/** Identifies a file by its contents. Reads the file once; the bytes are not kept. */
+export async function contentFingerprint(file: Blob): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", await file.arrayBuffer()));
+  return `sha256:${Array.from(digest, (b) => b.toString(16).padStart(2, "0")).join("")}`;
+}
+
+/** The fingerprint of a PDF that was found but could not be opened, so its contents are unknown. */
+export function unreadableFingerprint(folderId: string | null, path: string): string {
+  return `unreadable|${folderId ?? "files"}|${path}`;
 }
 
 function isBinary(value: object): boolean {
@@ -116,12 +125,13 @@ export function toStoredText(id: string, text: unknown): { id: string; text: str
 export function newPaperRecord(input: {
   id: string;
   file: { name: string; size: number; lastModified: number };
+  fingerprint: string;
   origin: PaperOrigin;
   now: Date;
 }): PaperRecord {
   return {
     id: input.id,
-    fingerprint: fingerprintOf(input.file),
+    fingerprint: input.fingerprint,
     fileName: input.file.name,
     origin: input.origin,
     size: input.file.size,

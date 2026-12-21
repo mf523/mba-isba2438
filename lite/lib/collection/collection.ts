@@ -9,7 +9,11 @@
  * - Failed papers keep their reason and can be retried. No picked PDF is ever
  *   dropped without a paper entry that says what happened.
  * - The PDF itself is read when needed (from the remembered folder, or from
- *   the file the user picked in this visit) and never stored.
+ *   the file the user picked in this visit) and never stored. A paper from the
+ *   remembered folder is opened from the folder every time it is read, so a
+ *   file fixed on disk is what Retry reads.
+ * - A paper is shown as done only once its record and its text are saved
+ *   together; until then it stays in processing.
  */
 import {
   fileAtPath,
@@ -21,14 +25,24 @@ import {
 } from "./discovery";
 import type { Extract } from "./extractor";
 import { failure as makeFailure, type Failure } from "./failures";
-import { fingerprintOf, newPaperRecord, progressOf, type PaperRecord, type Progress } from "./records";
+import {
+  contentFingerprint,
+  newPaperRecord,
+  progressOf,
+  type PaperRecord,
+  type Progress,
+} from "./records";
 import type { PaperStore, RememberedFolder } from "./store";
 
 export type FolderAccess = "granted" | "prompt" | "denied";
 
 /** What a waiting or failed paper needs before it can be read: its file picked again, or folder access. */
 export type PaperNeed = "file" | "folder-access" | null;
-export type PaperView = PaperRecord & { needs: PaperNeed };
+/**
+ * `readsFromFolder`: the paper is read from the remembered folder each time, so fixing the file
+ * there and retrying is enough. Otherwise the user can pick a corrected copy of the file.
+ */
+export type PaperView = PaperRecord & { needs: PaperNeed; readsFromFolder: boolean };
 
 export type AddSummary = {
   source: "folder" | "files" | "check";
@@ -91,6 +105,8 @@ export type CollectionDeps = {
   newId?: () => string;
   /** Shown when the store is not the browser's persistent storage. */
   storageProblem?: string | null;
+  /** Identifies a file by its contents; see `PaperRecord.fingerprint`. */
+  identify?: (file: File) => Promise<string>;
 };
 
 export class PaperCollection {
@@ -98,9 +114,13 @@ export class PaperCollection {
   private readonly extract: Extract;
   private readonly now: () => Date;
   private readonly newId: () => string;
+  private readonly identify: (file: File) => Promise<string>;
 
   private papers = new Map<string, PaperRecord>();
-  /** Files picked in this visit. Held only in memory, so the browser can read them; never stored. */
+  /**
+   * Files picked in this visit for papers that are not read from the remembered folder. Held only
+   * in memory, so the browser can read them; never stored.
+   */
   private files = new Map<string, File>();
   private folder: RememberedFolder | null = null;
   private access: FolderAccess = "prompt";
@@ -119,6 +139,7 @@ export class PaperCollection {
     this.extract = deps.extract;
     this.now = deps.now ?? (() => new Date());
     this.newId = deps.newId ?? (() => crypto.randomUUID());
+    this.identify = deps.identify ?? contentFingerprint;
     this.problem = deps.storageProblem ?? null;
     this.snapshot = this.buildSnapshot();
   }
@@ -149,11 +170,14 @@ export class PaperCollection {
 
   needs(paper: PaperRecord): PaperNeed {
     if (paper.status !== "waiting" && paper.status !== "failed") return null;
+    if (this.readsFromFolder(paper)) return this.access === "granted" ? null : "folder-access";
     if (this.files.has(paper.id)) return null;
-    if (paper.origin.kind === "folder" && this.folder && paper.origin.folderId === this.folder.id) {
-      return this.access === "granted" ? null : "folder-access";
-    }
     return "file";
+  }
+
+  /** True when the paper is in the remembered folder, so it is opened from there each time it is read. */
+  readsFromFolder(paper: PaperRecord): boolean {
+    return paper.origin.kind === "folder" && !!this.folder && paper.origin.folderId === this.folder.id;
   }
 
   // ---- lifecycle -----------------------------------------------------------
@@ -229,16 +253,26 @@ export class PaperCollection {
   }
 
   /**
-   * Retries a failed paper, or resumes a waiting one. `file` is the PDF picked
-   * again, when the browser could not keep it (multi-file picks after a reload).
+   * Retries a failed paper, or resumes a waiting one. A paper from the
+   * remembered folder is opened from the folder again, so a file fixed there
+   * is read. `file` is the PDF picked again: a corrected copy, or the same
+   * file when the browser could not keep it (multi-file picks after a reload).
    */
   async retry(id: string, file?: File): Promise<{ ok: true } | { ok: false; reason: string }> {
     const paper = this.papers.get(id);
     if (!paper || (paper.status !== "failed" && paper.status !== "waiting")) {
       return { ok: false, reason: "This paper is not waiting or failed." };
     }
+    if (file && this.readsFromFolder(paper)) {
+      return { ok: false, reason: `This paper is read from the folder “${this.folder!.name}”. Fix the file there, then retry.` };
+    }
     if (file) {
-      const fingerprint = fingerprintOf(file);
+      let fingerprint: string;
+      try {
+        fingerprint = await this.identify(file);
+      } catch (error) {
+        return { ok: false, reason: `That file could not be read: ${errorMessage(error)}` };
+      }
       const other = [...this.papers.values()].find((p) => p.id !== id && p.fingerprint === fingerprint);
       if (other) {
         return { ok: false, reason: `That file is already in your collection as “${other.title ?? other.fileName}”.` };
@@ -275,7 +309,7 @@ export class PaperCollection {
   }
 
   private async addFound(scan: FolderScan, folderId: string | null, source: AddSummary["source"]) {
-    const plan = planAdditions([...this.papers.values()], scan.pdfs, folderId, (p) => this.needs(p) === "file");
+    const plan = await planAdditions([...this.papers.values()], scan.pdfs, folderId, (p) => this.needs(p) === "file", this.identify);
     const now = this.now();
     const saves: PaperRecord[] = [];
 
@@ -285,12 +319,12 @@ export class PaperCollection {
     for (const found of plan.add) {
       const origin = folderId ? { kind: "folder" as const, folderId, path: found.path } : { kind: "files" as const };
       const fileInfo = found.file ?? { name: found.name, size: 0, lastModified: 0 };
-      const paper = newPaperRecord({ id: this.newId(), file: fileInfo, origin, now });
+      const paper = newPaperRecord({ id: this.newId(), file: fileInfo, fingerprint: found.fingerprint, origin, now });
       if (found.file) {
-        this.files.set(paper.id, found.file);
+        // Folder papers are opened from the folder when they are read, so only picked files are held.
+        if (!folderId) this.files.set(paper.id, found.file);
       } else {
-        // Found in the folder but could not be opened: kept as failed, with the reason.
-        paper.fingerprint = `unreadable|${folderId ?? "files"}|${found.path}`;
+        // Found but could not be opened: kept as failed, with the reason.
         paper.status = "failed";
         paper.failure = makeFailure("unreadable", found.error ?? undefined).failure;
       }
@@ -343,14 +377,20 @@ export class PaperCollection {
     this.emit();
     await this.persist(() => this.store.savePaper(paper));
 
-    let file = this.files.get(paper.id);
-    if (!file && paper.origin.kind === "folder" && this.folder) {
+    let file: File | undefined;
+    if (this.readsFromFolder(paper) && paper.origin.kind === "folder") {
+      // Always the file as it is in the folder now, so a file fixed there since the last attempt is read.
       try {
-        file = await fileAtPath(this.folder.handle, paper.origin.path);
-        Object.assign(paper, { size: file.size, lastModified: file.lastModified, fingerprint: fingerprintOf(file) });
+        file = await fileAtPath(this.folder!.handle, paper.origin.path);
+        const changed =
+          file.size !== paper.size || file.lastModified !== paper.lastModified || !paper.fingerprint.startsWith("sha256:");
+        const fingerprint = changed ? await this.identify(file) : paper.fingerprint;
+        Object.assign(paper, { size: file.size, lastModified: file.lastModified, fingerprint });
       } catch (error) {
         return this.fail(paper, makeFailure("unreadable", errorMessage(error)).failure);
       }
+    } else {
+      file = this.files.get(paper.id);
     }
     if (!file) return this.fail(paper, makeFailure("unreadable").failure);
 
@@ -358,15 +398,18 @@ export class PaperCollection {
     if (this.closed) return;
     if (!outcome.ok) return this.fail(paper, outcome.failure);
 
-    Object.assign(paper, {
+    // The paper stays in processing until its record and text are saved together; only then is it done.
+    const done: PaperRecord = {
+      ...paper,
       status: "done",
       title: outcome.title,
       pageCount: outcome.pageCount,
       textLength: outcome.text.length,
       processedAt: this.now().toISOString(),
-    });
-    const saved = await this.persist(() => this.store.savePaperWithText(paper, outcome.text));
+    };
+    const saved = await this.persist(() => this.store.savePaperWithText(done, outcome.text));
     if (!saved) return this.fail(paper, makeFailure("not-saved").failure);
+    Object.assign(paper, done);
     // Done: the file is no longer needed, only its text.
     this.files.delete(paper.id);
     this.emit();
@@ -391,7 +434,7 @@ export class PaperCollection {
   }
 
   private buildSnapshot(): CollectionSnapshot {
-    const papers = [...this.papers.values()].map((p) => ({ ...p, needs: this.needs(p) }));
+    const papers = [...this.papers.values()].map((p) => ({ ...p, needs: this.needs(p), readsFromFolder: this.readsFromFolder(p) }));
     return {
       status: this.status,
       persistent: this.store.persistent,

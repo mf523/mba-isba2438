@@ -311,6 +311,76 @@ test("folder: picks and remembers a folder; Check for new papers adds only new P
   expect(w.pageErrors).toEqual([]);
 });
 
+test("folder: same-named PDFs are distinct papers, and Retry reads a file fixed in the folder without a reload", async ({ page }) => {
+  await useTestFolderPicker(page);
+  const w = watch(page);
+  await page.goto("/");
+  const [paperA, paperB] = [textPdf("Paper A"), textPdf("Paper B")];
+  expect(paperA.length).toBe(paperB.length);
+  await writeToTestFolder(page, [
+    { path: "paper.pdf", bytes: paperA },
+    { path: "scan.pdf", bytes: scannedPdf() },
+  ]);
+
+  await page.getByRole("button", { name: "Pick a folder of PDFs" }).click();
+  await expect(page.getByTestId("progress-count")).toHaveText("1 of 2 papers ready");
+  await expect(paper(page, "scan.pdf").getByTestId("paper-failure")).toHaveAttribute("data-code", "scanned");
+  await expect(paper(page, "scan.pdf").getByRole("button", { name: "Pick a corrected copy" })).toHaveCount(0);
+
+  // A different paper with the same name and size, in a subfolder: it is new.
+  await writeToTestFolder(page, [{ path: "new/paper.pdf", bytes: paperB }]);
+  await page.getByRole("button", { name: "Check for new papers" }).click();
+  await expect(page.getByTestId("collection-notice")).toHaveText("Found 3 PDFs in the folder: 1 new, 2 already in your collection.");
+  await expect(page.getByTestId("progress-count")).toHaveText("2 of 3 papers ready");
+  await expect(paper(page, "paper.pdf")).toHaveCount(2);
+  await expect(page.getByTestId("paper-list")).toContainText("Paper A");
+  await expect(page.getByTestId("paper-list")).toContainText("Paper B");
+
+  // The scan is replaced in the folder during this visit; Retry reads the new file.
+  await writeToTestFolder(page, [{ path: "scan.pdf", bytes: textPdf("The Scan After Text Recognition") }]);
+  await paper(page, "scan.pdf").getByRole("button", { name: "Retry" }).click();
+  await expect(paper(page, "scan.pdf")).toHaveAttribute("data-status", "done");
+  await expect(paper(page, "scan.pdf")).toContainText("The Scan After Text Recognition");
+  await expect(page.getByTestId("progress-count")).toHaveText("3 of 3 papers ready");
+
+  const db = await readCollectionDatabase(page);
+  expect(db.papers).toHaveLength(3);
+  expect(db.texts).toHaveLength(3);
+  expect(db.binaryPaths).toEqual([]);
+  expect(w.pageErrors).toEqual([]);
+});
+
+test("multi-file fallback: same-named PDFs are distinct papers, and a corrected copy can be picked without a reload", async ({ page }) => {
+  await removeFolderPicker(page);
+  const w = watch(page);
+  await page.goto("/");
+  const [paperA, paperB] = [textPdf("Paper A"), textPdf("Paper B")];
+  expect(paperA.length).toBe(paperB.length);
+
+  await page.getByTestId("pick-files-input").setInputFiles([pdf("paper.pdf", paperA), pdf("scan.pdf", scannedPdf())]);
+  await expect(page.getByTestId("progress-count")).toHaveText("1 of 2 papers ready");
+
+  // A different paper with the same name and size is added; the same paper picked again is not.
+  await page.getByTestId("pick-files-input").setInputFiles([pdf("paper.pdf", paperB)]);
+  await expect(page.getByTestId("collection-notice")).toHaveText("Found 1 PDF in your selection: 1 new.");
+  await expect(page.getByTestId("progress-count")).toHaveText("2 of 3 papers ready");
+  await page.getByTestId("pick-files-input").setInputFiles([pdf("paper.pdf", paperA)]);
+  await expect(page.getByTestId("collection-notice")).toHaveText("Found 1 PDF in your selection: 1 already in your collection.");
+  await expect(paper(page, "paper.pdf")).toHaveCount(2);
+
+  // The user fixes the scan and picks the corrected copy for the failed paper, in the same visit.
+  const scanRow = paper(page, "scan.pdf");
+  await expect(scanRow.getByRole("button", { name: "Retry" })).toBeVisible();
+  const chooser = page.waitForEvent("filechooser");
+  await scanRow.getByRole("button", { name: "Pick a corrected copy" }).click();
+  await (await chooser).setFiles(pdf("scan.pdf", textPdf("Recognised In The Same Visit")));
+  await expect(scanRow).toHaveAttribute("data-status", "done");
+  await expect(scanRow).toContainText("Recognised In The Same Visit");
+  await expect(page.getByTestId("progress-count")).toHaveText("3 of 3 papers ready");
+  await expect(page.getByTestId("paper")).toHaveCount(3);
+  expect(w.pageErrors).toEqual([]);
+});
+
 test("Reset Lite data also deletes the collection", async ({ page }) => {
   await removeFolderPicker(page);
   await page.goto("/");

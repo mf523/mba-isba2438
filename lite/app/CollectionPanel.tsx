@@ -160,6 +160,17 @@ function PaperRow({
           <button type="button" onClick={retry}>
             {paper.needs === "file" ? "Pick this PDF again to retry" : "Retry"}
           </button>
+          {paper.needs === null && !paper.readsFromFolder ? (
+            <>
+              {" "}
+              <button type="button" onClick={() => onPickFor(paper.id)}>
+                Pick a corrected copy
+              </button>
+            </>
+          ) : null}
+          {paper.readsFromFolder ? (
+            <p className="muted small">Retry reads the file from the folder again, so you can fix it there first.</p>
+          ) : null}
         </div>
       ) : null}
 
