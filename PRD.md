@@ -1,5 +1,7 @@
 # PRD — ClaimAtlas *(working name)*
 
+> Lite version, 2026-12-20: ClaimAtlas Lite, a browser-only edition that runs over the user's own papers with an in-browser model, is specified in [pm/lite-prd.md](pm/lite-prd.md). The scope update below still applies to this full version.
+>
 > Scope update, 2026-12-15: the in-browser WebLLM model is out of scope. Claim extraction and evidence judging for every user run on the Ollama model `deepseek-v4.1-flash:cloud` through the Ollama server on the host machine, with no API key and no per-tier model placement. Any section below that describes WebLLM, a hosted-model trial or `OLLAMA_API_KEY` is superseded.
 
 **Status:** Draft v1.1 (senior-PM review folded in) · **Owner:** [you] · **Companion docs:** [PR-FAQ.md](PR-FAQ.md) (why this product exists), [storyboard.html](storyboard.html) (UX flow this PRD specifies)
