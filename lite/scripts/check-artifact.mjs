@@ -17,9 +17,27 @@ const outDir = resolve(process.argv[2] ?? join(repoRoot, "lite/out"));
 const ALLOWED_EXTENSIONS = new Set([".html", ".js", ".css", ".txt", ".ico", ".svg", ".png", ".woff2"]);
 const MAX_FILE_BYTES = 1_000_000;
 
+// The PDF reader (pdf.js, bundled from unpdf) is the one script larger than that: it is
+// code, about 1.6 MB minified, loaded only inside the Web Worker that reads the user's PDFs.
+// It is recognised by an error message pdf.js itself contains, and capped separately.
+const PDF_READER_MARKER = 'No "GlobalWorkerOptions.workerSrc" specified.';
+const MAX_PDF_READER_BYTES = 2_500_000;
+
 // URL hosts that appear in framework code as documentation links, XML namespaces,
 // licence notices or URL-parser feature tests. None of them is fetched.
-const INERT_HOSTS = new Set(["www.w3.org", "nextjs.org", "react.dev", "reactjs.org", "github.com"]);
+const INERT_HOSTS = new Set([
+  "www.w3.org",
+  "nextjs.org",
+  "react.dev",
+  "reactjs.org",
+  "github.com",
+  // pdf.js (PDF reader): XML namespaces it compares against when a PDF contains XFA forms,
+  // and placeholder bases it passes to the URL parser. Never requested.
+  "www.xfa.org",
+  "ns.adobe.com",
+  "example.com",
+  "foo.bar",
+]);
 
 // Code-level markers of the paths Lite must not have. The page's own wording
 // ("no analytics, tracking…") is prose, so these match code and routes, not words.
@@ -64,7 +82,10 @@ export function inspectArtifact(dir) {
     const ext = extname(file).toLowerCase();
     const size = statSync(file).size;
     if (!ALLOWED_EXTENSIONS.has(ext)) problems.push(`${rel}: file type ${ext || "(none)"} is not allowed in Lite`);
-    if (size > MAX_FILE_BYTES) problems.push(`${rel}: ${size} bytes is larger than any Lite page asset should be`);
+    if (size > MAX_FILE_BYTES) {
+      const isPdfReader = ext === ".js" && size <= MAX_PDF_READER_BYTES && readFileSync(file, "utf8").includes(PDF_READER_MARKER);
+      if (!isPdfReader) problems.push(`${rel}: ${size} bytes is larger than any Lite page asset should be`);
+    }
     if (/(^|\/)(api|signin|account|billing|maps|upload)(\/|$|\.html$)/.test(rel)) {
       problems.push(`${rel}: full-edition route shipped in Lite`);
     }

@@ -20,8 +20,12 @@ export const CURRENT_SCHEMA_VERSION = 1;
 export type LiteStateV1 = {
   /** When this browser's Lite workspace was first created (ISO 8601). */
   createdAt: string;
-  /** Later slices fill these; the shell only establishes their shape. */
+  /**
+   * Unused: paper records and their text live in IndexedDB (lib/collection/store.ts),
+   * because localStorage holds only a few MB. Kept so stored version-1 data stays valid.
+   */
   papers: unknown[];
+  /** Later slices fill these; the shell only establishes their shape. */
   maps: unknown[];
   drafts: unknown[];
   settings: Record<string, unknown>;

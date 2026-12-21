@@ -1,0 +1,481 @@
+import { describe, expect, it } from "vitest";
+import { PaperCollection } from "../../lite/lib/collection/collection";
+import {
+  pickedFiles,
+  planAdditions,
+  scanFolder,
+  type DirectoryHandleLike,
+  type FileHandleLike,
+} from "../../lite/lib/collection/discovery";
+import { classifyOpenError, extractPdf, MAX_PDF_BYTES } from "../../lite/lib/collection/extract";
+import type { Extract } from "../../lite/lib/collection/extractor";
+import { failure, FAILURE_MESSAGES, type ExtractionOutcome } from "../../lite/lib/collection/failures";
+import {
+  RETAINED_PAPER_FIELDS,
+  RetentionError,
+  assertPlainData,
+  fingerprintOf,
+  newPaperRecord,
+  toStoredPaper,
+  toStoredText,
+  type PaperRecord,
+} from "../../lite/lib/collection/records";
+import { MemoryPaperStore } from "../../lite/lib/collection/store";
+import { blankPdf, brokenPdf, scannedPdf, textPdf } from "../../lite/test-support/pdfs";
+
+const NOW = new Date("2026-12-21T12:00:00.000Z");
+
+function pdfFile(name: string, bytes: Uint8Array<ArrayBuffer> = textPdf(name.replace(/\.pdf$/, "")), lastModified = 1_700_000_000_000) {
+  return new File([bytes], name, { type: "application/pdf", lastModified });
+}
+
+type Tree = { [name: string]: File | Error | Tree };
+
+/** A folder made of plain objects, shaped like the browser's FileSystemDirectoryHandle. */
+function folder(name: string, tree: Tree): DirectoryHandleLike {
+  const entry = (childName: string, value: File | Error | Tree): FileHandleLike | DirectoryHandleLike => {
+    if (value instanceof File || value instanceof Error) {
+      return {
+        kind: "file",
+        name: childName,
+        getFile: async () => {
+          if (value instanceof Error) throw value;
+          return value;
+        },
+      };
+    }
+    return folder(childName, value);
+  };
+  return {
+    kind: "directory",
+    name,
+    async *values() {
+      for (const [childName, value] of Object.entries(tree)) yield entry(childName, value);
+    },
+    async getDirectoryHandle(child: string) {
+      const value = tree[child];
+      if (!value || value instanceof File || value instanceof Error) throw new Error(`NotFoundError: ${child}`);
+      return folder(child, value);
+    },
+    async getFileHandle(child: string) {
+      const value = tree[child];
+      if (!value || !(value instanceof File || value instanceof Error)) throw new Error(`NotFoundError: ${child}`);
+      return entry(child, value) as FileHandleLike;
+    },
+  };
+}
+
+/** An extractor the test controls: each call waits until the test releases it. */
+function controlledExtractor() {
+  const pending: { file: File; resolve: (o: ExtractionOutcome) => void }[] = [];
+  const waiters: (() => void)[] = [];
+  const extract: Extract = (file) =>
+    new Promise((resolve) => {
+      pending.push({ file, resolve });
+      waiters.splice(0).forEach((w) => w());
+    });
+  return {
+    extract,
+    pending,
+    async next() {
+      while (pending.length === 0) await new Promise<void>((r) => waiters.push(r));
+      return pending.shift()!;
+    },
+  };
+}
+
+const okOutcome = (file: File): ExtractionOutcome => ({
+  ok: true,
+  title: `Title of ${file.name}`,
+  text: `Extracted text of ${file.name}. `.repeat(20),
+  pageCount: 3,
+});
+
+/** Reads real PDFs, in process, the way the worker does. */
+const realExtract: Extract = async (file) => extractPdf(new Uint8Array(await file.arrayBuffer()), file.name);
+
+function makeCollection(store = new MemoryPaperStore(), extract: Extract = realExtract) {
+  let n = 0;
+  return new PaperCollection({ store, extract, now: () => NOW, newId: () => `paper-${++n}` });
+}
+
+const flush = () => new Promise((r) => setTimeout(r, 0));
+
+describe("discovery", () => {
+  it("finds PDFs in a folder and its subfolders in a stable order, skipping hidden entries and counting other files", async () => {
+    const root = folder("Papers", {
+      "b.pdf": pdfFile("b.pdf"),
+      "A.PDF": pdfFile("A.PDF"),
+      "notes.txt": new File(["x"], "notes.txt"),
+      ".hidden.pdf": pdfFile(".hidden.pdf"),
+      ".git": { "c.pdf": pdfFile("c.pdf") },
+      "2024": { "deep.pdf": pdfFile("deep.pdf"), "figure.png": new File(["x"], "figure.png") },
+    });
+    const scan = await scanFolder(root);
+    expect(scan.pdfs.map((p) => p.path)).toEqual(["2024/deep.pdf", "A.PDF", "b.pdf"]);
+    expect(scan.otherFiles).toBe(2);
+    expect(scan.pdfs.every((p) => p.file instanceof File && p.error === null)).toBe(true);
+  });
+
+  it("reports a PDF that cannot be opened instead of leaving it out", async () => {
+    const scan = await scanFolder(folder("Papers", { "gone.pdf": new Error("NotFoundError: moved") }));
+    expect(scan.pdfs).toEqual([{ path: "gone.pdf", name: "gone.pdf", file: null, error: "NotFoundError: moved" }]);
+  });
+
+  it("stops following nested folders past the depth limit", async () => {
+    const scan = await scanFolder(folder("r", { a: { b: { "x.pdf": pdfFile("x.pdf") } }, "y.pdf": pdfFile("y.pdf") }), 1);
+    expect(scan.pdfs.map((p) => p.path)).toEqual(["y.pdf"]);
+  });
+
+  it("takes only PDFs from the multi-file picker", () => {
+    const scan = pickedFiles([pdfFile("one.pdf"), new File(["x"], "slides.key"), new File(["%PDF"], "noext", { type: "application/pdf" })]);
+    expect(scan.pdfs.map((p) => p.name)).toEqual(["one.pdf", "noext"]);
+    expect(scan.otherFiles).toBe(1);
+  });
+});
+
+describe("deduplication", () => {
+  const kept = (name: string, extra: Partial<PaperRecord> = {}): PaperRecord => ({
+    ...newPaperRecord({ id: `id-${name}`, file: pdfFile(name), origin: { kind: "files" }, now: NOW }),
+    status: "done",
+    ...extra,
+  });
+  const found = (file: File, path = file.name) => ({ path, name: file.name, file, error: null });
+
+  it("does not add a PDF that is already kept (same name and size), even with a new modification time", () => {
+    const repicked = pdfFile("a.pdf", undefined, 1_900_000_000_000);
+    const plan = planAdditions([kept("a.pdf")], [found(repicked), found(pdfFile("b.pdf"))], null, () => false);
+    expect(plan.add.map((p) => p.name)).toEqual(["b.pdf"]);
+    expect(plan.alreadyKept.map((p) => p.name)).toEqual(["a.pdf"]);
+  });
+
+  it("treats a changed file as new, unless it is at a known path in the same folder", () => {
+    const record = kept("a.pdf", { origin: { kind: "folder", folderId: "F", path: "sub/a.pdf" } });
+    const changed = pdfFile("a.pdf", textPdf("a, revised"), 1_800_000_000_000);
+    expect(fingerprintOf(changed)).not.toBe(record.fingerprint);
+    expect(planAdditions([record], [found(changed, "sub/a.pdf")], "F", () => false).add).toEqual([]);
+    expect(planAdditions([record], [found(changed, "sub/a.pdf")], "OTHER", () => false).add).toHaveLength(1);
+  });
+
+  it("adds a PDF that appears twice in one pick only once", () => {
+    const plan = planAdditions([], [found(pdfFile("a.pdf"), "x/a.pdf"), found(pdfFile("a.pdf"), "y/a.pdf")], "F", () => false);
+    expect(plan.add.map((p) => p.path)).toEqual(["x/a.pdf"]);
+    expect(plan.alreadyKept.map((p) => p.path)).toEqual(["y/a.pdf"]);
+  });
+
+  it("gives a kept paper its file back when it was waiting for it", () => {
+    const waiting = kept("a.pdf", { status: "waiting" });
+    const plan = planAdditions([waiting], [found(pdfFile("a.pdf"))], null, (p) => p.id === waiting.id);
+    expect(plan.reattach).toEqual([{ paperId: waiting.id, found: expect.objectContaining({ name: "a.pdf" }) }]);
+    expect(plan.add).toEqual([]);
+  });
+});
+
+describe("retained-data rules", () => {
+  it("stores only the retained fields of a paper", () => {
+    const record = newPaperRecord({ id: "p1", file: pdfFile("a.pdf"), origin: { kind: "files" }, now: NOW });
+    const sneaky = { ...record, file: pdfFile("a.pdf"), bytes: new Uint8Array([1, 2]), extra: "x" } as PaperRecord;
+    const stored = toStoredPaper(sneaky);
+    expect(Object.keys(stored).sort()).toEqual([...RETAINED_PAPER_FIELDS].sort());
+    expect(stored).not.toHaveProperty("file");
+    expect(stored).not.toHaveProperty("bytes");
+  });
+
+  it("refuses file contents anywhere in a stored paper", () => {
+    for (const binary of [new Blob(["%PDF"]), pdfFile("a.pdf"), new ArrayBuffer(4), new Uint8Array(4), new DataView(new ArrayBuffer(2))]) {
+      expect(() => assertPlainData({ claims: [{ id: "c", text: binary }] })).toThrow(RetentionError);
+    }
+    const record = newPaperRecord({ id: "p1", file: pdfFile("a.pdf"), origin: { kind: "files" }, now: NOW });
+    expect(() => toStoredPaper({ ...record, quotes: [{ id: "q", text: new Uint8Array(1) as never, claimId: null }] })).toThrow(
+      /never stores PDF data/,
+    );
+  });
+
+  it("keeps only text as a paper's extracted text", () => {
+    expect(toStoredText("p1", "hello")).toEqual({ id: "p1", text: "hello" });
+    expect(() => toStoredText("p1", new Uint8Array(3))).toThrow(RetentionError);
+  });
+
+  it("after processing, the store holds text and records but no PDF bytes", async () => {
+    const store = new MemoryPaperStore();
+    const collection = makeCollection(store);
+    await collection.open();
+    await collection.addFiles([pdfFile("Evidence Grounding.pdf")]);
+    await collection.whenIdle();
+
+    const [paper] = await store.loadPapers();
+    expect(paper.status).toBe("done");
+    expect(Object.keys(paper).sort()).toEqual([...RETAINED_PAPER_FIELDS].sort());
+    expect(paper.claims).toEqual([]);
+    expect(paper.quotes).toEqual([]);
+    expect(() => assertPlainData(paper)).not.toThrow();
+    const text = await store.loadText(paper.id);
+    expect(text).toContain("grounding each statement in a verbatim");
+    expect(text).not.toContain("%PDF");
+    expect(paper.textLength).toBe(text!.length);
+  });
+});
+
+describe("failure reasons", () => {
+  const extract = (bytes: Uint8Array) => extractPdf(bytes, "paper.pdf");
+
+  it("reads a text PDF: title from metadata, text from every page", async () => {
+    const result = await extract(textPdf("Verbatim Quotes Reduce Hallucinated Citations", { pages: 3 }));
+    expect(result).toMatchObject({ ok: true, title: "Verbatim Quotes Reduce Hallucinated Citations", pageCount: 3 });
+  });
+
+  it("falls back to the first text line, then the file name, for the title", async () => {
+    const result = await extract(textPdf("A Study of Claim Maps", { metadataTitle: false }));
+    expect(result).toMatchObject({ ok: true, title: "A Study of Claim Maps" });
+  });
+
+  it.each([
+    ["scanned (pictures, no text layer)", scannedPdf(), "scanned"],
+    ["textless (blank pages)", blankPdf(2), "no-text"],
+    ["broken", brokenPdf(), "damaged"],
+    ["not a PDF", new TextEncoder().encode("<html>a web page saved as .pdf</html>"), "not-pdf"],
+    ["empty", new Uint8Array(0), "empty-file"],
+  ])("%s PDF fails with a specific reason", async (_label, bytes, code) => {
+    const result = await extract(bytes as Uint8Array);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.failure.code).toBe(code);
+    expect(result.failure.message.startsWith(FAILURE_MESSAGES[code as keyof typeof FAILURE_MESSAGES])).toBe(true);
+  });
+
+  it("refuses files over the size limit without reading them", async () => {
+    const huge = { byteLength: MAX_PDF_BYTES + 1 } as Uint8Array;
+    expect(await extract(huge)).toEqual(failure("too-large"));
+  });
+
+  it("names password-protected PDFs", () => {
+    expect(classifyOpenError(Object.assign(new Error("No password given"), { name: "PasswordException" }))).toEqual({ code: "password" });
+    expect(classifyOpenError(Object.assign(new Error("Invalid PDF structure."), { name: "InvalidPDFException" }))).toEqual({
+      code: "damaged",
+      detail: "Invalid PDF structure.",
+    });
+  });
+});
+
+describe("background processing and progress", () => {
+  it("makes the first papers usable while the rest are still waiting", async () => {
+    const control = controlledExtractor();
+    const collection = makeCollection(new MemoryPaperStore(), control.extract);
+    await collection.open();
+    await collection.addFiles([pdfFile("1.pdf"), pdfFile("2.pdf"), pdfFile("3.pdf")]);
+
+    expect(collection.getSnapshot().progress).toEqual({ total: 3, done: 0, failed: 0, waiting: 2, processing: 1 });
+    const first = await control.next();
+    first.resolve(okOutcome(first.file));
+    await control.next(); // the second paper is now being read
+
+    const snapshot = collection.getSnapshot();
+    expect(snapshot.progress).toEqual({ total: 3, done: 1, failed: 0, waiting: 1, processing: 1 });
+    expect(snapshot.papers.map((p) => p.status)).toEqual(["done", "processing", "waiting"]);
+    expect(collection.readyPapers().map((p) => p.fileName)).toEqual(["1.pdf"]);
+    expect(await collection.readText(collection.readyPapers()[0].id)).toContain("Extracted text of 1.pdf");
+  });
+
+  it("notifies subscribers on every state change", async () => {
+    const collection = makeCollection();
+    await collection.open();
+    const seen: string[] = [];
+    collection.subscribe(() => seen.push(collection.getSnapshot().papers.map((p) => p.status).join(",")));
+    await collection.addFiles([pdfFile("a.pdf")]);
+    await collection.whenIdle();
+    expect(seen).toEqual(expect.arrayContaining(["processing", "done"]));
+    expect(seen.at(-1)).toBe("done");
+  });
+
+  it("keeps a failed paper with its reason; Retry reads it again", async () => {
+    const control = controlledExtractor();
+    const collection = makeCollection(new MemoryPaperStore(), control.extract);
+    await collection.open();
+    await collection.addFiles([pdfFile("scan.pdf")]);
+    (await control.next()).resolve(failure("scanned"));
+    await collection.whenIdle();
+
+    let [paper] = collection.getSnapshot().papers;
+    expect(paper).toMatchObject({ status: "failed", failure: { code: "scanned" }, attempts: 1, needs: null });
+    expect(collection.getSnapshot().progress).toMatchObject({ total: 1, done: 0, failed: 1 });
+
+    expect(await collection.retry(paper.id)).toEqual({ ok: true });
+    const again = await control.next();
+    again.resolve(okOutcome(again.file));
+    await collection.whenIdle();
+    [paper] = collection.getSnapshot().papers;
+    expect(paper).toMatchObject({ status: "done", failure: null, attempts: 2 });
+  });
+
+  it("never drops a PDF that could not be opened: it is kept as failed and can be retried later", async () => {
+    const tree: Tree = { "ok.pdf": pdfFile("ok.pdf"), "locked.pdf": new Error("NotReadableError: busy") };
+    const collection = makeCollection();
+    await collection.open();
+    const summary = await collection.useFolder(folder("Papers", tree));
+    await collection.whenIdle();
+    expect(summary).toMatchObject({ found: 2, added: 2 });
+
+    const locked = collection.getSnapshot().papers.find((p) => p.fileName === "locked.pdf")!;
+    expect(locked).toMatchObject({ status: "failed", failure: { code: "unreadable" } });
+    expect(locked.failure!.message).toContain("NotReadableError: busy");
+
+    tree["locked.pdf"] = pdfFile("locked.pdf");
+    expect(await collection.retry(locked.id)).toEqual({ ok: true });
+    await collection.whenIdle();
+    expect(collection.getSnapshot().progress).toMatchObject({ total: 2, done: 2, failed: 0 });
+  });
+
+  it("reads a scanned, a broken and a good PDF: one done, two failed with different reasons", async () => {
+    const collection = makeCollection();
+    await collection.open();
+    await collection.addFiles([pdfFile("good.pdf"), pdfFile("scan.pdf", scannedPdf()), pdfFile("broken.pdf", brokenPdf())]);
+    await collection.whenIdle();
+    const byName = Object.fromEntries(collection.getSnapshot().papers.map((p) => [p.fileName, p]));
+    expect(byName["good.pdf"].status).toBe("done");
+    expect(byName["scan.pdf"].failure?.code).toBe("scanned");
+    expect(byName["broken.pdf"].failure?.code).toBe("damaged");
+  });
+});
+
+describe("remembered folder and Check for new papers", () => {
+  it("adds only PDFs that appeared since the last check, without duplicates", async () => {
+    const store = new MemoryPaperStore();
+    const tree: Tree = { "a.pdf": pdfFile("a.pdf"), "b.pdf": pdfFile("b.pdf") };
+    const collection = makeCollection(store);
+    await collection.open();
+    expect(await collection.useFolder(folder("Papers", tree))).toMatchObject({ found: 2, added: 2, alreadyKept: 0 });
+    await collection.whenIdle();
+
+    tree["c.pdf"] = pdfFile("c.pdf");
+    tree["new"] = { "d.pdf": pdfFile("d.pdf") };
+    expect(await collection.checkForNewPapers()).toMatchObject({ source: "check", found: 4, added: 2, alreadyKept: 2 });
+    await collection.whenIdle();
+    expect(await collection.checkForNewPapers()).toMatchObject({ found: 4, added: 0, alreadyKept: 4 });
+
+    const papers = await store.loadPapers();
+    expect(papers.map((p) => (p.origin.kind === "folder" ? p.origin.path : "")).sort()).toEqual(["a.pdf", "b.pdf", "c.pdf", "new/d.pdf"]);
+    expect(papers.every((p) => p.status === "done")).toBe(true);
+  });
+
+  it("remembers the folder across a reload and resumes papers that were waiting", async () => {
+    const store = new MemoryPaperStore();
+    const tree: Tree = { "a.pdf": pdfFile("a.pdf"), "b.pdf": pdfFile("b.pdf") };
+    const control = controlledExtractor();
+    const first = makeCollection(store, control.extract);
+    await first.open();
+    await first.useFolder(folder("Papers", tree));
+    const a = await control.next();
+    a.resolve(okOutcome(a.file));
+    await control.next(); // b is being read when the page closes
+    first.close();
+
+    const second = makeCollection(store);
+    await second.open();
+    expect(second.getSnapshot().folder).toEqual({ name: "Papers", access: "granted" });
+    expect(second.getSnapshot().papers.map((p) => p.status)).toEqual(["done", "processing"]);
+    await second.whenIdle();
+    expect(second.getSnapshot().progress).toMatchObject({ total: 2, done: 2 });
+  });
+
+  it("waits for folder access after a reload when the browser asks again, then continues", async () => {
+    const store = new MemoryPaperStore();
+    let permission: PermissionState = "granted";
+    const handle = Object.assign(folder("Papers", { "a.pdf": pdfFile("a.pdf") }), {
+      queryPermission: async () => permission,
+      requestPermission: async () => (permission = "granted"),
+    });
+    const control = controlledExtractor();
+    const first = makeCollection(store, control.extract);
+    await first.open();
+    await first.useFolder(handle);
+    await control.next();
+    first.close();
+
+    permission = "prompt";
+    const second = makeCollection(store);
+    await second.open();
+    expect(second.getSnapshot().folder).toEqual({ name: "Papers", access: "prompt" });
+    expect(second.getSnapshot().papers[0]).toMatchObject({ status: "waiting", needs: "folder-access" });
+
+    expect(await second.grantFolderAccess()).toBe(true);
+    await second.whenIdle();
+    expect(second.getSnapshot().papers[0]).toMatchObject({ status: "done", needs: null });
+  });
+});
+
+describe("multi-file fallback", () => {
+  it("asks for files again after a reload, and matches them to the waiting papers instead of duplicating", async () => {
+    const store = new MemoryPaperStore();
+    const files = [pdfFile("a.pdf"), pdfFile("b.pdf")];
+    const control = controlledExtractor();
+    const first = makeCollection(store, control.extract);
+    await first.open();
+    await first.addFiles(files);
+    const a = await control.next();
+    a.resolve(okOutcome(a.file));
+    await control.next();
+    first.close();
+
+    const second = makeCollection(store);
+    await second.open();
+    await flush();
+    const waiting = second.getSnapshot().papers.find((p) => p.fileName === "b.pdf")!;
+    expect(waiting).toMatchObject({ status: "waiting", needs: "file" });
+
+    const summary = await second.addFiles(files);
+    expect(summary).toMatchObject({ found: 2, added: 0, reattached: 1, alreadyKept: 1 });
+    await second.whenIdle();
+    expect(second.getSnapshot().papers.map((p) => [p.fileName, p.status])).toEqual([
+      ["a.pdf", "done"],
+      ["b.pdf", "done"],
+    ]);
+  });
+
+  it("retries a failed paper from an earlier visit once its file is picked again", async () => {
+    const store = new MemoryPaperStore();
+    const first = makeCollection(store);
+    await first.open();
+    await first.addFiles([pdfFile("scan.pdf", scannedPdf())]);
+    await first.whenIdle();
+    first.close();
+
+    const second = makeCollection(store);
+    await second.open();
+    const [failed] = second.getSnapshot().papers;
+    expect(failed).toMatchObject({ status: "failed", needs: "file" });
+    expect(await second.retry(failed.id)).toEqual({ ok: false, reason: "Pick this PDF again to retry it." });
+
+    // The user ran OCR on it: same name, new contents.
+    const fixed = pdfFile("scan.pdf", textPdf("Scanned Then Recognised"), 1_800_000_000_000);
+    expect(await second.retry(failed.id, fixed)).toEqual({ ok: true });
+    await second.whenIdle();
+    expect(second.getSnapshot().papers[0]).toMatchObject({ status: "done", fingerprint: fingerprintOf(fixed), attempts: 2 });
+  });
+
+  it("refuses a retry file that is already another paper in the collection", async () => {
+    const collection = makeCollection();
+    await collection.open();
+    const good = pdfFile("good.pdf");
+    await collection.addFiles([good, pdfFile("broken.pdf", brokenPdf())]);
+    await collection.whenIdle();
+    const broken = collection.getSnapshot().papers.find((p) => p.fileName === "broken.pdf")!;
+    const result = await collection.retry(broken.id, good);
+    expect(result).toEqual({ ok: false, reason: "That file is already in your collection as “good”." });
+  });
+});
+
+describe("storage problems", () => {
+  it("shows a failed save as a paper failure and a page problem instead of throwing", async () => {
+    const store = new MemoryPaperStore();
+    store.savePaperWithText = async () => {
+      throw new Error("QuotaExceededError");
+    };
+    const collection = makeCollection(store);
+    await collection.open();
+    await collection.addFiles([pdfFile("a.pdf")]);
+    await collection.whenIdle();
+    const snapshot = collection.getSnapshot();
+    expect(snapshot.papers[0]).toMatchObject({ status: "failed", failure: { code: "not-saved" } });
+    expect(snapshot.problem).toContain("QuotaExceededError");
+  });
+});

@@ -16,7 +16,7 @@
     "db:migrate": "prisma migrate deploy",
     "db:seed": "tsx prisma/seed.ts",
     "lite:dev": "next dev lite -p 3200",
-    "lite:build": "NEXT_TELEMETRY_DISABLED=1 next build lite && node lite/scripts/check-artifact.mjs",
+    "lite:build": "NEXT_TELEMETRY_DISABLED=1 next build lite && node lite/scripts/prune-worker-source.mjs && node lite/scripts/check-artifact.mjs",
     "lite:check": "node lite/scripts/check-artifact.mjs",
     "lite:serve": "node lite/scripts/serve.mjs",
     "lite:test:e2e": "playwright test -c lite/playwright.config.ts"

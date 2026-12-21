@@ -1,8 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { deletePaperDatabase } from "../lib/collection/store";
 import { browserStorage, loadState, resetState, type LoadResult } from "../lib/local-state";
 import { ALLOWED_NETWORK_CALLS, PRIVACY_PROMISE } from "../lib/network-policy";
+import CollectionPanel from "./CollectionPanel";
 
 type View = { status: "checking" } | LoadResult;
 
@@ -28,8 +30,8 @@ function LocalData({ view, onReset, onRetry }: { view: View; onReset: () => void
             {view.status === "migrated" ? " It was upgraded to the current format." : null}
           </p>
           <p className="muted">
-            Saved here: {view.state.papers.length} papers, {view.state.maps.length} maps,{" "}
-            {view.state.drafts.length} drafts. It stays after you reload or close the page.
+            Saved here: your papers&apos; text (below), {view.state.maps.length} maps, {view.state.drafts.length} drafts.
+            It stays after you reload or close the page.
           </p>
         </div>
       );
@@ -100,16 +102,28 @@ export default function LiteShell() {
         <h2 id="data-heading">Your data in this browser</h2>
         <LocalData
           view={view}
-          onReset={() => setView(resetState(browserStorage()))}
+          onReset={async () => {
+            // Unmount the collection (closing its database) before deleting it with the rest of Lite's data.
+            setView({ status: "checking" });
+            await deletePaperDatabase().catch(() => undefined);
+            setView(resetState(browserStorage()));
+          }}
           onRetry={() => setView(loadState(browserStorage()))}
         />
       </section>
+
+      {view.status === "new" || view.status === "loaded" || view.status === "migrated" ? (
+        <section aria-labelledby="papers-heading">
+          <h2 id="papers-heading">Your papers</h2>
+          <CollectionPanel />
+        </section>
+      ) : null}
 
       <section aria-labelledby="edition-heading">
         <h2 id="edition-heading">Lite and the full edition</h2>
         <p className="muted">
           Lite is a separate edition. It ships no papers, sample maps or database, and it shares no data with the full
-          ClaimAtlas server edition. Picking your papers and building maps arrive in the next updates.
+          ClaimAtlas server edition. Building maps from your papers arrives in the next updates.
         </p>
       </section>
     </main>

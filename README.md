@@ -6,7 +6,7 @@ Status: feature-complete course bar — both graded workflows (W1, W2) demo end-
 
 ### ClaimAtlas Lite (separate edition, in progress)
 
-[ClaimAtlas Lite](lite/README.md) is a separate, browser-only edition built from `lite/` as a static site (`npm run lite:build`). Its promise is "Your papers never leave your computer." It has no server, database, accounts or bundled data. Everything a user creates stays in their own browser, under `claimatlas-lite:` storage keys, and is never shared with this full edition. Everything else in this README is about the full edition, which Lite leaves unchanged. Spec: [pm/lite-prd.md](pm/lite-prd.md).
+[ClaimAtlas Lite](lite/README.md) is a separate, browser-only edition built from `lite/` as a static site (`npm run lite:build`). Its promise is "Your papers never leave your computer." It has no server, database, accounts or bundled data. Everything a user creates stays in their own browser, under `claimatlas-lite:` storage keys and a `claimatlas-lite` IndexedDB database, and is never shared with this full edition. Everything else in this README is about the full edition, which Lite leaves unchanged. Spec: [pm/lite-prd.md](pm/lite-prd.md).
 
 ## Who it is for
 
