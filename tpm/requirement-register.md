@@ -1,5 +1,7 @@
 # Requirement Register — living gap register (all 5 course_requirement docs)
 
+> **Superseded 2026-12-20.** These statuses are from Dec 3. The current lane status and findings are in [review-2026-12-20.md](review-2026-12-20.md).
+
 **Instrument owner:** [TPM] · statuses flip at each daily refresh against evidence (commits, CI, runs) · mitigation refs = [audit](course-requirements-audit.md) M1–M9 · A-hat per RACI §1.1.
 **Last sync:** 20:52 Dec 3 · **PE GATE RAN — WO-001..006 reviewed, 4 findings fixed (F5 HIGH: unawaited idempotency → unenveloped 500s; F1/F2 IDOR on edge verify), all CLOSED — first independent review of the build** · **func → 🟢** (3.1/3.4a/3.5/3.6 verified; D2 polish = WO-007) · design_arch → 🟡 (UI design audit NOT in verdict scope; diagrams WO-008) · DL-3/DL-4 → 🟢 · **critical path = recording Dec 4 + tonight's asks (push · invites · adr-001 — NOT yet filed in pe/)**
 **Cross-map:** PE review gaps [G1–G11](../pe/review-2026-12-03-raci.md) ≡ audit M1–M9: G1≈M1 ✅ · G2=M2 ✅ · G3/G4≈M4 · G5≈M6 · G6≈M3 · G7≈M7 · G8≈M8 · G9=devlog standard ✅ (§4) · G10=interviews · G11=new (fake-job E2E, WO-002 scope)

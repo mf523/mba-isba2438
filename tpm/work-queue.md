@@ -1,5 +1,7 @@
 # Work Queue — TPM → Engineer handoff
 
+> **Superseded 2026-12-20 — do not take work from this file.** Its last sync was Dec 3. WO-011 (PIN/Mailpit) was replaced by the email + password accounts that shipped in `ca6641d`, and the other open orders shipped through owner-directed rounds (devlog #13–#32). The current status and next steps are in [review-2026-12-20.md](review-2026-12-20.md).
+
 **The contract:** this file is the **only** channel by which meeting conclusions/todos reach the engineer (SE-hat session). TPM writes work orders (scope + acceptance) here; the engineer **starts every session by reading this file**, claims by branch + commit, and reports via **PR + devlog**. Status-line flips may be done by SE or TPM; **scope text is single-writer [TPM]**. Nothing travels through chat memory — the repo is the message.
 **Workspace (§9 schema):** SE session works in the `../mba-isba2438-se` worktree on `feat/wo-<id>-<slug>` branches; TPM session works in `mba-isba2438/` on `docs/tpm`. Never switch another role's branch.
 

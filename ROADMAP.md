@@ -1,5 +1,7 @@
 # ROADMAP — ClaimAtlas *(working name)*
 
+> **Status 2026-12-20:** the Dec 15 deadline has passed. The checklist (§4) and risks (§6) below are from Dec 3 and are kept as history. The current status and the improvement plan are in [tpm/review-2026-12-20.md](tpm/review-2026-12-20.md).
+
 **Owner:** TPM · **Version:** v3.0 (re-baselined) · **Deadline:** **Dec 15, 2026** — 9 working days from kickoff
 **Inputs:** [PRD.md](PRD.md) · [TDD.md](TDD.md) · [course_requirements/](course_requirements) (dev_workflow, submission, func, tech_arch)
 
