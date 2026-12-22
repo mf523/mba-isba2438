@@ -5,6 +5,8 @@ import { deletePaperDatabase } from "../lib/collection/store";
 import { browserStorage, loadState, resetState, type LoadResult } from "../lib/local-state";
 import { ALLOWED_NETWORK_CALLS, PRIVACY_PROMISE } from "../lib/network-policy";
 import CollectionPanel from "./CollectionPanel";
+import DiscoveryPanel from "./DiscoveryPanel";
+import ModelSettings, { useLocalModel } from "./ModelSettings";
 
 type View = { status: "checking" } | LoadResult;
 
@@ -67,6 +69,7 @@ function LocalData({ view, onReset, onRetry }: { view: View; onReset: () => void
 }
 
 export default function LiteShell() {
+  const model = useLocalModel();
   const [view, setView] = useState<View>({ status: "checking" });
 
   useEffect(() => {
@@ -118,6 +121,10 @@ export default function LiteShell() {
           <CollectionPanel />
         </section>
       ) : null}
+
+      <DiscoveryPanel model={model.judge} />
+
+      <ModelSettings model={model} />
 
       <section aria-labelledby="edition-heading">
         <h2 id="edition-heading">Lite and the full edition</h2>

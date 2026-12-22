@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { MODEL_BASE, MODEL_WASM } from "../../lite/lib/model/assets.mjs";
 import { inspectArtifact } from "../../lite/scripts/check-artifact.mjs";
 
 const dirs: string[] = [];
@@ -29,6 +30,19 @@ afterEach(() => {
 describe("Lite artifact check", () => {
   it("passes a clean static site, including prose that mentions what Lite does not do", () => {
     expect(inspectArtifact(site(CLEAN)).problems).toEqual([]);
+  });
+
+  it("allows the pinned model sources in the static configuration", () => {
+    const config = `const base = "${MODEL_BASE}", wasm = "${MODEL_WASM}";`;
+    expect(inspectArtifact(site({ ...CLEAN, "_next/static/chunks/model.js": config })).problems).toEqual([]);
+  });
+
+  it.each([
+    "https://huggingface.co/mlc-ai/Phi-4-mini-instruct-q4f16_1-MLC/resolve/main/",
+    "https://raw.githubusercontent.com/mlc-ai/binary-mlc-llm-libs/main/payload.wasm",
+  ])("rejects unpinned model URLs in the application (%s)", (url) => {
+    const output = site({ ...CLEAN, "_next/static/chunks/model.js": `fetch("${url}")` });
+    expect(inspectArtifact(output).problems[0]).toContain("reference to outside host");
   });
 
   it("fails when the build output is missing", () => {
@@ -68,17 +82,17 @@ describe("Lite artifact check: the pdf.js reader", () => {
 
   it("still fails any other script over 1 MB", () => {
     const { problems } = inspectArtifact(site({ ...CLEAN, "_next/static/chunks/big.js": code(1_100_000) }));
-    expect(problems.join("\n")).toContain("larger than any Lite page asset");
+    expect(problems.join("\n")).toContain("larger than this Lite asset should be");
   });
 
   it("caps the pdf.js reader too", () => {
     const { problems } = inspectArtifact(site({ ...CLEAN, "_next/static/chunks/reader.js": code(2_600_000, PDFJS_MARKER) }));
-    expect(problems.join("\n")).toContain("larger than any Lite page asset");
+    expect(problems.join("\n")).toContain("larger than this Lite asset should be");
   });
 
   it("does not let a large data file pass by containing the marker", () => {
     const { problems } = inspectArtifact(site({ ...CLEAN, "data/dump.txt": code(1_500_000, PDFJS_MARKER) }));
-    expect(problems.join("\n")).toContain("larger than any Lite page asset");
+    expect(problems.join("\n")).toContain("larger than this Lite asset should be");
   });
 
   it("rejects a TypeScript source file left in the output", () => {

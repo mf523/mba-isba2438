@@ -2,12 +2,14 @@
 // Inspects the built ClaimAtlas Lite site (lite/out by default) and fails if it
 // ships data or server paths that the Lite edition must not have (lite PRD §1, §3, §5):
 // no corpus, seed, PDF or sample map; no product API calls; no account, sign-in,
-// billing, analytics, tracking or error-reporting code; no calls to outside hosts.
+// billing, analytics, tracking or error-reporting code. Includes an allowlist for
+// model assets and inert framework references.
 //
 // Usage: node lite/scripts/check-artifact.mjs [outDir]
 import { readFileSync, readdirSync, statSync, existsSync } from "node:fs";
 import { dirname, extname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { MODEL_BASE, MODEL_WASM } from "../lib/model/assets.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, "../..");
@@ -16,6 +18,25 @@ const outDir = resolve(process.argv[2] ?? join(repoRoot, "lite/out"));
 // File types a static Lite page needs. Anything else (PDFs, databases, data dumps) fails.
 const ALLOWED_EXTENSIONS = new Set([".html", ".js", ".css", ".txt", ".ico", ".svg", ".png", ".woff2"]);
 const MAX_FILE_BYTES = 1_000_000;
+// The worker's pinned WebLLM runtime embeds its tokenizer and grammar WASM.
+// Model weights are downloaded separately so the page itself stays small.
+const MAX_WEBLLM_RUNTIME_BYTES = 6_500_000;
+const WEBLLM_RUNTIME_MARKERS = ["tvmjs_runtime.wasm", "webllm/config", "webllm/model", "webllm/wasm"];
+
+function isWebLlmRuntime(path, text) {
+  return path.startsWith("_next/static/chunks/") && path.endsWith(".js")
+    && WEBLLM_RUNTIME_MARKERS.every((marker) => text.includes(marker));
+}
+
+function isModelReference(url, runtime) {
+  if (url === MODEL_BASE || url === MODEL_WASM) return true;
+  if (!runtime) return false;
+  // The SDK retains its built-in model catalog and a WebGPU help link. Lite
+  // passes its own single-model config to a worker that cannot fetch these.
+  return /^https:\/\/huggingface\.co\/mlc-ai\/[\w.-]+\/?$/.test(url)
+    || url === "https://raw.githubusercontent.com/mlc-ai/binary-mlc-llm-libs/main/web-llm-models/"
+    || url === "https://webgpureport.org/";
+}
 
 // The PDF reader (pdf.js, bundled from unpdf) is the one script larger than that: it is
 // code, about 1.6 MB minified, loaded only inside the Web Worker that reads the user's PDFs.
@@ -82,16 +103,17 @@ export function inspectArtifact(dir) {
     const ext = extname(file).toLowerCase();
     const size = statSync(file).size;
     if (!ALLOWED_EXTENSIONS.has(ext)) problems.push(`${rel}: file type ${ext || "(none)"} is not allowed in Lite`);
-    if (size > MAX_FILE_BYTES) {
-      const isPdfReader = ext === ".js" && size <= MAX_PDF_READER_BYTES && readFileSync(file, "utf8").includes(PDF_READER_MARKER);
-      if (!isPdfReader) problems.push(`${rel}: ${size} bytes is larger than any Lite page asset should be`);
-    }
+
     if (/(^|\/)(api|signin|account|billing|maps|upload)(\/|$|\.html$)/.test(rel)) {
       problems.push(`${rel}: full-edition route shipped in Lite`);
     }
-    if (![".html", ".js", ".css", ".txt"].includes(ext)) continue;
-
-    const text = readFileSync(file, "utf8");
+    const text = [".html", ".js", ".css", ".txt"].includes(ext) ? readFileSync(file, "utf8") : "";
+    const runtime = isWebLlmRuntime(rel, text);
+    const isPdfReader = ext === ".js" && text.includes(PDF_READER_MARKER);
+    const limit = runtime ? MAX_WEBLLM_RUNTIME_BYTES : isPdfReader ? MAX_PDF_READER_BYTES : MAX_FILE_BYTES;
+    if (size > limit) {
+      problems.push(`${rel}: ${size} bytes is larger than this Lite asset should be`);
+    }
     for (const { label, re } of FORBIDDEN_PATTERNS) {
       const match = text.match(re);
       if (match) problems.push(`${rel}: ${label} (${JSON.stringify(match[0])})`);
@@ -99,11 +121,13 @@ export function inspectArtifact(dir) {
     for (const title of titles) {
       if (text.includes(title)) problems.push(`${rel}: bundled corpus paper "${title}"`);
     }
-    for (const [, host] of text.matchAll(/https?:\/\/([^/\s"'`)\\]+)/g)) {
+    for (const [url, host] of text.matchAll(/https?:\/\/([^/\s"'`)\\]+)[^\s"'`)\\]*/g)) {
       const name = host.split("@").pop().split(":")[0].toLowerCase();
       // Single-label hosts ("https://a", "http://n") are URL-parser feature tests.
       if (!name.includes(".")) continue;
-      if (!INERT_HOSTS.has(name)) problems.push(`${rel}: reference to outside host ${name}`);
+      if (!INERT_HOSTS.has(name) && !isModelReference(url, runtime)) {
+        problems.push(`${rel}: reference to outside host ${name}`);
+      }
     }
   }
   return { files: files.length, problems };
@@ -116,5 +140,5 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     for (const p of problems) console.error(`  - ${p}`);
     process.exit(1);
   }
-  console.log(`Lite artifact check passed: ${files} files in ${relative(repoRoot, outDir)}; no data, server paths or outside hosts.`);
+  console.log(`Lite artifact check passed: ${files} files in ${relative(repoRoot, outDir)}; no bundled data or server paths, and only approved model and framework URLs.`);
 }

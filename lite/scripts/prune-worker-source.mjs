@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Turbopack compiles the PDF-reading Web Worker (lib/collection/pdf-worker.ts) into
-// _next/static/chunks/, and also copies the worker's TypeScript source into
+// Turbopack compiles the Web Workers into
+// _next/static/chunks/, and also copies the workers' TypeScript source into
 // _next/static/media/ as a side effect of `new URL("./pdf-worker.ts", import.meta.url)`.
 // Nothing in the site refers to that copy. This removes such source copies only when
 // no other output file names them; anything still referenced is left for the
