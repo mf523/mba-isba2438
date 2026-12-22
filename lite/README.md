@@ -8,7 +8,36 @@ rules are recorded in [docs/claimatlas-lite-preview.md](../docs/claimatlas-lite-
 
 **Your papers never leave your computer.**
 
-This folder contains the Lite page, the browser-local storage contract, local model settings, and discovery across saved paper text. The PDF picker and paper processing are tracked in LRR-3. Maps and export come later.
+What is here so far: the Lite page with the privacy promise and network disclosure, and the browser-local storage contract (Linear LRR-2); picking and reading your own PDF collection (LRR-3); local model settings and discovery across saved paper text (LRR-4). Claims, maps and export come in later slices.
+
+## Your papers: folder or files
+
+Lite reads the PDFs on your computer, in this browser. It keeps the text it reads from each paper (and, in later updates, the claims and quotes found in it). It never keeps a copy of a PDF, and never sends one anywhere.
+
+**Desktop Chrome and Edge: pick a folder.** Click **Pick a folder of PDFs** and choose the folder that holds your papers. Lite reads every PDF in it, including subfolders (hidden files and folders are skipped). The browser remembers the folder for Lite, so on later visits you can click **Check for new papers**: Lite looks in the folder again and adds only the PDFs that are not in your collection yet. A PDF is recognised by its contents (or, in the remembered folder, by where it is), so two different papers with the same file name, for example in different subfolders, are both kept. Sometimes the browser asks you to confirm access again after a restart; Lite then shows **Allow access to “folder name”**. Click **Pick a different folder** to switch folders. Papers already read are kept.
+
+**Other browsers (Firefox, Safari and others): pick files.** These browsers cannot open or remember a folder, so Lite offers **Pick PDF files**. Select all the papers at once in the file dialog. To add papers later, pick the files again: papers already in your collection are recognised by their contents and skipped, whatever their file name; only new ones are added. Two different PDFs with the same file name are both kept. These browsers also cannot keep access to picked files between visits. If you close the page before every paper has been read, Lite says which papers are waiting and asks you to **Pick the files again**. Papers that are already ready are not affected. Chrome and Edge also offer **Or pick PDF files** for one-off additions, with the same rules.
+
+**Progress.** Papers are read one at a time in the background. The page shows papers ready out of the total, and each paper shows **Waiting**, **Reading…**, **Ready** or **Failed**. Ready papers can be used straight away while the rest are read. The page stays responsive with a collection of about 30 papers.
+
+**When a paper fails.** A PDF that cannot be read is never left out silently. It stays in the list as **Failed**, with the reason:
+
+| Reason shown | What to do |
+|---|---|
+| No text layer; looks like a scanned document | Run text recognition (OCR) on it, then **Retry** |
+| No text was found | The PDF has pages but no words in it; use a different copy |
+| Damaged or incomplete | Download or export the PDF again, then **Retry** |
+| Password-protected | Save a copy without the password, then **Retry** |
+| Not a PDF, although its name ends in .pdf | Use the real PDF |
+| Empty file | Use a different copy |
+| Larger than 50 MB | Use a smaller copy (for example, compressed or split into parts). Lite does not read any of a file this large, so the rest of the collection carries on. |
+| Same contents as another paper in your collection | The file in the folder was replaced by a copy of a paper you already have; put back the paper you meant, then **Retry** |
+| Could not be read from your computer | The file was moved, renamed or deleted; put it back, then **Retry** |
+| Took too long / the reader stopped | **Retry**; if it fails again, the file is likely damaged |
+
+**Retry** for a paper in the remembered folder opens the file in the folder again, so you can fix it there (for example, replace it with the OCR'd version) and click **Retry** without reloading. For papers picked as files, click **Pick a corrected copy** to choose the fixed PDF; **Retry** reads the file picked earlier again. After a reload the browser no longer has the picked file, so the button reads **Pick this PDF again to retry**; you can pick the same file or a fixed copy.
+
+A paper is shown as **Ready** only after its text has been saved in this browser.
 
 ## Lite and the full edition
 
@@ -18,7 +47,7 @@ This folder contains the Lite page, the browser-local storage contract, local mo
 | Server, API, database | Next.js API routes, PostgreSQL, worker | none, plain static files |
 | Data shipped | seed corpus, demo user, sample map | none: no corpus, seed, PDF or sample map |
 | Accounts, billing | sign-in, credits | none |
-| Where user data lives | PostgreSQL | browser-local workspace, paper text and model files |
+| Where user data lives | PostgreSQL | only this browser: `localStorage` for workspace state, IndexedDB for papers and their text, and the browser cache for downloaded model files |
 
 Lite runs as a separate Next.js static export (`lite/app`, `lite/next.config.ts`). It uses the repository's `node_modules` to build and stores its own browser data.
 
@@ -30,7 +59,7 @@ Lite may make only these calls (PRD §5). The page lists them under the promise:
 2. The model download from Hugging Face and GitHub, after the user agrees.
 3. Example papers from arXiv, only when the user clicks for them (later slice).
 
-The static page and optional model download are available now. The list in `lib/network-policy.ts` drives the first-screen disclosure and its browser test. The browser sends ordinary GET requests for pinned model files. Paper text, search queries and model judgments stay in the browser.
+The static page and optional model download are available now. Reading PDFs makes no network call: pdf.js runs in a Web Worker served with the page, with no font, CMap or WebAssembly downloads. There are no third-party scripts, analytics, tracking or error reporting. The list in `lib/network-policy.ts` drives the first-screen disclosure and its browser test. The browser sends ordinary GET requests for pinned model files. Paper text, search queries and model judgments stay in the browser.
 
 ## Local judging
 
@@ -54,19 +83,38 @@ Lite keeps workspace metadata in this browser's `localStorage`, under keys that 
 - **Blocked or full storage:** the page says that nothing will be kept, and offers **Try again**. No storage error is thrown to the page.
 - **Isolation:** Lite never reads, writes or removes keys outside its prefix. The full edition's keys (`claimatlas.*`) are untouched even when both run on the same origin, for example during development.
 
+### Paper collection (`lib/collection/`)
+
+localStorage holds only a few MB, so papers live in IndexedDB, in a database named `claimatlas-lite` (`store.ts`):
+
+- `papers`: one record per PDF: file name, folder path, size and dates (to find the file again), status (`waiting`, `processing`, `done`, `failed`), the failure reason, title, page count, and the paper's `claims` and `quotes` (empty until the claim slices fill them).
+- `paperText`: the extracted text of each done paper.
+- `folders`: the remembered folder's handle, which is the browser's permission to read it, not a copy of anything in it.
+
+**Retained-data rule:** every write passes through `toStoredPaper` / `toStoredText` (`records.ts`). They keep only the fields listed in `RETAINED_PAPER_FIELDS` and reject any `Blob`, `File`, `ArrayBuffer` or typed array, so PDF bytes cannot reach storage. A PDF is read from disk when it is processed (from the remembered folder, or from the file picked in this visit). Its bytes go to the worker and are released when reading ends. `state.papers` in the localStorage envelope is not used.
+
+**Same paper:** a picked or discovered PDF is the same as a kept paper when it has the same contents (a SHA-256 hash of the file), or, in the remembered folder, the same path. File names, sizes and modification times are not used to decide this: different papers can share them, and copies report a new modification time for unchanged contents. Every time a paper is read from the remembered folder, including on Retry, the file is identified from its contents again, so a file replaced by a copy of another kept paper fails as a duplicate instead of being kept twice. A file over the size limit is never read, so it is identified by its place, size and date only.
+
+**Processing** (`collection.ts`, `extractor.ts`, `pdf-worker.ts`, `extract.ts`): one paper at a time in a Web Worker, with a two-minute limit per paper. A paper that was being read when the page closed is read again on the next visit. **Reset Lite data in this browser** also deletes the `claimatlas-lite` database. It also clears **Find related papers**: a running search or judgment is cancelled, and the typed claim and its results are dropped. The model worker is told to stop the running judgment. The downloaded model files and the loaded model stay, so judging works again without another download or start.
+
+Later slices read ready papers through `PaperCollection.readyPapers()` and `readText(id)`, and can `subscribe` to changes as more papers finish.
+
 ## Commands
 
 ```sh
 npm run lite:dev        # dev server on http://localhost:3200
-npm run lite:build      # static export to lite/out, then the artifact check
+npm run lite:build      # static export to lite/out, prune the worker source copy, then the artifact check
 npm run lite:check      # artifact check only (lite/scripts/check-artifact.mjs)
 npm run lite:serve      # serve lite/out on http://127.0.0.1:3200, like a static host
 npm run lite:test:e2e   # browser tests against the built site (needs lite:build first)
 ```
 
-The model contract, keyword discovery, storage and artifact checks run with the repo's unit tests (`npm test`).
+Unit tests for storage, the collection, the model contract, keyword discovery and the artifact check run with the rest of the repo's unit tests (`npm test`): `tests/unit/lite-local-state.test.ts`, `tests/unit/lite-collection.test.ts`, `tests/unit/lite-model.test.ts` and `tests/unit/lite-artifact-check.test.ts`. Test PDFs (text, scanned, blank, broken) are generated by `test-support/pdfs.ts`; none are committed.
 
 ## What the checks guarantee
 
-- **Artifact check** (`lite:build` / `lite:check`): the output contains only page file types (no PDF, JSON data or database files), a 1 MB limit for regular page files and a 6.5 MB limit for the deferred WebLLM runtime, no full-edition route, no `/api/` call, no sign-in, account or billing route, no analytics, tracking, beacon or error-reporting code, no corpus paper title from `prisma/corpus/manifest.json`, no demo user, no sample map, and only the pinned model asset URLs plus inert library and framework references.
-- **Browser tests** (`lite/e2e/shell.spec.ts` and `lite/e2e/model.spec.ts`): the first screen shows the exact promise and disclosure. State survives reloads and leaves full-edition keys alone. Corrupt and newer-version state fail visibly and reset without an uncaught error. Loading the shell uses same-origin GETs. The model tests stage small fixture responses and verify exact request URLs after consent, zero model requests after a decline or when reusing the cache, removal isolation, and keyword links across the fallback paths.
+- **Artifact check** (`lite:build` / `lite:check`): the output contains only page file types (no PDF, JSON data or database files), a 1 MB limit for regular page files, a 2.5 MB limit for the pdf.js reader script (recognised by its own error text) and a 6.5 MB limit for the deferred WebLLM runtime, no full-edition route, no `/api/` call, no sign-in, account or billing route, no analytics, tracking, beacon or error-reporting code, no corpus paper title from `prisma/corpus/manifest.json`, no demo user, no sample map, and only the pinned model asset URLs plus inert library and framework references (documentation links, XML namespaces, and the placeholder URL bases pdf.js passes to the URL parser). Turbopack also copies each worker's TypeScript source into `_next/static/media/`. Nothing refers to those copies, so `scripts/prune-worker-source.mjs` deletes them before the check, and only when no output file names them.
+- **Collection browser tests** (`lite/e2e/collection.spec.ts`): folder path (a real directory handle from the origin-private file system stands in for the folder dialog): pick, remember across reload, **Check for new papers** without duplicates, a different same-named and same-sized PDF in a subfolder added as a new paper, Retry reading a file fixed in the folder during the same visit. Multi-file path (folder API removed): scanned, broken and blank PDFs fail with their reasons; after a reload, waiting and failed papers ask for their files and continue; picking the same files again adds nothing, while a different same-named and same-sized PDF is added; **Pick a corrected copy** retries a failed paper in the same visit. Storage holds records and text only (no binary data, no Cache Storage or OPFS copies). Reset deletes the collection and clears the claim and results under **Find related papers**. No network call beyond the page and its scripts. **30-PDF responsiveness**, for both paths: 30 PDFs of 20 pages, about 1 MB each. The test checks that the first paper's text can be opened before the rest are done and that progress counts up paper by paper. It fails if a 50 ms timer is delayed by 200 ms or more, or if any main-thread task takes 200 ms or more. Measurements are printed and attached to the test result.
+- **Browser tests** (`lite/e2e/shell.spec.ts` and `lite/e2e/model.spec.ts`): the first screen shows the exact promise and disclosure. State survives reloads and leaves full-edition keys alone. Corrupt and newer-version state fail visibly and reset without an uncaught error. Loading the shell uses same-origin GETs. The model tests stage small fixture responses and verify exact request URLs after consent, zero model requests after a decline or when reusing the cache, removal isolation, and keyword links across the fallback paths. They also check that Reset cancels a running search, stops a running judgment in the model worker and can judge again without another download, and that the consent dialog and discovery panel get their styles.
+
+The browser tests must also pass below a base path, because the daily preview runs them that way. Set `CLAIMATLAS_LITE_BASE_PATH=/mba-isba2438` for both `npm run lite:build` and `npm run lite:test:e2e`.

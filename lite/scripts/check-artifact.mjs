@@ -38,9 +38,27 @@ function isModelReference(url, runtime) {
     || url === "https://webgpureport.org/";
 }
 
+// The PDF reader (pdf.js, bundled from unpdf) is the one script larger than that: it is
+// code, about 1.6 MB minified, loaded only inside the Web Worker that reads the user's PDFs.
+// It is recognised by an error message pdf.js itself contains, and capped separately.
+const PDF_READER_MARKER = 'No "GlobalWorkerOptions.workerSrc" specified.';
+const MAX_PDF_READER_BYTES = 2_500_000;
+
 // URL hosts that appear in framework code as documentation links, XML namespaces,
 // licence notices or URL-parser feature tests. None of them is fetched.
-const INERT_HOSTS = new Set(["www.w3.org", "nextjs.org", "react.dev", "reactjs.org", "github.com"]);
+const INERT_HOSTS = new Set([
+  "www.w3.org",
+  "nextjs.org",
+  "react.dev",
+  "reactjs.org",
+  "github.com",
+  // pdf.js (PDF reader): XML namespaces it compares against when a PDF contains XFA forms,
+  // and placeholder bases it passes to the URL parser. Never requested.
+  "www.xfa.org",
+  "ns.adobe.com",
+  "example.com",
+  "foo.bar",
+]);
 
 // Code-level markers of the paths Lite must not have. The page's own wording
 // ("no analytics, tracking…") is prose, so these match code and routes, not words.
@@ -91,7 +109,9 @@ export function inspectArtifact(dir) {
     }
     const text = [".html", ".js", ".css", ".txt"].includes(ext) ? readFileSync(file, "utf8") : "";
     const runtime = isWebLlmRuntime(rel, text);
-    if (size > (runtime ? MAX_WEBLLM_RUNTIME_BYTES : MAX_FILE_BYTES)) {
+    const isPdfReader = ext === ".js" && text.includes(PDF_READER_MARKER);
+    const limit = runtime ? MAX_WEBLLM_RUNTIME_BYTES : isPdfReader ? MAX_PDF_READER_BYTES : MAX_FILE_BYTES;
+    if (size > limit) {
       problems.push(`${rel}: ${size} bytes is larger than this Lite asset should be`);
     }
     for (const { label, re } of FORBIDDEN_PATTERNS) {

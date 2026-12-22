@@ -1,8 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { deletePaperDatabase } from "../lib/collection/store";
 import { browserStorage, loadState, resetState, type LoadResult } from "../lib/local-state";
 import { ALLOWED_NETWORK_CALLS, PRIVACY_PROMISE } from "../lib/network-policy";
+import CollectionPanel from "./CollectionPanel";
 import DiscoveryPanel from "./DiscoveryPanel";
 import ModelSettings, { useLocalModel } from "./ModelSettings";
 
@@ -30,8 +32,8 @@ function LocalData({ view, onReset, onRetry }: { view: View; onReset: () => void
             {view.status === "migrated" ? " It was upgraded to the current format." : null}
           </p>
           <p className="muted">
-            Saved here: {view.state.papers.length} papers, {view.state.maps.length} maps,{" "}
-            {view.state.drafts.length} drafts. It stays after you reload or close the page.
+            Saved here: your papers&apos; text (below), {view.state.maps.length} maps, {view.state.drafts.length} drafts.
+            It stays after you reload or close the page.
           </p>
         </div>
       );
@@ -69,6 +71,7 @@ function LocalData({ view, onReset, onRetry }: { view: View; onReset: () => void
 export default function LiteShell() {
   const model = useLocalModel();
   const [view, setView] = useState<View>({ status: "checking" });
+  const [resetting, setResetting] = useState(false);
 
   useEffect(() => {
     const frame = requestAnimationFrame(() => setView(loadState(browserStorage())));
@@ -104,12 +107,28 @@ export default function LiteShell() {
         <h2 id="data-heading">Your data in this browser</h2>
         <LocalData
           view={view}
-          onReset={() => setView(resetState(browserStorage()))}
+          onReset={async () => {
+            // Unmount the collection (closing its database) before deleting it with the rest of Lite's data.
+            // Discovery is unmounted too: that cancels a running search or judgment and drops the typed
+            // claim and its results, and nothing can be searched until the papers are gone.
+            setView({ status: "checking" });
+            setResetting(true);
+            await deletePaperDatabase().catch(() => undefined);
+            setView(resetState(browserStorage()));
+            setResetting(false);
+          }}
           onRetry={() => setView(loadState(browserStorage()))}
         />
       </section>
 
-      <DiscoveryPanel model={model.judge} />
+      {view.status === "new" || view.status === "loaded" || view.status === "migrated" ? (
+        <section aria-labelledby="papers-heading">
+          <h2 id="papers-heading">Your papers</h2>
+          <CollectionPanel />
+        </section>
+      ) : null}
+
+      {resetting ? null : <DiscoveryPanel model={model.judge} />}
 
       <ModelSettings model={model} />
 
@@ -117,7 +136,7 @@ export default function LiteShell() {
         <h2 id="edition-heading">Lite and the full edition</h2>
         <p className="muted">
           Lite is a separate edition. It ships no papers, sample maps or database, and it shares no data with the full
-          ClaimAtlas server edition. Picking your papers and building maps arrive in the next updates.
+          ClaimAtlas server edition. Building maps from your papers arrives in the next updates.
         </p>
       </section>
     </main>

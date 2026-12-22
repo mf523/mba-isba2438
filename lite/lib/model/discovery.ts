@@ -51,7 +51,7 @@ export function findRelated(claim: string, papers: readonly SearchPaper[], sourc
 export async function judgeRelated(
   claim: string,
   candidates: readonly RelatedLink[],
-  judge: (claim: string, passage: string) => Promise<Judgment>,
+  judge: (claim: string, passage: string, signal: AbortSignal) => Promise<Judgment>,
   signal: AbortSignal,
 ): Promise<{ links: EvidenceLink[]; unverified: number }> {
   const links: EvidenceLink[] = [];
@@ -63,7 +63,7 @@ export async function judgeRelated(
     let result: Judgment = { kind: "unverified" };
     if (candidate.passage && claim.length <= MAX_CLAIM_LENGTH) {
       try {
-        result = await judge(claim, candidate.passage);
+        result = await judge(claim, candidate.passage, signal);
       } catch {
         // The rejected attempt conveys no evidence about the relation.
       }

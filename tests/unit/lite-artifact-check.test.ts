@@ -68,3 +68,53 @@ describe("Lite artifact check", () => {
     expect(problems.join("\n")).toContain(expected);
   });
 });
+
+describe("Lite artifact check: the pdf.js reader", () => {
+  const PDFJS_MARKER = 'throw Error(\'No "GlobalWorkerOptions.workerSrc" specified.\');';
+  const code = (bytes: number, marker = "") => `${marker}${"x".repeat(bytes - marker.length)}`;
+
+  it("allows the pdf.js reader script above 1 MB, with its inert namespace and URL-parser references", () => {
+    const reader =
+      code(1_700_000, PDFJS_MARKER) +
+      'a==="http://ns.adobe.com/xdp/";b.startsWith("http://www.xfa.org/schema/");new URL(u,"https://foo.bar");p(u,"http://example.com")';
+    expect(inspectArtifact(site({ ...CLEAN, "_next/static/chunks/reader.js": reader })).problems).toEqual([]);
+  });
+
+  it("still fails any other script over 1 MB", () => {
+    const { problems } = inspectArtifact(site({ ...CLEAN, "_next/static/chunks/big.js": code(1_100_000) }));
+    expect(problems.join("\n")).toContain("larger than this Lite asset should be");
+  });
+
+  it("caps the pdf.js reader too", () => {
+    const { problems } = inspectArtifact(site({ ...CLEAN, "_next/static/chunks/reader.js": code(2_600_000, PDFJS_MARKER) }));
+    expect(problems.join("\n")).toContain("larger than this Lite asset should be");
+  });
+
+  it("does not let a large data file pass by containing the marker", () => {
+    const { problems } = inspectArtifact(site({ ...CLEAN, "data/dump.txt": code(1_500_000, PDFJS_MARKER) }));
+    expect(problems.join("\n")).toContain("larger than this Lite asset should be");
+  });
+
+  it("rejects a TypeScript source file left in the output", () => {
+    const { problems } = inspectArtifact(site({ ...CLEAN, "_next/static/media/pdf-worker.abc.ts": "export {}" }));
+    expect(problems.join("\n")).toContain("file type .ts");
+  });
+});
+
+describe("Lite build: pruning the worker source copy", () => {
+  it("removes a TypeScript copy nothing refers to, and keeps one that is referenced", async () => {
+    const { pruneWorkerSources } = await import("../../lite/scripts/prune-worker-source.mjs");
+    const dir = site({
+      ...CLEAN,
+      "_next/static/media/pdf-worker.abc.ts": "export {}",
+      "_next/static/media/used.def.ts": "export {}",
+      "_next/static/chunks/loader.js": 'load("/_next/static/media/used.def.ts")',
+    });
+    expect(pruneWorkerSources(dir)).toEqual({
+      removed: ["_next/static/media/pdf-worker.abc.ts"],
+      kept: ["_next/static/media/used.def.ts"],
+    });
+    const { problems } = inspectArtifact(dir);
+    expect(problems).toEqual(["_next/static/media/used.def.ts: file type .ts is not allowed in Lite"]);
+  });
+});

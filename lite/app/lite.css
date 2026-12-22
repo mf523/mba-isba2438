@@ -90,6 +90,115 @@ body {
   cursor: pointer;
 }
 
+.lite .small {
+  font-size: 0.875rem;
+}
+
+.lite .actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0.75rem 0;
+}
+
+.lite .actions button,
+.lite .failure button {
+  margin-top: 0;
+}
+
+.lite button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.lite .folder,
+.lite .notice,
+.lite .progress {
+  margin-top: 0.75rem;
+}
+
+.lite .collection .problem {
+  margin-top: 0.75rem;
+}
+
+.lite progress {
+  width: 100%;
+  height: 0.6rem;
+  accent-color: var(--accent);
+}
+
+.lite ul.papers {
+  list-style: none;
+  margin-top: 1rem;
+}
+
+.lite .paper {
+  padding: 0.6rem 0;
+  border-top: 1px solid var(--line);
+}
+
+.lite .paper-head {
+  display: flex;
+  gap: 0.6rem;
+  align-items: baseline;
+}
+
+.lite .paper-title {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+/* Status is always written out; the border style only repeats it. */
+.lite .badge {
+  flex: none;
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 0 0.45rem;
+  border-radius: 999px;
+  border: 1px solid var(--muted);
+  color: var(--muted);
+}
+
+.lite .paper-processing .badge {
+  border-style: dashed;
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.lite .paper-done .badge {
+  color: #1d6b37;
+  border-color: #1d6b37;
+}
+
+.lite .paper-failed .badge {
+  color: var(--danger);
+  border-color: var(--danger);
+  border-width: 2px;
+}
+
+.lite .failure p {
+  color: var(--danger);
+  margin: 0.25rem 0 0.4rem;
+}
+
+.lite details summary {
+  cursor: pointer;
+  font-size: 0.875rem;
+  color: var(--accent);
+}
+
+.lite .preview {
+  font-size: 0.8rem;
+  white-space: pre-wrap;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 0.5rem 0.75rem;
+  max-height: 12rem;
+  overflow: auto;
+}
+
 .lite dialog {
   width: min(28rem, calc(100% - 2rem));
   margin: auto;
