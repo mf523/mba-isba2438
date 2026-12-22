@@ -19,7 +19,7 @@ A Linux machine that stays on. The original has 8 GB of memory and runs short wh
 | Node.js | 24.24.0 | Paperclip needs 24.11 or later |
 | pnpm | 9.15.4 | through `corepack` |
 | git, jq, Python 3, tmux | any recent | |
-| GitHub CLI `gh` | 2.46.0 | agents open and merge pull requests with it |
+| GitHub CLI `gh` | 2.46.0 | install a **current** version from GitHub's own packages; `gh pr edit` fails in 2.46.0 ([lessons.md](lessons.md) L34) |
 | Claude Code | 2.1.353 | install **2.1.354 or later**, Paperclip's minimum for `claude-opus-5-6` |
 | Codex | 0.179.0 | |
 | OpenCode | 2.6.6 | version 2 needs the Paperclip build in step 1 |

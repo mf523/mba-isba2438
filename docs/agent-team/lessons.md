@@ -12,6 +12,7 @@ Each lesson says what happened, what fixed it, and what is still open. Numbers L
 | L12 | Add an `AGENTS.md` to the repository, and a "Blocked" status in Linear? | `AGENTS.md`: yes. "Blocked": optional. |
 | L14 | Should some rules be enforced by Paperclip or GitHub instead of by wording? | Start with requiring passing checks on `main`. |
 | L26 | How long should Paperclip run from an unreleased branch? | Until both fixes are in a release, and check for them before every switch. |
+| L34 | Replace the `gh pr edit` command in the SDE instructions? It fails on this server. | Yes, with the command shown in L34. |
 | L29 | Try the GLM and Minimax SDEs on a small task before a real story reaches them? | Yes. The next new story will probably go to GLM. |
 
 ## All lessons
@@ -51,6 +52,7 @@ Each lesson says what happened, what fixed it, and what is still open. Numbers L
 | L31 | Handing a task on ends the session at once | Fixed by rule |
 | L32 | Prompts keep steps that no longer apply | Open |
 | L33 | This playbook was out of date within three hours | Open |
+| L34 | `gh pr edit` fails on this server | Open |
 
 ## The numbers
 
@@ -88,7 +90,14 @@ Each lesson says what happened, what fixed it, and what is still open. Numbers L
 ### L18. `gh` was missing on the server
 
 - **What happened:** the first pull request needed a downloaded copy of `gh` that disappeared after the session.
-- **Fix:** `gh` 2.46.0 was installed on the server on 2026-12-21 at 17:53 UTC. All agents now use it.
+- **Fix:** `gh` 2.46.0 was installed on the server on 2026-12-21 at 17:53 UTC. All agents now use it. One command doesn't work in this version (L34).
+
+### L34. `gh pr edit` fails on this server
+
+- **What happened:** found while updating this playbook's own pull request on 2026-12-22. `gh pr edit 23 --body-file …` stopped with "Projects (classic) is being deprecated" and changed nothing. Ubuntu's `gh` 2.46.0 still asks GitHub for a feature that GitHub has removed.
+- **Why it matters:** the SDE instructions use this command to keep a pull request's description current. That description becomes the commit message and the source of the QA issue. The next fix on LRR-3 will reach that step.
+- **What works:** `gh api -X PATCH repos/<owner>/<repo>/pulls/<n> -F body=@<file>`
+- **Recommendation:** put that command in the SDE instructions. A current `gh` from GitHub's own packages should also solve it, but that is untested here.
 
 ### L19. QA was granted Linear but never received it
 

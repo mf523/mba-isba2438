@@ -31,7 +31,7 @@ Every agent uses the board user's GitHub and Linear accounts. Three rules in the
 - **Repository:** [`mf523/mba-isba2438`](https://github.com/mf523/mba-isba2438), public, default branch `main`.
 - **Branch protection:** none, and no rulesets. The owner decided this on 2026-12-20 (`tpm/review-2026-12-20.md`, step 5).
 - **Merging:** agents merge with `gh pr merge --squash`. Branches are kept.
-- **Command line:** agents use `gh` and `git`. Paperclip signs both in for each session (`PAPERCLIP_GITHUB_AUTH_MODE=managed`). `gh` itself must be installed on the host; version 2.46.0 is, from Ubuntu's packages.
+- **Command line:** agents use `gh` and `git`. Paperclip signs both in for each session (`PAPERCLIP_GITHUB_AUTH_MODE=managed`). `gh` itself must be installed on the host. Version 2.46.0 is, from Ubuntu's packages, and its `gh pr edit` command fails ([lessons.md](lessons.md) L34).
 - **Opening pull requests:** only with `gh pr create`. The GitHub connection's own tool opens a form that a person has to submit ([paperclipai/paperclip#21480](https://github.com/paperclipai/paperclip/issues/21480), still open).
 
 ### Automatic checks
