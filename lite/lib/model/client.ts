@@ -30,20 +30,27 @@ export function createLocalJudge() {
     close();
   });
 
-  function send(command: Command, timeout: number): Promise<ModelReply> {
+  /**
+   * Aborting the signal tells the worker to stop this job and leaves the loaded model in place.
+   * The job stays pending until the worker answers, so its time limit still catches a stuck worker.
+   */
+  function send(command: Command, timeout: number, signal?: AbortSignal): Promise<ModelReply> {
     const id = ++nextId;
     if (closed) return Promise.resolve({ id, kind: "error" });
 
     return new Promise((resolve) => {
       const timer = setTimeout(close, timeout);
+      const cancel = () => worker.postMessage({ id, kind: "cancel" } satisfies ModelRequest);
       pending.set(id, (reply) => {
         pending.delete(id);
         clearTimeout(timer);
+        signal?.removeEventListener("abort", cancel);
         resolve(reply);
       });
       const request: ModelRequest = { id, ...command };
       try {
         worker.postMessage(request);
+        signal?.addEventListener("abort", cancel, { once: true });
       } catch {
         close();
       }
@@ -58,8 +65,9 @@ export function createLocalJudge() {
         throw new Error("Could not start the local model.");
       }
     },
-    async judge(claim: string, passage: string): Promise<Judgment> {
-      const reply = await send({ kind: "judge", claim, passage }, 120_000);
+    async judge(claim: string, passage: string, signal: AbortSignal): Promise<Judgment> {
+      signal.throwIfAborted();
+      const reply = await send({ kind: "judge", claim, passage }, 120_000, signal);
       if (reply.kind !== "judgment") throw new Error("The local model could not finish judging.");
       return reply.judgment;
     },

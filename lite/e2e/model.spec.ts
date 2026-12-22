@@ -57,13 +57,21 @@ async function fakeGpu(context: BrowserContext, available: boolean) {
   }, available);
 }
 
-/** With holdJudgments, each judgment waits until the page calls window.releaseJudgments(). */
+type WorkerLog = { commands: { id: number; kind: string; claim?: string }[]; started: number; terminated: number };
+
+/**
+ * With holdJudgments, each judgment waits until the page calls window.releaseJudgments() or the app
+ * cancels it. A cancelled judgment is answered in full, as if the answer had crossed the cancel.
+ */
 async function fakeModelWorker(context: BrowserContext, { holdJudgments = false } = {}) {
   await context.addInitScript(({ quote, hold }) => {
-    const held: (() => void)[] = [];
+    const held = new Map<number, () => void>();
+    const modelWorker = { commands: [] as unknown[], started: 0, terminated: 0 };
     Object.assign(window, {
+      modelWorker,
       releaseJudgments: () => {
-        const sends = held.splice(0);
+        const sends = [...held.values()];
+        held.clear();
         sends.forEach((send) => send());
         return sends.length;
       },
@@ -71,9 +79,17 @@ async function fakeModelWorker(context: BrowserContext, { holdJudgments = false 
     window.Worker = new Proxy(window.Worker, {
       construct(target, args) {
         if (args[1]?.name !== "claimatlas-lite-model") return Reflect.construct(target, args);
+        modelWorker.started++;
         const events = new EventTarget();
         return Object.assign(events, {
           postMessage(command: { id: number; kind: string }) {
+            modelWorker.commands.push(command);
+            if (command.kind === "cancel") {
+              const answer = held.get(command.id);
+              held.delete(command.id);
+              if (answer) queueMicrotask(answer);
+              return;
+            }
             const send = () => events.dispatchEvent(new MessageEvent("message", {
               data: command.kind === "load" ? { id: command.id, kind: "ready" } : {
                 id: command.id,
@@ -81,10 +97,10 @@ async function fakeModelWorker(context: BrowserContext, { holdJudgments = false 
                 judgment: { kind: "judged", relation: "Supports", quote, reason: "The study reports retention." },
               },
             }));
-            if (hold && command.kind === "judge") held.push(send);
+            if (hold && command.kind === "judge") held.set(command.id, send);
             else queueMicrotask(send);
           },
-          terminate() {},
+          terminate() { modelWorker.terminated++; },
         });
       },
     });
@@ -344,7 +360,14 @@ async function expectClearedDiscovery(page: Page) {
   await expect(panel.getByRole("alert")).toHaveCount(0);
 }
 
-test("Reset cancels a judgment that is still running, and its late answer shows nothing", async ({ context, page, baseURL }) => {
+const workerLog = (page: Page) =>
+  page.evaluate(() => (window as unknown as { modelWorker: WorkerLog }).modelWorker);
+const releaseJudgments = (page: Page) =>
+  page.evaluate(() => (window as unknown as { releaseJudgments(): number }).releaseJudgments());
+
+test("Reset stops the running judgment in the worker, and the same model judges again afterwards", async ({
+  context, page, baseURL,
+}) => {
   await fakeGpu(context, true);
   await fakeModelWorker(context, { holdJudgments: true });
   const network = await watchNetwork(context, baseURL!);
@@ -352,19 +375,61 @@ test("Reset cancels a judgment that is still running, and its late answer shows 
   const prompt = await openConsent(page);
   await prompt.getByRole("button", { name: "Download model" }).click();
   await expect(page.getByText("The local model is ready.")).toBeVisible();
+  expect(network.model).toEqual(modelUrls);
+  network.model.length = 0;
 
   await searchCollection(page);
   await expect(discovery(page).getByText("Checking matched passages with the local model…")).toBeVisible();
   await page.getByRole("button", { name: "Reset Lite data in this browser" }).click();
   await expectClearedDiscovery(page);
 
-  const released = await page.evaluate(async () => {
-    const count = (window as unknown as { releaseJudgments(): number }).releaseJudgments();
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    return count;
-  });
-  expect(released).toBe(1);
+  const { commands } = await workerLog(page);
+  expect(commands.map(({ kind }) => kind)).toEqual(["load", "judge", "cancel"]);
+  expect(commands[2].id).toBe(commands[1].id);
+  expect(await releaseJudgments(page)).toBe(0);
+  await page.waitForTimeout(100);
   await expectClearedDiscovery(page);
+
+  // The loaded model and its saved files survive: a new paper is judged without another start or download.
+  await expect(page.getByText("The local model is ready.")).toBeVisible();
+  await seedCollection(page);
+  await searchCollection(page);
+  await expect(discovery(page).getByText("Checking matched passages with the local model…")).toBeVisible();
+  expect(await releaseJudgments(page)).toBe(1);
+  await expect(discovery(page).getByText("Supports", { exact: true })).toBeVisible();
+  await expect(discovery(page).getByText(paperText, { exact: true })).toBeVisible();
+
+  const after = await workerLog(page);
+  expect(after.commands.map(({ kind }) => kind)).toEqual(["load", "judge", "cancel", "judge"]);
+  expect(after).toMatchObject({ started: 1, terminated: 0 });
+  expect(network.model).toEqual([]);
+  expect(network.unexpected).toEqual([]);
+});
+
+test("changing the claim stops the running judgment, and only the new claim's judgment is shown", async ({
+  context, page, baseURL,
+}) => {
+  await fakeGpu(context, true);
+  await fakeModelWorker(context, { holdJudgments: true });
+  const network = await watchNetwork(context, baseURL!);
+  await page.goto(".");
+  const prompt = await openConsent(page);
+  await prompt.getByRole("button", { name: "Download model" }).click();
+  await expect(page.getByText("The local model is ready.")).toBeVisible();
+  await seedCollection(page);
+
+  const panel = discovery(page);
+  await searchCollection(page);
+  await expect(panel.getByText("Checking matched passages with the local model…")).toBeVisible();
+  await panel.getByLabel("Claim or keywords").fill("soils carbon");
+  await panel.getByRole("button", { name: "Search collection" }).click();
+  await expect(panel.getByText("Checking matched passages with the local model…")).toBeVisible();
+  await expect(panel.getByText(judgedLabels)).toHaveCount(0);
+
+  expect(await releaseJudgments(page)).toBe(1);
+  await expect(panel.getByText("Supports", { exact: true })).toBeVisible();
+  const { commands } = await workerLog(page);
+  expect(commands.map(({ kind, claim }) => claim ?? kind)).toEqual(["load", "wetlands carbon", "cancel", "soils carbon"]);
   expect(network.unexpected).toEqual([]);
 });
 

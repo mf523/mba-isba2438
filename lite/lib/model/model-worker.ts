@@ -1,7 +1,8 @@
 import { MLCEngine } from "@mlc-ai/web-llm";
 import { MODEL_BASE, MODEL_ID, MODEL_WASM } from "./assets.mjs";
 import { judgmentRequest, parseJudgment } from "./judgment";
-import type { ModelReply, ModelRequest } from "./worker-protocol";
+import { createRequestQueue } from "./request-queue";
+import type { ModelRequest } from "./worker-protocol";
 
 // WebLLM otherwise uses Cache.add() to fetch missing entries, bypassing fetch.
 // This dedicated worker only reads saved artifacts, even if a cache entry is evicted.
@@ -27,21 +28,19 @@ const engine = new MLCEngine({
   },
 });
 
-self.onmessage = async ({ data }: MessageEvent<ModelRequest>) => {
-  const { id } = data;
-  let reply: ModelReply;
-  try {
-    if (data.kind === "load") {
+const handle = createRequestQueue({
+  async run(job) {
+    if (job.kind === "load") {
       await engine.reload(MODEL_ID);
-      reply = { id, kind: "ready" };
-    } else {
-      const { choices } = await engine.chat.completions.create(judgmentRequest(data.claim, data.passage));
-      const choice = choices[0];
-      const judgment = parseJudgment(choice?.message.content, choice?.finish_reason ?? null, data.passage);
-      reply = { id, kind: "judgment", judgment };
+      return { id: job.id, kind: "ready" };
     }
-  } catch {
-    reply = { id, kind: "error" };
-  }
-  self.postMessage(reply);
-};
+    const { choices } = await engine.chat.completions.create(judgmentRequest(job.claim, job.passage));
+    const choice = choices[0];
+    const judgment = parseJudgment(choice?.message.content, choice?.finish_reason ?? null, job.passage);
+    return { id: job.id, kind: "judgment", judgment };
+  },
+  interrupt: () => void engine.interruptGenerate(),
+  reply: (reply) => self.postMessage(reply),
+});
+
+self.onmessage = ({ data }: MessageEvent<ModelRequest>) => handle(data);
