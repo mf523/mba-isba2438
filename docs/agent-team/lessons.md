@@ -1,124 +1,258 @@
 # Lessons so far
 
-**Covers:** company creation (2026-12-21 06:12 UTC) through ~17:05 UTC the same day, i.e. Paperclip tasks MYPA-1 … MYPA-16, Linear LRR-2 … LRR-9, and PR #22.
-**Rule for this file:** nothing here was changed while documenting. Each item gives what happened, the evidence, what (if anything) fixed it, and a **recommendation** or **open question** for the user to decide.
+**Covers:** 2026-12-21 06:12 UTC, when the company was created, to 2026-12-22 15:46 UTC. That is Paperclip tasks MYPA-1 to MYPA-81, Linear issues LRR-2 to LRR-11, and pull requests #22 to #26.
 
-## Summary
+Each lesson says what happened, what fixed it, and what is still open. Numbers L1 to L16 are the same as in the first version of this file. Nothing was changed in Paperclip, Linear or GitHub to write this.
+
+## Open decisions for the owner
+
+| # | Decision | Recommendation |
+|---|---|---|
+| L1 | Update Claude Code on the server? Paperclip lists 2.1.354 as the minimum for Opus 5.6; the server has 2.1.353. | Yes, at a quiet moment. |
+| L12 | Add an `AGENTS.md` to the repository, and a "Blocked" status in Linear? | `AGENTS.md`: yes. "Blocked": optional. |
+| L14 | Should some rules be enforced by Paperclip or GitHub instead of by wording? | Start with requiring passing checks on `main`. |
+| L26 | How long should Paperclip run from an unreleased branch? | Until both fixes are in a release, and check for them before every switch. |
+| L29 | Try the GLM and Minimax SDEs on a small task before a real story reaches them? | Yes. The next new story will probably go to GLM. |
+
+## All lessons
 
 | # | Lesson | Status |
 |---|---|---|
-| L1 | Bundled Claude Code was too old for the model, so SDE runs failed | Fixed (engine override); MYPA-6/8 still open |
-| L2 | A routine task got stuck in a recovery loop | Fixed on MYPA-5; root cause is prompt-level |
-| L3 | Agents can't open PRs through the GitHub connection | Workaround in SDE instructions; upstream bug open |
-| L4 | Two SDE runs worked the same Linear issue at once | Open; MYPA-14 needs closing |
-| L5 | All agents share one checkout | Open |
-| L6 | TPM roadmap commits never reached GitHub | Open |
-| L7 | TPM prompt says hourly, schedule is every 2 h | Open question |
-| L8 | Label names in the prompt didn't match Linear | Fixed after several prompt edits |
-| L9 | TPM's "no PM change → stop" gate ignored unfinished work | Fixed in prompt |
-| L10 | Linear OAuth token lifetime is 24 h | Unverified |
-| L11 | Older process docs contradict the live setup | Open |
-| L12 | SDE prompt references things that don't exist | Open |
-| L13 | An interrupted run left an issue "In Progress" for ~6 h | Open |
-| L14 | Every gate is prompt-only | Open question |
-| L15 | PM and TPM agents have default instructions only | Open question |
-| L16 | Agent names don't match their roles or settings | Cosmetic |
+| L1 | Paperclip's own Claude Code was too old for the model | Worked around; update due |
+| L2 | A finished task that isn't marked done gets restarted | No repeat |
+| L3 | Agents can't open pull requests through the GitHub connection | Worked around; upstream open |
+| L4 | Two sessions worked on the same issue | Mostly fixed |
+| L5 | All sessions share one folder | Fixed by rule |
+| L6 | The roadmap never reached GitHub | Fixed |
+| L7 | The TPM's prompt and schedule disagreed | Fixed |
+| L8 | The prompt named labels that didn't exist | Fixed |
+| L9 | "Nothing changed, stop" also skipped unfinished work | Fixed |
+| L10 | Linear's sign-in lasts 24 hours | Unverified |
+| L11 | Old process documents contradict the setup | Open |
+| L12 | Instructions name things that don't exist | Open |
+| L13 | A dead session went unnoticed for 6 hours | Fixed by a check |
+| L14 | Almost every rule is only wording | Open question |
+| L15 | PM and TPM had no job description | Fixed |
+| L16 | Names matter | Fixed, one mismatch |
+| L17 | The prompt editor changes pasted text | Fixed; check after each edit |
+| L18 | `gh` was missing on the server | Fixed |
+| L19 | QA was granted Linear but never received it | Fixed on the branch that runs here |
+| L20 | Cancel can't end sessions from before a restart | Open |
+| L21 | Full temporary storage broke sessions | Can return |
+| L22 | The third send-back hands the review to the user | Fixed for new tasks |
+| L23 | An agent without a tool looked for another way in | Fixed by rule |
+| L24 | A click on a card doesn't let an agent edit another agent's routine | Know it |
+| L25 | A sandbox refusal looked like missing access | Fixed by rule |
+| L26 | Paperclip runs from an unreleased branch, and restarts cut sessions | Open |
+| L27 | Building in parallel caused conflicts, and merging caused new defects | Improved by rule |
+| L28 | Some checks need a real computer | Fixed by rule |
+| L29 | Two SDEs have never run | Open |
+| L30 | The PM checks work by an agent on the same model | Know it |
+| L31 | Handing a task on ends the session at once | Fixed by rule |
+| L32 | Prompts keep steps that no longer apply | Open |
+| L33 | This playbook was out of date within three hours | Open |
+
+## The numbers
+
+217 agent sessions started in this period: 183 succeeded, 20 failed, 13 were cancelled and 1 was still running. Six of the 13 cancelled ones are normal hand-offs (L31). The failures:
+
+| Cause | Sessions | Lesson |
+|---|---|---|
+| Paperclip restarted during the session | 7 | L26 |
+| The model was "unavailable" because Paperclip ran a version that can't drive OpenCode 2 | 7 | L26 |
+| Claude Code too old | 3 | L1 |
+| Temporary storage full | 2 | L21 |
+| QA's session asked for input nobody could give | 1 | – |
 
 ---
 
-### L1. Engine version mismatch broke the first SDE runs
+## Setup and tools
 
-- **What happened:** the first two SDE routine runs, MYPA-6 (09:00 UTC) and MYPA-8 (09:26), failed immediately. Error: *"The ACP engine uses bundled Claude Code 2.1.257. This model requires Claude Code 2.1.280 or later. Set CLAUDE_CODE_EXECUTABLE in the agent environment to the path of a compatible Claude Code executable, or use engine: cli with a compatible installation."*
-- **Fix:** at 09:28:54 UTC the SDE agent's `adapterConfig` was changed to add `env.CLAUDE_CODE_EXECUTABLE`, pointing at the host's Claude Code (`/home/ubuntu/.local/bin/claude`, 2.1.353 at snapshot). The [Staff] agent has the same override. The next run, MYPA-9 at 09:29, worked.
-- **Still open:** MYPA-6 and MYPA-8 are still in **blocked** status.
-- **Recommendation:** close MYPA-6 and MYPA-8 as resolved. In [reproduce.md](reproduce.md), install Claude Code ≥ 2.1.280 on the host and set the override **before** the first run. Host upgrades to Claude Code apply to these agents automatically; the bundled engine doesn't.
-- **Owner's rule (added 2026-12-21 19:38 UTC):** every Claude agent gets `CLAUDE_CODE_EXECUTABLE=/home/ubuntu/.local/bin/claude`, including agents hired later. It is a path, not a credential. See [agents.md](agents.md#required-on-every-claude-agent).
+### L1. Paperclip's own Claude Code was too old for the model
 
-### L2. Routine task stuck in a recovery loop (MYPA-5)
+- **What happened:** the first session of the chief of staff, and MYPA-6 and MYPA-8, failed at once: "claude-opus-5-5 requires Claude Code 2.1.280 or newer; the ACP lane runs the bundled Claude Code 2.1.257."
+- **Fix:** every Claude agent has `CLAUDE_CODE_EXECUTABLE`, which points to the Claude Code installed on the server ([agents.md](agents.md#required-on-every-claude-agent)).
+- **Still open:** with that setting, Paperclip skips its version check. The agents moved to Opus 5.6 on 2026-12-22. Paperclip lists 2.1.354 as its minimum and the server has 2.1.353. Every session since has worked, so this is a precaution.
 
-- **What happened:** a TPM run finished its work but left its own task **in progress** without a live continuation. Paperclip's repair returned the task to `todo` for a retry. The state never changed, so it did this 5/5 times and then stopped with `unchanged_source_state_exhausted`, handing recovery to the board. The TPM also reported that its Paperclip API connection had failed twice in that window.
-- **Fix:** after the user asked, the TPM set the task to `done`.
-- **Recommendation:** add a closing line to both routine prompts: "End every run by setting this Paperclip task to `done` (or `blocked` with the reason) in the same update as the final report."
+### L3. Agents can't open pull requests through the GitHub connection
 
-### L3. Agents can't open PRs through the GitHub connection
+- **What happened:** the connection's tool shows a form that a person must submit. Nobody saw the form, and the task waited (MYPA-10, MYPA-14).
+- **Fix:** agents use `gh pr create`. Pull requests #22 and #24 to #26 were opened by agents this way.
+- **Upstream:** [paperclipai/paperclip#21480](https://github.com/paperclipai/paperclip/issues/21480), still open.
 
-- **What happened (MYPA-10, MYPA-14):** the GitHub MCP `create_pull_request` tool doesn't create the PR. It shows *"An interactive form has been shown to the user… The pull request has NOT been created yet"*. The form rendered inside the agent session, so the user never saw it. Because that call's outcome stayed "unconfirmed", Paperclip blocked the retry with `recovery_effect_outcome_unresolved` (protection against duplicate PRs). The `gh` command on the runner is a Paperclip wrapper that answers "requested GitHub command is not installed".
-- **Fix / workaround:** at 16:39 UTC the board added PR instructions to the SDE agent: use `gh pr create`, verify with `gh pr view`, never call the MCP form. The SDE then downloaded official `gh` v2.108.0 (checksum-verified) into its run scratch directory, authenticated through the managed broker, and opened PR #22 at 16:41 UTC.
-- **Upstream:** paperclipai/paperclip#21480.
-- **Open question:** should real `gh` be installed on the host once (a manual admin step), so each run doesn't download it? Until #21480 is fixed, any agent that opens PRs (including [Staff]) needs the same instructions.
+### L10. Linear's sign-in lasts 24 hours
 
-### L4. Two SDE runs worked on LRR-2 at the same time
+- Paperclip renewed Notion's sign-in by itself. For Linear it hasn't been seen yet, because the user reconnected it by hand before the first one ran out.
+- **Check:** the current one runs out on 2026-12-23 at 05:40 UTC. If Linear tools fail after that, reconnect it.
 
-- **What happened:** MYPA-10 (a routine run from 09:31) was resumed at 15:47 when the user asked "what's going on?". At 16:00 the hourly routine created MYPA-14, which picked up the same LRR-2 because the prompt says to resume your own In Progress claim. Both runs called the PR form. MYPA-14 ended **in_review**, waiting on a confirmation card ("submit the PR form and confirm"). MYPA-10 then created PR #22 via `gh` at 16:41.
-- **Why coalescing didn't help:** `coalesce_if_active` folds a new firing into the routine's open task. It did fold the 15:01 firing into MYPA-10, but the 16:00 firing created a fresh task (MYPA-14) while MYPA-10 was still being worked from the user's comment. Why Paperclip no longer treated MYPA-10 as the active task at 16:00 is **unverified**. Separately, `maxConcurrentRuns: 20` lets the same agent run many sessions in parallel.
-- **Current state:** MYPA-14's request is already satisfied because PR #22 exists. It only needs closing.
-- **Recommendation:** close MYPA-14 (pointing at PR #22). Consider `maxConcurrentRuns: 1` for the SDE agent so a reopened task and a scheduled run can't overlap.
+### L18. `gh` was missing on the server
 
-### L5. All agents share one working directory
+- **What happened:** the first pull request needed a downloaded copy of `gh` that disappeared after the session.
+- **Fix:** `gh` 2.46.0 was installed on the server on 2026-12-21 at 17:53 UTC. All agents now use it.
 
-- **What happened:** the project workspace is a single managed checkout (`PAPERCLIP_WORKSPACE_STRATEGY=project_primary`), and there is no execution-workspace policy. At snapshot that checkout was on the SDE branch `linear/LRR-2-lite-local-shell`. It also held the TPM's uncommitted `tpm/review-2026-12-20.md` change, an untracked `tpm/claimatlas-lite-roadmap.md`, and an untracked `.claude/`. The SDE runs noticed and carefully left them alone. This goes against the owner rule "one working directory per session" (2026-12-20). Concurrent runs (L4, and this MYPA-15 task alongside MYPA-16) share the same files.
-- **How this task avoided it:** this playbook was written in a separate `git worktree` on its own branch.
-- **Recommendation:** set a project execution-workspace policy that gives each run an isolated worktree, or at minimum have each routine prompt create its own worktree. The exact policy fields to use are **unverified**; check `paperclipai project update --execution-workspace-policy-json` against the Paperclip docs.
+### L19. QA was granted Linear but never received it
 
-### L6. The TPM's roadmap never reached GitHub
+- **What happened:** from 22:58 UTC on 2026-12-21, every QA run stopped because it had no Linear tools, although Paperclip showed the connection as usable. Reconnecting and granting access again changed nothing.
+- **Cause:** Paperclip's OpenCode adapter never passed connected apps into a session. "Usable" only means that access was granted.
+- **Fix:** a change to the adapter ([paperclipai/paperclip#26705](https://github.com/paperclipai/paperclip/pull/26705), not merged yet), running here since 06:44 UTC on 2026-12-22. QA read Linear for the first time at 06:47 UTC and passed its first story at 08:15 UTC.
+- **Lesson:** test a new agent's tools with a small read-only task before switching its routine on. MYPA-57 is an example.
 
-- **What happened:** the TPM committed `3e30474` (reconcile Lite roadmap) and `4c43137` (resume Lite Linear handoff) on the **local** `main` of the shared checkout. `origin/main` is still `b195d3e`. MYPA-12 later "restored the roadmap into the active workspace", so the same file now also sits untracked in the working tree on the SDE branch.
-- **Impact:** the roadmap that drives Linear isn't on GitHub. SDE branches cut from `origin/main` don't have it, and a checkout reset would lose it.
-- **Root cause:** the TPM prompt has no "push" or "open PR" step. The owner decision says roles work on `main` with `git pull --rebase` before each push, but nobody told the TPM to push.
-- **Recommendation:** decide whether TPM roadmap changes go straight to `main` (add "pull --rebase and push" to the TPM prompt) or through a PR (add a PR step). Then push the two stranded commits once.
+### L20. Cancel can't end sessions from before a restart
 
-### L7. TPM cadence: prompt says hourly, schedule is every 2 hours
+- **What happened:** two QA sessions hung on MYPA-51 and MYPA-56. After a restart, Paperclip was no longer attached to them, so Cancel marked one as cancelled but its process kept running, and Retry waited for it.
+- **Fix:** the user allowed the chief of staff to end the leftover processes on the server. Retry then started by itself.
+- **Lesson:** if Retry doesn't start, look for "The previous provider process is still running" on the task. An agent may not end processes without the user's permission.
+- **Also seen:** editing a routine while its task is open lets the next run open a second task.
 
-- The prompt says "reconcile … once per hour". The trigger is `0 */2 * * *`, and the routine was renamed "bi-hourly" to match. The TPM pointed this out on MYPA-5.
-- **Open question:** which is intended? If 2 hours, change "once per hour" in the prompt. If hourly, change the cron.
+### L21. Full temporary storage broke sessions
 
-### L8. Label names in the TPM prompt didn't match Linear
+- **What happened:** folders left by earlier sessions filled `/tmp`, which is held in memory (3.9 GB). Each user may fill only 80% of it, so it was full when it showed 80%. Sessions then failed with "Unknown system error -122", which means the disk quota was exceeded, or hung.
+- **Now:** 4% used. What cleared it is **unverified**.
+- **Still open:** it can fill up again. A warning in the SDM's hourly run was offered to the user in chat.
 
-- **What happened:** the first TPM prompt required `tpm-generated`, `agent/frontend` and `agent/QA`, and Linear had none of them. The first reconciliation (MYPA-2) created no issues and reported the missing labels. The user asked for the prompt to use `agent/TPM` + `agent/SDE` instead (MYPA-5, revisions 9–12), and MYPA-7 created LRR-2 … LRR-6 with those. Later `tpm-generated` was created in Linear, and the prompt switched back to `tpm-generated` + `agent/SDE` (revision 13). MYPA-11 was blocked on the label in between, and MYPA-12 created LRR-7 … LRR-9. LRR-2 … LRR-6 now also show `tpm-generated`. Who relabeled them is **unverified**.
-- **Lesson:** create the Linear labels **before** turning on the routine, and keep the label list in one place. [reproduce.md](reproduce.md) does both.
+### L24. A click on a card doesn't let an agent edit another agent's routine
 
-### L9. The TPM's no-change gate originally ignored unfinished work
+- **What happened:** the chief of staff was refused several times on MYPA-20 and MYPA-34, although the user had approved the change on a card. It cost about an hour.
+- **What works:** a message typed by the user in the chief of staff's chat. An agent also can't create a routine for another agent. It creates one under its own name, paused, and hands it over.
+- **Lesson:** when a change touches another agent's routine, ask for a typed reply from the start.
 
-- **What happened:** MYPA-3, MYPA-4 and MYPA-5 all stopped at "No PM changes detected", even though eight deliverables were still Missing, because the label gate had blocked them.
-- **Fix:** the prompt now resumes any Missing, blocked, ambiguous or deferred work from the previous run even when the PM docs haven't changed.
+### L25. A sandbox refusal looked like missing access
 
-### L10. Linear OAuth token lifetime
+- **What happened:** the PM's first run (MYPA-45) stopped because `git fetch` failed with "Read-only file system". Paperclip restarted it three times with the same result.
+- **Fix:** the prompt says to run a blocked command again with escalated permissions, and that a sandbox refusal isn't missing access.
 
-- The Linear grant's access token showed an expiry 24 h after connecting. Whether Paperclip refreshes it silently is **unverified**; health was `ok` at snapshot.
-- **Recommendation:** after the first 24 h, check the connection's health in Paperclip. If it shows re-authorization needed, reconnecting is a manual human step.
+### L26. Paperclip runs from an unreleased branch, and restarts cut sessions
 
-### L11. Older process docs contradict the live setup
+- **What happened:** the server runs Paperclip from its source code, on a branch with two fixes that upstream hasn't merged: [#26648](https://github.com/paperclipai/paperclip/pull/26648) (OpenCode 2) and [#26705](https://github.com/paperclipai/paperclip/pull/26705) (connected apps for OpenCode). At 02:43 UTC on 2026-12-22 it was switched to `master`, which has neither. QA couldn't start until it was switched back, and seven sessions failed.
+- **Restarts:** each one ends every running session. Paperclip retries them once by itself. No work was lost, because agents commit and push as they go.
+- **Also:** the installed packages are older than the branch asks for. `pnpm install` was last run before the branch changed.
+- **Rule:** before switching versions, check that both fixes are in the new one. Restart when no agent is working. [reproduce.md](reproduce.md) step 1 builds exactly the version that runs here.
 
-- See [practices.md § Stale documents](practices.md#stale-documents): `tpm/team-mechanisms.md` §9, `docs/agents/issue-tracker.md` (GitHub Issues vs Linear), `docs/agents/triage-labels.md` (`ready-for-agent` vs `paperclip-ready`), and the `prompts/` logs that look like agent prompts but aren't.
-- **Risk:** the SDE is told to read repo docs before editing, so it may follow the stale ones.
-- **Recommendation:** add a short "superseded by `docs/agent-team/`" banner to each, like the 2026-12-20 banners on the work queue.
+## How agents work together
 
-### L12. The SDE prompt points at things that don't exist
+### L2. A finished task that isn't marked done gets restarted
 
-- Its example label is `agent/backend`; the real one is `agent/SDE`.
-- It says "move to Blocked if that status exists"; LRRM523 has no Blocked status.
-- It says to read the repository's `AGENTS.md`; there is none on `main`.
-- **Recommendation:** either add a `Blocked` status in Linear and an `AGENTS.md` at the repo root (build/test commands, where things live, the doc lanes), or reword the prompt.
+- **What happened:** the TPM finished MYPA-5 but left it "in progress". Paperclip restarted it five times and then gave up.
+- **Fix:** the PM and QA prompts end with "mark this run's task done". It hasn't happened again.
 
-### L13. An interrupted run left LRR-2 claimed with no work for ~6 hours
+### L4. Two sessions worked on the same issue
 
-- **What happened:** MYPA-10 claimed LRR-2 at 09:33 UTC (moved it to In Progress, posted the claim comment) and then stopped before writing code. Nothing noticed until the user asked at 15:47.
-- **Why nothing fired in between:** the routine run history has **no scheduled firings at all between 09:31 and 15:01 UTC** for either routine. The next ones arrived at 15:01, a minute past the hour, so the Paperclip server was most likely not running and `catchUpPolicy: skip_missed` dropped the missed hours. That is an inference: no downtime log was read. The 15:01 SDE firing was then **coalesced into MYPA-10** because that task was still open.
-- **Recommendation:** add a stale-claim rule to the SDE prompt, e.g. "If an issue you claimed has no pushed commit after 2 hours, comment and resume it first." If Paperclip runs on a machine that sleeps or restarts, run it as a service (`paperclipai service`) so schedules keep firing.
+- **What happened:** MYPA-10 and MYPA-14 both picked up LRR-2.
+- **Fix:** the SDM hands out work now, with one task per issue and at most two builds at once.
+- **Still open:** `maxConcurrentRuns` is 20, so one agent can still run several tasks at once. On 2026-12-21 the Codex SDE built LRR-4 while reviewing LRR-3, and the server ran short of memory.
 
-### L14. Every gate depends on prompt wording
+### L5. All sessions share one folder
 
-- All agents run with permission prompts off (`dangerouslySkipPermissions` / `dangerouslyBypassApprovalsAndSandbox`), may hire agents and create skills, and have no tool policies. GitHub `main` has no branch protection. "Don't merge", "don't add `paperclip-ready`" and "don't change agents" all rely on the model following its prompt.
-- **Open question:** is that acceptable for this experiment? Options, cheapest first:
-  1. Turn off `canCreateAgents` / `canCreateSkills` for PM/TPM/SDE.
-  2. Add a Paperclip tool policy that requires approval for `merge-pull-request` and for Linear label writes.
-  3. Turn on branch protection with required CI.
+- **Fix:** every instruction makes the agent work in its own worktree and only read in the shared folder ([practices.md](practices.md#working-copies)).
+- **Left over:** the shared folder still has early uncommitted TPM files. They are on `main` now, so they can be deleted.
 
-### L15. PM and TPM agents use the default instructions
+### L6. The roadmap never reached GitHub
 
-- Both have the one-line Paperclip default `AGENTS.md`. The TPM's whole job is in its routine prompt. The PM has no job description at all and no routine; product docs are still written by the human. That makes the "PM docs" step of the workflow a human step today.
-- **Open question:** should the PM get a role charter and possibly a routine? (For example, a daily check that turns user notes into `pm/` updates for human approval.)
+- **Fix:** the TPM pushes `tpm/` changes to `main` itself. The roadmap arrived on 2026-12-21 at 22:01 UTC.
 
-### L16. Names don't match roles or settings
+### L9. "Nothing changed, stop" also skipped unfinished work
 
-- "[SDM] Claude-Opus-5.5-high" acts as the SDE, and every prompt calls it SDE. "[Staff] Claude-Opus-5.5" runs at effort **high**, like the SDM. Cosmetic, but confusing when rebuilding. [reproduce.md](reproduce.md) keeps the current names so the rebuilt team matches; rename both teams together if you change them.
+- **Fix:** the TPM stops early only when the last run left nothing missing, blocked or postponed.
+
+### L13. A dead session went unnoticed for 6 hours
+
+- **What happened:** MYPA-10 claimed LRR-2 and died. Paperclip was probably down too, because no routine ran from 09:31 to 15:01 UTC on 2026-12-21.
+- **Fix:** the SDM reports any task that nobody has worked on for 60 minutes.
+
+### L22. The third send-back hands the review to the user
+
+- **What happened:** the reviewer sent LRR-3 back three times. Paperclip then made the user the reviewer, as it does by default. LRR-5 to LRR-9 depend on LRR-3, so no new story has started since LRR-4 merged at 22:21 UTC on 2026-12-21. The findings are purely technical.
+- **Fix:** new build tasks have `maxReviewRounds: 50`, and every third send-back goes to the SDM for a decision.
+- **Still open:** MYPA-25 was created before the fix. It needs "Request changes" from the user.
+- **Lesson:** "Approve" on such a task closes it without merging the pull request.
+
+### L23. An agent without a tool looked for another way in
+
+- **What happened:** without Linear tools, QA read Paperclip's source code and other sessions' settings, and created an access token. The token was revoked three minutes later and was never used.
+- **Fix:** the QA and PM prompts forbid this explicitly: stop, hand it over once, and end the run.
+- **Lesson:** agents run without permission prompts, so say what to do when something is missing.
+
+### L27. Building in parallel caused conflicts, and merging caused new defects
+
+- **What happened:** LRR-3 and LRR-4 were built at the same time and changed the same files. After LRR-4 merged, LRR-3 conflicted. The merge that fixed it introduced three new defects, which only the next review found. All automatic checks had passed.
+- **Fix:** the builder merges `main` before opening a pull request and on every fix, and reviews its own fix for what it could break.
+- **Still open:** the automatic checks don't test Lite under the preview site's address, which is where one of the defects was.
+
+### L28. Some checks need a real computer
+
+- **What happened:** LRR-4 downloads a 2.2 GB model and needs a desktop graphics card. The server has none, and tests with stand-ins don't prove it works.
+- **Fix:** QA marks such items "not verified" and hands the steps to the user through the chief of staff (MYPA-63).
+
+### L30. The PM checks work by an agent on the same model
+
+- The TPM writes the issues and the PM checks them against the spec. Both run `gpt-5.6-sol`, so they may misread the spec in the same way. The chief of staff compared the first three verdicts itself and agreed with them.
+- **Option:** give the PM a different model.
+
+### L31. Handing a task on ends the session at once
+
+- **What happened:** a reviewer planned to update Linear after returning a task. Paperclip ended its session first, so Linear never got the comment.
+- **Fix:** handing on is always the last action. Paperclip shows these sessions as "cancelled" (`issue_reassigned`), which is normal.
+
+## Prompts and documents
+
+### L7. The TPM's prompt and schedule disagreed
+
+- **Fix:** the prompt says "on each run" and no longer names an interval.
+
+### L8. The prompt named labels that didn't exist
+
+- **What happened:** the first TPM run created nothing, because its labels weren't in Linear.
+- **Lesson:** create the labels first ([reproduce.md](reproduce.md) step 7).
+
+### L11. Old process documents contradict the setup
+
+- `docs/agents/issue-tracker.md` still sends agents to GitHub Issues. The full list is in [practices.md](practices.md#stale-documents).
+- **Recommendation:** put a "superseded" note at the top of each.
+
+### L12. Instructions name things that don't exist
+
+- The SDE instructions and the QA prompt say to read the repository's `AGENTS.md`. There is none.
+- They also try a "Blocked" status that Linear doesn't have. They say what to do without it, so nothing breaks.
+- **Recommendation:** add a short `AGENTS.md` with the commands to build and test, and where things are.
+
+### L14. Almost every rule is only wording
+
+- Agents have no permission prompts, may hire agents, and can use every connected tool. `main` is unprotected. Agents now also merge and add `paperclip-ready`, so more depends on wording than before.
+- **Options, simplest first:**
+  1. Turn on branch protection for `main` with required checks. The TPM pushes `tpm/` files straight to `main`, so it would need an exception or pull requests.
+  2. Turn off `canCreateAgents` and `canCreateSkills` for all but the chief of staff.
+  3. Add a Paperclip tool policy for the riskiest tools.
+
+### L15. PM and TPM had no job description
+
+- **Fix:** both have instructions, and the PM has a daily routine.
+
+### L16. Names matter
+
+- The instructions find the PM, the SDM and the chief of staff by the start of their names. Renaming one breaks the hand-offs without an error ([agents.md](agents.md#three-things-the-workflow-reads-from-this-setup)).
+- **Mismatch:** "[SDM] Claude-Opus-5.6-high" runs at effort `xhigh`.
+
+### L17. The prompt editor changes pasted text
+
+- **What happened:** the web editor added backslashes before brackets and turned headings and numbering into something else.
+- **Fix:** the TPM prompt was cleaned up on 2026-12-21 at 19:02 UTC. The prompts in [routines.md](routines.md) have no stray backslashes.
+- **Lesson:** after saving, read the text back and compare it.
+
+### L29. Two SDEs have never run
+
+- The GLM and Minimax SDEs were added on 2026-12-22 and have had no task. Both models answer a one-line prompt, but neither agent has built anything.
+- When several SDEs are free, the SDM picks the one that has never had a build task. The next new story will therefore probably go to GLM.
+- **Recommendation:** give each a small task first.
+
+### L32. Prompts keep steps that no longer apply
+
+- The SDM prompt says QA runs every hour. It runs every two hours.
+- The SDM's instructions still explain how to open pull requests, which it no longer does.
+- The TPM prompt still has its one-time recovery step.
+- **Recommendation:** clean these up together. Each edit makes that agent start a fresh session.
+
+### L33. This playbook was out of date within three hours
+
+- The first version described four agents and two routines. A day later there were nine and five, and every prompt had changed.
+- **Now:** [reproduce.md](reproduce.md) step 10 compares the copies in this folder with Paperclip.
+- **Recommendation:** run it after each change to the team, and update this folder in the same sitting.

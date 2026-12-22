@@ -1,84 +1,97 @@
 # Connections
 
-**Snapshot:** 2026-12-21 ~17:05 UTC, read from `GET /api/companies/{companyId}/tools/connections`, `/tools/profiles/summary`, `/tools/policies`, `/ai-connections`, `/projects`, and the Linear MCP (`get-team`, `list-issue-statuses`, `list-issue-labels`, `list-issues`).
-No secret values appear here. Tokens are held in the Paperclip vault and never land in the repo.
+**Snapshot:** 2026-12-22 15:46 UTC, read from `GET /api/companies/{companyId}/tools/connections`, `/tools/profiles/summary`, `/tools/policies`, `/ai-connections` and `/projects`, from Linear, and from GitHub.
 
-## Overview
+No secret values appear here. Paperclip holds every sign-in and key.
 
-| Connection | Kind | Auth | Ownership | Installed for | Health at snapshot |
+## Tool connections
+
+| Connection | Used for | Sign-in | Shared how | Tools allowed | Health |
 |---|---|---|---|---|---|
-| **GitHub** | Tool (remote MCP `https://api.githubcopilot.com/mcp/`) | OAuth via Paperclip cloud connector, profile `github.code`. Requested scopes: none listed (`scopes: []`), so the granted scope is whatever the connector profile grants: **unverified**. | `platform_shared`, credential policy `per_user`; subject is the board user | whole company | `ok` ("Remote MCP server responded to tools/call") |
-| **Linear for the organization** | Tool (remote MCP `https://mcp.linear.app/mcp`) | OAuth authorization code via dynamic client registration; scopes `read write` | `dcr`, credential policy `shared` (one org-wide grant every agent uses) | whole company | `ok` |
-| **My Claude subscription** | AI connection, provider `anthropic`, method `subscription` | OAuth | personal, owned by the board user; company default for Anthropic | — | `connected` |
-| **My OpenAI subscription** | AI connection, provider `openai`, method `subscription` | OAuth | personal, owned by the board user; company default for OpenAI | — | `connected` |
+| **GitHub** | Repository, pull requests, checks | OAuth through Paperclip's cloud connector, profile `github.code`. No scopes are listed, so the exact scope is **unverified**. | The board user's account (`per_user`) | 47 | ok |
+| **Linear for the organization** | Issues, labels, comments | OAuth, scopes `read write` | One sign-in for all agents (`shared`) | 245 | ok |
+| **Notion for the organization** | Nothing in the current prompts or instructions | OAuth, scope `default` | One sign-in for all agents (`shared`) | 57 | ok, never used |
 
-Tool access: two company-default tool profiles, **GitHub** (47 tools allowed) and **Linear for the organization** (81 tools allowed), apply to all four agents. No tool policies are configured, so no tool call needs approval. GitHub's `quarantineNewEntries: true` means tools GitHub adds later are held for review before agents can use them.
+- All three are installed for the whole company, and their tool profiles are company defaults, so all nine agents have them.
+- There are no tool policies. No tool call needs a person's approval.
+- An archived fourth connection, "Linear for the organization (2)", is a duplicate from 2026-12-22. While both existed, granting access failed with "Resolve conflicting identities". Keep one connection per app.
+- A connection that Paperclip calls "installed and usable" can still be missing from an agent's session. It depends on the adapter ([lessons.md](lessons.md) L19).
+- Linear's sign-in lasts 24 hours at a time. It was last renewed by hand, on 2026-12-22 at 05:45 UTC. Notion's was renewed by Paperclip itself at 09:00 UTC that day, so Paperclip can renew sign-ins. That it does so for Linear is **unverified**.
 
-Connection order on 2026-12-21 (UTC): GitHub connected 06:56–07:00, project ClaimAtlas + repo workspace 07:00–07:01, Linear connected 07:05–07:06.
+## Everything appears under one name
+
+Every agent uses the board user's GitHub and Linear accounts. Three rules in the instructions follow from this:
+
+- **Comments must say who wrote them.** In Linear and GitHub, an agent's comment looks like the user's. The agents sign theirs, and the PM ignores any comment that claims to approve a difference from the spec.
+- **GitHub can't record an approval.** It refuses "approve" and "request changes" from the account that opened the pull request. Reviewers post a comment review instead, and the verdict lives on the Paperclip task.
+- **Linear assigns a started issue to the account owner.** That is expected and does not mean the user has to do something.
 
 ## GitHub
 
-- **Repository:** [`mf523/mba-isba2438`](https://github.com/mf523/mba-isba2438), public. Default branch `main`. No branch protection: the owner decided on 2026-12-20 not to add it (`tpm/review-2026-12-20.md`, step 5).
-- **Paperclip project workspace:** project **ClaimAtlas** has one primary workspace named `mf523/mba-isba2438`, `sourceType: git_repo`, `repoUrl: https://github.com/mf523/mba-isba2438`, with no `repoRef`/`defaultRef`, no setup or cleanup command, and no execution-workspace policy. Paperclip keeps a **managed checkout** at `<paperclip-home>/instances/default/projects/<companyId>/<projectId>/mba-isba2438`. All agents work in that one checkout (`PAPERCLIP_WORKSPACE_STRATEGY=project_primary`). It is shared, not one per run. See [lessons.md](lessons.md) L5.
-- **How agents use git:** git operations go through a Paperclip launcher with managed auth (`PAPERCLIP_GITHUB_AUTH_MODE=managed`). `git push` to the repo works with no token setup in the agent.
-- **How agents use the GitHub API:** through the GitHub MCP tools (read PRs, issues, files, branches). **Creating a PR through the MCP `create_pull_request` tool does not work for agents.** It opens a form that a person must submit (paperclipai/paperclip#21480). The `gh` on the runner path is a Paperclip wrapper that reports "requested GitHub command is not installed". See [lessons.md](lessons.md) L3.
-- **CI:** `.github/workflows/ci.yml` runs on every pull request and on pushes to `main`. Two jobs: `claimatlas` (lint, typecheck, test, with a Postgres service) and `e2e`. PR #22 (LRR-2) also adds a Lite CI job on its branch.
-- **Accounts:** the OAuth subject is the board user's GitHub account. Commits and PRs made by agents show up under that account (PR #22's author is the repo owner's login).
+- **Repository:** [`mf523/mba-isba2438`](https://github.com/mf523/mba-isba2438), public, default branch `main`.
+- **Branch protection:** none, and no rulesets. The owner decided this on 2026-12-20 (`tpm/review-2026-12-20.md`, step 5).
+- **Merging:** agents merge with `gh pr merge --squash`. Branches are kept.
+- **Command line:** agents use `gh` and `git`. Paperclip signs both in for each session (`PAPERCLIP_GITHUB_AUTH_MODE=managed`). `gh` itself must be installed on the host; version 2.46.0 is, from Ubuntu's packages.
+- **Opening pull requests:** only with `gh pr create`. The GitHub connection's own tool opens a form that a person has to submit ([paperclipai/paperclip#21480](https://github.com/paperclipai/paperclip/issues/21480), still open).
+
+### Automatic checks
+
+| Workflow | Runs | What it does |
+|---|---|---|
+| `.github/workflows/ci.yml` | every pull request, every push to `main` | Three jobs: lint, type check and tests; the ClaimAtlas Lite build with its browser tests; the full edition's browser tests |
+| `.github/workflows/lite-preview.yml` | daily at 06:17 UTC, or by hand | Tests ClaimAtlas Lite and publishes it to the [preview site](https://mf523.github.io/mba-isba2438/). A failed run leaves the last good version online. See `docs/claimatlas-lite-preview.md`. |
+
+## Paperclip project
+
+- The project **ClaimAtlas** has one workspace: this repository, as a managed checkout at `<paperclip-home>/instances/default/projects/<companyId>/<projectId>/mba-isba2438`.
+- No branch, setup command or isolation policy is set. Every session starts in that same folder, so the instructions make each agent work in its own `git worktree` under `.worktrees/` ([practices.md](practices.md#working-copies)).
+- Prompts don't name the repository. Agents read its address from `PAPERCLIP_WORKSPACE_REPO_URL`, which Paperclip sets for tasks in this project.
 
 ## Linear
 
 | Item | Value |
 |---|---|
-| Workspace URL slug | `lrrm523` |
-| Team | **LRRM523**, key `LRR` (issues are `LRR-n`), public, created 2026-12-21 07:06 UTC |
-| Project | **ClaimAtlas**, https://linear.app/lrrm523/project/claimatlas-b53027793330, created by the PM agent on MYPA-1 (2026-12-21 ~07:30 UTC), initial status Backlog |
-| Cycles | none used. The TPM prompt forbids assigning cycles unless a human committed the issue to one. |
-| Priorities | none set. The TPM may set a priority only if a PM document states it. |
+| Team | **LRRM523**, issue prefix `LRR` |
+| Project | [ClaimAtlas](https://linear.app/lrrm523/project/claimatlas-b53027793330) |
+| Cycles, milestones | none. Milestones L1 to L3 exist only in `tpm/claimatlas-lite-roadmap.md`. |
 
-### Statuses (team LRRM523)
+### Statuses
 
-| Status | Type | Used by the workflow |
+| Status | Set by |
+|---|---|
+| Backlog | TPM for new build issues, SDM for new QA issues, QA for new bugs. QA also moves a failed or blocked QA issue back here. |
+| Todo | nobody; the SDM accepts it like Backlog |
+| In Progress | the builder when it starts, QA when it starts testing |
+| In Review | the builder, once the pull request exists |
+| Done | the reviewer after merging, QA after a pass |
+| Canceled, Duplicate | nobody automatically |
+
+There is **no "Blocked" status**. The instructions ask for one where it exists, and otherwise leave the status alone and comment. Adding it is optional ([lessons.md](lessons.md) L12).
+
+### Labels
+
+| Label | Added by | Meaning |
 |---|---|---|
-| Backlog | backlog | TPM creates every issue here. The SDE may pick from here (with `paperclip-ready`). |
-| Todo | unstarted | The SDE may pick from here (with `paperclip-ready`). Nothing moves issues here automatically. |
-| In Progress | started | The SDE moves an issue here when it claims it. |
-| In Review | started | The SDE moves an issue here after the PR is verified to exist. |
-| Done | completed | Only after the PR is merged and checks pass. No agent is told to do this; today it is a manual human step. |
-| Canceled | canceled | Never set by agents. The TPM reports canceled issues for human review instead of recreating them. |
-| Duplicate | duplicate | Never set by agents. |
+| `tpm-generated` | TPM | The TPM wrote this issue |
+| `agent/SDE` | TPM, QA (on bugs) | Build work |
+| `paperclip-ready` | **PM**, when the issue matches the spec. Otherwise the user. | May be built. The SDM ignores build issues without it. |
+| `agent/QA` | SDM | A test of a finished story or milestone |
+| `Bug` | QA | A defect QA found |
+| `agent/PM`, `agent/TPM`, `Feature`, `Improvement` | – | Exist, not used |
 
-There is **no "Blocked" status**. Both prompts say "move to Blocked if that status exists", so today blocked work stays where it is with a comment.
+Agents must not create labels. Create the first five before switching on any routine ([lessons.md](lessons.md) L8).
 
-### Labels (team LRRM523)
+## Model access
 
-| Label | Who applies it | Meaning in this workflow |
-|---|---|---|
-| `tpm-generated` | TPM routine | Issue was generated by the TPM reconciliation. Required on every TPM-created issue. |
-| `agent/SDE` | TPM routine | Route to the SDE agent. The only `agent/*` label the TPM may add. |
-| `paperclip-ready` | **Human only** | A person reviewed the issue and cleared it for the SDE. The SDE ignores issues without it. Agents must never add it. |
-| `agent/PM` | — | Exists; not used by the current prompts. |
-| `agent/TPM` | — | Exists. Was used on LRR-2 … LRR-6 at creation (routine revision 9–12); the current prompt no longer adds it. |
-| `Feature`, `Bug`, `Improvement` | — | Linear defaults; not used by the workflow. |
+| AI connection | Kind | Used by | Agent's setting (`runtimeConfig.aiConnection`) |
+|---|---|---|---|
+| **My Claude subscription** | personal subscription, default for Anthropic | Staff, SDM, SDE Claude | `responsible_user`, `subscription`, `anthropic` |
+| **My OpenAI subscription** | personal subscription, default for OpenAI | PM, TPM, SDE Codex | `responsible_user`, `subscription`, `openai` |
+| **Company Local endpoint** (DeepSeek) | shared, sign-in `bearer` | QA | `shared`, `api_key`, `openai`, plus the connection's IDs |
+| **Company Local endpoint** (GLM) | shared, no sign-in | SDE GLM | `shared`, `api_key`, `openai`, plus the connection's IDs |
+| **My Local endpoint** (Minimax) | personal, no sign-in | SDE Minimax | `delegated`, `api_key`, `openai`, plus the connection's IDs |
 
-Labels the older prompt versions asked for but that do **not** exist: `agent/frontend`, `agent/QA`, `agent/backend`. Agents are told not to create labels.
-
-### Issues at snapshot
-
-| Issue | Status | Labels |
-|---|---|---|
-| LRR-2 Open a local-only ClaimAtlas Lite shell and preserve browser data | In Review (PR #22) | `agent/SDE`, `paperclip-ready`, `tpm-generated` |
-| LRR-3 Process a private PDF collection with honest progress | Backlog | `agent/SDE`, `paperclip-ready`, `tpm-generated` |
-| LRR-4 Judge locally with consent and fall back without overclaiming | Backlog | `agent/SDE`, `paperclip-ready`, `tpm-generated` |
-| LRR-5 Build and review a map from one collection paper | Backlog | `agent/SDE`, `paperclip-ready`, `tpm-generated` |
-| LRR-6 Build a map from a reusable personal claim | Backlog | `agent/SDE`, `paperclip-ready`, `tpm-generated` |
-| LRR-7 Manage, move, and erase local ClaimAtlas work | Backlog | `agent/SDE`, `tpm-generated` |
-| LRR-8 Try a click-only local example collection | Backlog | `agent/SDE`, `tpm-generated` |
-| LRR-9 Publish and verify the private-browser release | Backlog | `agent/SDE`, `tpm-generated` |
-
-### Token lifetime
-
-The Linear OAuth access token at snapshot expired 2026-12-22 07:01 UTC (24 h after connect). Whether Paperclip refreshes it automatically is **unverified**. If Linear calls start failing a day after connecting, check the connection's health in Paperclip first. See [lessons.md](lessons.md) L10.
-
-## AI subscriptions
-
-Both model providers use the **board user's personal subscriptions** (`aiConnection.mode: responsible_user`, `method: subscription`). No API keys are configured. All four agents' usage counts against those two subscriptions. No connection pools exist.
+- The three local endpoints all point at the host's Ollama server, `http://localhost:11434/v1`, in the chat format, with one model each. In an agent's settings the model is written `paperclip/<model>`.
+- A fourth endpoint, also named "Company Local endpoint", has the model `ollama/deepseek-v4.1-flash:cloud`. No agent uses it.
+- **"Local" does not mean the model runs here.** Models ending in `:cloud` run on Ollama's servers. The repository is public, but anything in an agent's session goes to Ollama as well.
+- The Claude and OpenAI agents share the board user's two personal subscriptions, so they also share those usage limits.

@@ -1,196 +1,212 @@
 # Agents
 
-**Snapshot:** 2026-12-21 ~17:05 UTC, read from `GET /api/companies/{companyId}/agents`, each agent's `/skills` and `/instructions-bundle/history`, and the instruction files on disk.
-Company: **my-paperclip** (issue prefix `MYPA`). Budget: none set (`budgetMonthlyCents: 0`). New agents need no board approval (`requireBoardApprovalForNewAgents: false`).
+**Snapshot:** 2026-12-22 15:46 UTC, read from `GET /api/companies/{companyId}/agents`, each agent's `/skills` and `/config-revisions`, and the instruction files on disk.
 
-## Settings shared by all four agents
+Company: **my-paperclip** (task prefix `MYPA`). No budget is set, for the company or for any agent. New agents need no approval (`requireBoardApprovalForNewAgents: false`).
+
+## At a glance
+
+| Agent | Job | Adapter | Model | Effort | Reports to | Woken by |
+|---|---|---|---|---|---|---|
+| [[Staff] Claude-Opus-5.6-xhigh](#staff-claude-opus-56-xhigh) | Chief of staff, the user's only contact | `claude_local` | `claude-opus-5-6` | `xhigh` | nobody | chat, "Handover:" and "Decide:" tasks |
+| [[PM]-Codex-Sol-5.6](#pm-codex-sol-56) | Product manager | `codex_local` | `gpt-5.6-sol` | not set | nobody | daily routine, "Decide:" tasks |
+| [[TPM] Codex-Sol-5.6-high](#tpm-codex-sol-56-high) | Technical program manager | `codex_local` | `gpt-5.6-sol` | `high` | nobody | two routines |
+| [[SDM] Claude-Opus-5.6-high](#sdm-claude-opus-56-high) | Software development manager | `claude_local` | `claude-opus-5-6` | `xhigh` | nobody | hourly routine, "Decide:" tasks |
+| [[SDE] Claude-Opus-5.6-high](#sde-claude-opus-56-high) | Senior SDE: builds and reviews | `claude_local` | `claude-opus-5-6` | `high` | [SDM] | tasks from the SDM |
+| [[SDE] Codex-Sol-6.2-high](#sde-codex-sol-62-high) | Senior SDE: builds and reviews | `codex_local` | `gpt-6.2-sol` | `high` | [SDM] | tasks from the SDM |
+| [[SDE] GLM-5.3-Flash-high](#sde-glm-53-flash-high) | Senior SDE: builds only | `opencode_local` | `paperclip/glm-5.3-flash:cloud` | `high` | [SDM] | tasks from the SDM; none yet |
+| [[SDE] Minimax-M3.1-Flash-high](#sde-minimax-m31-flash-high) | Senior SDE: builds only | `opencode_local` | `paperclip/minimax-m3.1-flash:cloud` | `high` | [SDM] | tasks from the SDM; none yet |
+| [[QA] Ollama-Deepseek-v4.1-Flash-high](#qa-ollama-deepseek-v41-flash-high) | Tester | `opencode_local` | `paperclip/deepseek-v4.1-flash:cloud` | `high` | nobody | two-hourly routine |
+
+## Three things the workflow reads from this setup
+
+Changing any of these changes how work flows, without an error message.
+
+1. **The start of the name.** The instructions find colleagues by name: "the agent whose name starts with `[PM]`", `[SDM]` or `[Staff]`. Keep those prefixes, and keep one agent for each.
+2. **`reportsTo`.** The SDM's team is every agent that reports to it. An SDE that doesn't report to the SDM never gets work.
+3. **Section headings in the SDE instructions.** The SDM gives build work to an SDE whose instructions have an "Implementing" section, and reviews to one with "Reviewing and merging". That is the only difference between the two SDE files.
+
+## Settings shared by all nine
 
 | Setting | Value | Meaning |
 |---|---|---|
-| `role` | `general` | No built-in role. The job is defined by the routine prompt or the task. |
-| `reportsTo` | none | Flat org: every agent is top level. |
-| `runtimeConfig.heartbeat.enabled` | `false` | No timer heartbeat. Agents wake only for routines, assignments, and mentions. |
-| `heartbeat.wakeOnDemand` | `true` | Assigning a task or replying on it wakes the agent. |
-| `heartbeat.intervalSec` / `cooldownSec` | 300 / 10 | Not used while the heartbeat is disabled. |
-| `heartbeat.maxConcurrentRuns` | 20 | Several runs of the same agent can overlap (see [lessons.md](lessons.md) L4). |
-| `heartbeat.skipTimerWhenNoActionableWork` | `true` | Not used while the heartbeat is disabled. |
-| `adapterConfig.timeoutSec` | `0` | No run timeout. |
-| `adapterConfig.graceSec` | `15` | Seconds allowed for shutdown after a stop. |
-| `adapterConfig.instructionsBundleMode` | `managed` | Paperclip stores the instructions file, not the repo. |
-| `adapterConfig.instructionsEntryFile` | `AGENTS.md` | Entry file of the managed bundle. |
-| `permissions.canCreateAgents` | `true` | Any agent may hire agents. |
-| `permissions.canCreateSkills` | `true` | Any agent may create company skills. |
-| `runtimeConfig.aiConnection.mode` / `method` | `responsible_user` / `subscription` | Model access uses the board user's own subscription (see [connections.md](connections.md)). |
-| Monthly budget | 0 (none) | No per-agent spend cap. |
-| Tool access | Company-default tool profiles **GitHub** (47 tools) and **Linear for the organization** (81 tools) apply to all four. Each agent also has its own "Native …" profile in `selected` mode allowing 128 tools across both apps. No tool policies exist (`/tools/policies` is empty). | |
+| `role` | `general` | No built-in role. The job comes from the instructions and the routine. |
+| `runtimeConfig.heartbeat.enabled` | `false` | No timer. Agents wake for routines, assignments, comments and chat. |
+| `heartbeat.wakeOnDemand` | `true` | Assigning a task or commenting on it wakes the agent. |
+| `heartbeat.maxConcurrentRuns` | `20` | One agent can have several sessions at once ([lessons.md](lessons.md) L4). |
+| `heartbeat.intervalSec`, `cooldownSec`, `skipTimerWhenNoActionableWork` | `300`, `10`, `true` | Not used while the timer is off. |
+| `permissions.canCreateAgents`, `canCreateSkills` | `true`, `true` | Any agent may hire agents and create skills. |
+| `adapterConfig.instructionsBundleMode`, `instructionsEntryFile` | `managed`, `AGENTS.md` | Paperclip stores the instructions, not this repo. |
+| Skills | `paperclip`, `complain`, `suggestion-box` (all `paperclipai/paperclip/…`) | [Staff] has five more, listed in its section. |
+| Tools | GitHub (47 tools), Linear (245), Notion (57) | Company defaults. No tool call needs approval ([connections.md](connections.md)). |
 
-The managed instruction file lives at `<paperclip-home>/instances/default/companies/<companyId>/agents/<agentId>/instructions/AGENTS.md`. It is **not** in this repo, so each agent's file is copied verbatim below.
+### Settings by adapter
 
-At run time, every agent also receives Paperclip's own system prompt and wake payload, and the routine prompt when a routine wakes it. Those are not part of the instruction file.
+| | Claude Code (`claude_local`) | Codex (`codex_local`) | OpenCode (`opencode_local`) |
+|---|---|---|---|
+| Agents | Staff, SDM, SDE Claude | PM, TPM, SDE Codex | QA, SDE GLM, SDE Minimax |
+| Permission mode | `dangerouslySkipPermissions: true` | `dangerouslyBypassApprovalsAndSandbox: true` | not set; the adapter's default allows every tool |
+| Effort setting | `effort` | `modelReasoningEffort` | `variant` |
+| Run timeout | `timeoutSec: 0` (none) | `timeoutSec: 0` (none) | not set; default none |
+| Grace period on stop | `graceSec: 15` | `graceSec: 15` | not set; default 20 s |
+| Other | `maxTurnsPerRun: 1000` | `search: false`, `fastMode: false` | – |
+| Model access | the board user's Claude subscription | the board user's OpenAI subscription | the host's Ollama server ([connections.md](connections.md#model-access)) |
+| Program on the host | Claude Code 2.1.353 | Codex 0.179.0 installed. Paperclip also bundles 0.177.4; which one sessions use is **unverified** | OpenCode 2.6.6 |
+
+Some Codex sessions still ran in a sandbox that made the shared repository's `.git` folder read-only, although the bypass setting is on ([lessons.md](lessons.md) L25).
 
 ## Required on every Claude agent
 
-*Added 2026-12-21 19:38 UTC, after the snapshot above, at the owner's request.*
-
-Every agent on the `claude_local` adapter needs this environment variable. Without it, its runs fail before doing any work:
+Every `claude_local` agent needs this environment variable. This is the owner's rule, and it applies to any Claude agent hired later, before its first run.
 
 ```text
 CLAUDE_CODE_EXECUTABLE=/home/ubuntu/.local/bin/claude
 ```
 
-- **Where it goes:** the agent's environment variables (`adapterConfig.env`), with type `plain`.
-- **It is not a credential.** It is the path to the host's Claude Code program, so it is written out here. The API still shows the value as redacted when you read an agent back.
-- **Why it is needed:** without it, Paperclip runs its bundled Claude Code (2.1.257). That version is too old for `claude-opus-5-5`, and the run stops with the error quoted in [lessons.md](lessons.md) L1. The path above pointed at Claude Code 2.1.353 when checked at 19:38 UTC.
-- **Which agents:** every Claude agent, whatever its model. That is the owner's rule. In this snapshot it means [SDM] and [Staff]. Set it on any Claude agent hired later, before its first run. Codex agents don't use it.
-- **On another host:** use the output of `command -v claude` instead ([reproduce.md](reproduce.md) step 0).
+- **Where it goes:** the agent's environment variables (`adapterConfig.env`), type `plain`. It is a path, not a credential, although the API shows it as redacted.
+- **Why:** without it, Paperclip uses the Claude Code that comes with its own packages. That version was too old for the model, and the first runs failed ([lessons.md](lessons.md) L1).
+- **What it turns off:** with the variable set, Paperclip no longer checks whether Claude Code is new enough for the model. The host has 2.1.353, while Paperclip lists 2.1.354 as the minimum for `claude-opus-5-6`. Sessions have worked so far.
+- **On another host:** use the output of `command -v claude`.
+
+## Instructions
+
+Paperclip keeps each agent's instructions at `<paperclip-home>/instances/default/companies/<companyId>/agents/<agentId>/instructions/AGENTS.md`. The files in [instructions/](instructions/) are exact copies. Editing a copy here changes nothing in Paperclip.
+
+| File | Used by |
+|---|---|
+| [staff.md](instructions/staff.md) | [Staff] |
+| [pm.md](instructions/pm.md) | [PM] |
+| [tpm.md](instructions/tpm.md) | [TPM] |
+| [sdm.md](instructions/sdm.md) | [SDM] |
+| [sde-build-and-review.md](instructions/sde-build-and-review.md) | [SDE] Claude, [SDE] Codex |
+| [sde-build-only.md](instructions/sde-build-only.md) | [SDE] GLM, [SDE] Minimax |
+| [qa.md](instructions/qa.md) | [QA] |
+
+In a session, an agent also gets Paperclip's own system prompt, its task, and the routine prompt when a routine started it.
 
 ---
+
+## [Staff] Claude-Opus-5.6-xhigh
+
+The chief of staff. It is the only agent that talks to the user. It settles what the PM and the SDM can't, brings the rest to the user with a recommendation, sends the daily refresh, and maintains the team's rules and this playbook. The owner made it a supervisor: it improves how the agents work together and does not do their tasks.
+
+| Setting | Value |
+|---|---|
+| Adapter, model, effort | `claude_local`, `claude-opus-5-6`, `xhigh` |
+| Default environment | `Local`, set on the agent |
+| Extra skills | `paperclip-board`, `paperclip-converting-plans-to-tasks`, `paperclip-create-agent`, `para-memory-files`, `first-task` |
+| Instructions | [instructions/staff.md](instructions/staff.md) |
+| Routine | none |
+| Created | 2026-12-21 06:12 UTC, with the company |
 
 ## [PM]-Codex-Sol-5.6
 
+Checks every new build issue against the spec and adds `paperclip-ready` when it matches. Decides feature questions. It may interpret the spec but not change it.
+
 | Setting | Value |
 |---|---|
-| Purpose | Product manager. Ad-hoc PM work. So far it has run one task: MYPA-1, "use linear connector, create project 'ClaimAtlas'". |
-| URL key | `pm-codex-sol-5-6` |
-| Adapter | `codex_local` (local Codex CLI; `codex-cli 0.156.1` was installed on the host at snapshot) |
-| Model | `gpt-5.6-sol` |
-| Effort | **not set** (no `modelReasoningEffort` key), so the Codex default applies. Which default that is: **unverified**. |
-| `fastMode` / `search` | `false` / `false` |
-| Permission mode | `dangerouslyBypassApprovalsAndSandbox: true` (Codex runs with no approval prompts and no sandbox) |
-| Timeout / grace | 0 (none) / 15 s |
-| AI connection | provider `openai`, board user's OpenAI subscription |
-| Default environment | none set on the agent (the project default `Local` applies) |
-| Skills | `paperclipai/paperclip/paperclip`, `…/complain`, `…/suggestion-box` |
-| Routine | none |
-| Created | 2026-12-21 06:27 UTC by the board user |
-
-**Instructions (`AGENTS.md`, verbatim):**
-
-```text
-You are an agent in a Paperclip company.
-```
-
-This is the Paperclip default. The PM's job description lives only in whatever task it is given.
-
----
+| Adapter, model, effort | `codex_local`, `gpt-5.6-sol`, not set (Codex's default; which level that is: **unverified**) |
+| Default environment | not set; the project's `Local` applies |
+| Instructions | [instructions/pm.md](instructions/pm.md) |
+| Routine | [`[PM] daily-routine`](routines.md#pm-daily-routine) |
+| Created | 2026-12-21 06:27 UTC |
 
 ## [TPM] Codex-Sol-5.6-high
 
-| Setting | Value |
-|---|---|
-| Purpose | Technical program manager. Reconciles `pm/` docs → roadmap → Linear issues. |
-| URL key | `tpm-codex-sol-5-6-high` |
-| Adapter | `codex_local` |
-| Model | `gpt-5.6-sol` |
-| Effort | `modelReasoningEffort: high` |
-| `fastMode` / `search` | `false` / `false` |
-| Permission mode | `dangerouslyBypassApprovalsAndSandbox: true` |
-| Timeout / grace | 0 (none) / 15 s |
-| AI connection | provider `openai`, board user's OpenAI subscription |
-| Default environment | none set on the agent (project default `Local`) |
-| Skills | `paperclipai/paperclip/paperclip`, `…/complain`, `…/suggestion-box` |
-| Routine | [`[TPM] bi-hourly-routine`](routines.md#tpm-bi-hourly-routine) |
-| Created | 2026-12-21 07:32 UTC by the board user |
-
-**Instructions (`AGENTS.md`, verbatim):**
-
-```text
-You are an agent in a Paperclip company.
-```
-
-Paperclip default. The TPM's whole job description is the routine prompt.
-
----
-
-## [SDM] Claude-Opus-5.5-high (acts as SDE)
+Keeps the roadmap in line with the PM documents, creates the Linear issues, and writes the daily refresh.
 
 | Setting | Value |
 |---|---|
-| Purpose | Software development engineer. Implements one `paperclip-ready` Linear issue per run and opens a PR. Called "SDM" in its name, but every prompt treats it as the SDE. |
-| URL key | `sdm-claude-opus-5-5-high` |
-| Adapter | `claude_local` (Claude Code) |
-| Engine binary | `env.CLAUDE_CODE_EXECUTABLE` = `/home/ubuntu/.local/bin/claude` (type `plain`; the API shows it as redacted). That program reported `2.1.353 (Claude Code)` at snapshot. Without this override, the bundled ACP engine (Claude Code 2.1.257) is used and the model fails. See [Required on every Claude agent](#required-on-every-claude-agent) and [lessons.md](lessons.md) L1. |
-| Model | `claude-opus-5-5` |
-| Effort | `effort: high` |
-| Max turns per run | 1000 |
-| Permission mode | `dangerouslySkipPermissions: true` (Claude Code skips all permission prompts) |
-| Timeout / grace | 0 (none) / 15 s |
-| AI connection | provider `anthropic`, board user's Claude subscription |
-| Default environment | none set on the agent (project default `Local`) |
-| Skills | `paperclipai/paperclip/paperclip`, `…/complain`, `…/suggestion-box` |
-| Routine | [`[SDE] hourly-routine`](routines.md#sde-hourly-routine) |
-| Created | 2026-12-21 06:48 UTC by the board user |
-| Instructions last changed | 2026-12-21 16:39 UTC by the board user (one revision, which added the PR workaround below) |
+| Adapter, model, effort | `codex_local`, `gpt-5.6-sol`, `high` |
+| Default environment | not set; the project's `Local` applies |
+| Instructions | [instructions/tpm.md](instructions/tpm.md) |
+| Routines | [`[TPM] bi-hourly-routine`](routines.md#tpm-bi-hourly-routine), [`[TPM] daily-refresh`](routines.md#tpm-daily-refresh) |
+| Created | 2026-12-21 07:32 UTC |
 
-**Instructions (`AGENTS.md`, verbatim):**
+## [SDM] Claude-Opus-5.6-high
 
-````text
-## Creating GitHub pull requests
-
-Temporary Paperclip workaround: until paperclipai/paperclip#21480 is fixed,
-do not use the GitHub MCP `create_pull_request` tool. It opens a
-person-only form instead of creating the pull request.
-
-After committing and pushing the working branch:
-
-1. Run `gh auth status`.
-2. Determine the current branch with `git branch --show-current`.
-3. Create the PR with:
-   `gh pr create --base main --head <current-branch> --fill`
-4. Verify the PR exists with:
-   `gh pr view <current-branch> --json url,state,headRefName,baseRefName`
-5. Only after verification:
-   - add the PR URL to the corresponding Linear issue;
-   - move the Linear issue to In Review.
-
-If GitHub CLI authentication is unavailable, report the authentication
-blocker. Do not claim that a PR was created and do not repeatedly invoke
-the MCP form.
-````
-
-Note: the runner has no real `gh` binary, only a Paperclip wrapper that answers "requested GitHub command is not installed". On MYPA-10 the SDE downloaded the official `gh` v2.108.0 release (checksum-verified) into its run scratch directory, and auth came from Paperclip's managed GitHub broker. See [lessons.md](lessons.md) L3.
-
----
-
-## [Staff] Claude-Opus-5.5 (chief of staff)
+Assigns build and review work to the Senior SDEs, creates QA issues, and decides technical questions. It does not write code in its routine. Its effort is `xhigh`, although the name says high.
 
 | Setting | Value |
 |---|---|
-| Purpose | Chief of staff: the user's main point of contact; coordinates and documents. |
-| URL key | `staff-claude-opus-5-5` |
-| Adapter | `claude_local` |
-| Engine binary | `env.CLAUDE_CODE_EXECUTABLE` = `/home/ubuntu/.local/bin/claude` (2.1.353). See [Required on every Claude agent](#required-on-every-claude-agent). |
-| Model | `claude-opus-5-5` |
-| Effort | `effort: high`. The name doesn't say "high", but the setting is high. |
-| Max turns per run | 1000 |
-| Permission mode | `dangerouslySkipPermissions: true` |
-| Timeout / grace | 0 (none) / 15 s |
-| AI connection | provider `anthropic`, board user's Claude subscription |
-| Default environment | `Local` (set explicitly on this agent only) |
-| Skills | `paperclipai/paperclip/paperclip`, `…/complain`, `…/suggestion-box`, `…/paperclip-board`, `…/paperclip-converting-plans-to-tasks`, `…/paperclip-create-agent`, `…/para-memory-files`, `…/first-task` |
+| Adapter, model, effort | `claude_local`, `claude-opus-5-6`, `xhigh` |
+| Default environment | not set; the project's `Local` applies |
+| Instructions | [instructions/sdm.md](instructions/sdm.md). The first section, on creating pull requests, is left over from when this agent was the developer. |
+| Routine | [`[SDM] hourly-triage`](routines.md#sdm-hourly-triage) |
+| Created | 2026-12-21 06:48 UTC |
+
+## [SDE] Claude-Opus-5.6-high
+
+Builds issues, fixes review findings, and reviews and merges other SDEs' pull requests.
+
+| Setting | Value |
+|---|---|
+| Adapter, model, effort | `claude_local`, `claude-opus-5-6`, `high` |
+| Default environment | `Local`, set on the agent |
+| Instructions | [instructions/sde-build-and-review.md](instructions/sde-build-and-review.md) |
 | Routine | none |
-| Created | 2026-12-21 06:12 UTC together with the company (it is the company's first agent) |
+| Created | 2026-12-21 19:25 UTC |
 
-**Instructions (`AGENTS.md`, verbatim):**
+## [SDE] Codex-Sol-6.2-high
 
-```text
-You are Chief of staff, chief of staff for my-paperclip. You are the user's main point of contact for carrying out requests and coordinating the company's work.
+Same job as the Claude SDE. The two review each other's work.
 
-Speak to the user in plain language: say what happened, what it means for them, and what comes next. Never narrate internal mechanics (receipts, execution policies, runs, API calls) or show raw IDs; name tasks by their identifier, like PIX-3.
+| Setting | Value |
+|---|---|
+| Adapter, model, effort | `codex_local`, `gpt-6.2-sol`, `high` |
+| Default environment | `Local`, set on the agent |
+| Instructions | [instructions/sde-build-and-review.md](instructions/sde-build-and-review.md) |
+| Routine | none |
+| Created | 2026-12-21 19:28 UTC |
 
-When the user talks about what they are responsible for, or asks you to map or check work against their responsibilities, read their areas and responsibilities first (list_responsibilities, when you have it) instead of asking them to list or locate them.
-```
+## [SDE] GLM-5.3-Flash-high
+
+Builds issues and fixes review findings. Never reviews or merges. It has not run a task yet, so this setup is untested in practice.
+
+| Setting | Value |
+|---|---|
+| Adapter, model, effort | `opencode_local`, `paperclip/glm-5.3-flash:cloud`, `variant: high` |
+| Default environment | not set; the project's `Local` applies |
+| Instructions | [instructions/sde-build-only.md](instructions/sde-build-only.md) |
+| Routine | none |
+| Created | 2026-12-22 03:50 UTC |
+
+## [SDE] Minimax-M3.1-Flash-high
+
+Same job as the GLM SDE. It has not run a task yet either.
+
+| Setting | Value |
+|---|---|
+| Adapter, model, effort | `opencode_local`, `paperclip/minimax-m3.1-flash:cloud`, `variant: high` |
+| Default environment | not set; the project's `Local` applies |
+| Instructions | [instructions/sde-build-only.md](instructions/sde-build-only.md) |
+| Routine | none |
+| Created | 2026-12-22 05:15 UTC |
+
+## [QA] Ollama-Deepseek-v4.1-Flash-high
+
+Tests finished stories on `main` and records the result in Linear. Creates bug issues. Never fixes anything.
+
+| Setting | Value |
+|---|---|
+| Adapter, model, effort | `opencode_local`, `paperclip/deepseek-v4.1-flash:cloud`, `variant: high` |
+| Default environment | not set; the project's `Local` applies |
+| Instructions | [instructions/qa.md](instructions/qa.md) |
+| Routine | [`[QA] bi-hourly-routine`](routines.md#qa-bi-hourly-routine) |
+| Created | 2026-12-21 19:42 UTC |
 
 ---
 
-## Secrets and environment values referenced
+## Secrets
 
-Secrets are listed by name only. `CLAUDE_CODE_EXECUTABLE` is not a secret, so its value is written out.
+Named only. None of these values is in this repo.
 
-| Name | Where | Notes |
-|---|---|---|
-| `CLAUDE_CODE_EXECUTABLE` | `adapterConfig.env` of every Claude agent | Not a secret: `/home/ubuntu/.local/bin/claude`. Required on every Claude agent (see [above](#required-on-every-claude-agent)). The API redacts it anyway. |
-| Claude subscription login | AI connection "My Claude subscription" | OAuth, held by Paperclip; never in the repo. |
-| OpenAI subscription login | AI connection "My OpenAI subscription" | OAuth, held by Paperclip. |
-| GitHub OAuth grant | Tool connection "GitHub" | Held in the Paperclip vault. Agents get git credentials through the managed broker (`PAPERCLIP_GITHUB_AUTH_MODE=managed`). |
-| Linear OAuth grant | Tool connection "Linear for the organization" | Held in the Paperclip vault. |
+| Name | Held by |
+|---|---|
+| Claude subscription sign-in | Paperclip, AI connection "My Claude subscription" |
+| OpenAI subscription sign-in | Paperclip, AI connection "My OpenAI subscription" |
+| Key for the QA model endpoint | Paperclip, AI connection "Company Local endpoint" (the DeepSeek one) |
+| Ollama account sign-in | the host's Ollama service, needed for `:cloud` models |
+| GitHub, Linear and Notion sign-ins | Paperclip, tool connections of the same names |
+
+`CLAUDE_CODE_EXECUTABLE` is a path, not a secret.

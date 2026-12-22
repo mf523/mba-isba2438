@@ -1,87 +1,119 @@
 # Working practices
 
-**Snapshot:** 2026-12-21. Sources: the two routine prompts ([routines.md](routines.md)), the SDE agent's instructions ([agents.md](agents.md)), the owner decision recorded in `tpm/review-2026-12-20.md` step 5, and how runs MYPA-2 … MYPA-16 actually behaved.
+**Snapshot:** 2026-12-22 15:46 UTC. Sources: the [instructions](instructions/), the [routine prompts](routines.md), the owner's decisions, and what the runs actually did.
 
-These are the rules the agents are told to follow today. Where actual behavior differed, it is noted here and explained in [lessons.md](lessons.md).
+Almost every rule here is enforced only by the wording of a prompt. See [what is not enforced](#what-is-not-enforced).
 
-## 1. Source-of-truth order
+## Who decides
 
-From the TPM prompt (SOURCE-OF-TRUTH RULES), applied by every agent:
+The owner set this on 2026-12-22.
 
-1. **PM documents** (`pm/`, today mainly `pm/lite-prd.md`) define scope and intent. Confirmed requirements and product decisions win.
-2. **Roadmap** (`tpm/`, today `tpm/claimatlas-lite-roadmap.md`) defines planned outcomes, milestones, dependencies, and incremental deliverables.
-3. **Linear** (team LRRM523, project ClaimAtlas) holds execution work.
-4. **Repository code and merged PRs** are the strongest evidence that something is already built.
-
-Corollaries:
-
-- Agents don't infer requirements the PM docs don't support.
-- A missing Linear issue doesn't prove the work is unbuilt. The TPM checks the code and PRs too.
-- On conflict or ambiguity, the TPM records it and stops that part until a human decides.
-
-For engineering decisions inside the code, `docs/agents/domain.md` says: the code and the scope note at the top of `TDD.md` win over older TDD decisions (D1–D10).
-
-## 2. Who writes where
-
-| Area | Writer | Notes |
+| Question | Goes to | If they can't decide |
 |---|---|---|
-| `pm/`, `PRD.md` | Human (with agent help in chat) or the PM agent on an assigned task | The TPM must not edit PM docs. |
-| `tpm/` | TPM agent | Roadmap edits are limited to sections affected by PM changes. Human notes are preserved. Nothing is silently deleted; superseded work is marked "proposed for removal". |
-| Application code, tests, CI | SDE agent | Only the scope of one Linear issue per run. No unrelated refactors or dependency upgrades. |
-| `docs/agent-team/` | Chief of staff | This playbook. |
-| Linear issues: create | TPM agent | At most 5 per run, always in Backlog, deduplicated by a stable `TPM-SOURCE:` marker. |
-| Linear issues: claim, comment, In Progress → In Review | SDE agent | The SDE keeps the existing human assignee and never changes priority, project, cycle, milestone, or labels. |
-| Linear `paperclip-ready` label | **Human only** | |
-| Linear → Done, PR merge | **Human only** | |
+| What the product should do; an unclear acceptance criterion | PM | SDM, then chief of staff |
+| How to build, fix, test or review it; stuck checks; tools | SDM | PM, then chief of staff |
+| Anything the PM and the SDM can't settle | chief of staff | the user |
+| Access, a credential, a check on a real computer, or something the user should know | chief of staff | the user |
 
-## 3. Branching and pull requests
+**Only the chief of staff brings issues to the user**, already worked through and with a recommendation. No other agent messages the user, puts a card on a task for them, or assigns them a task. There are two exceptions: an agent answers when the user writes in its own chat, and Paperclip's own approval prompts go straight to the user.
 
-- **Owner decision 2026-12-20** (`tpm/review-2026-12-20.md`, step 5): every role works on `main`, with **no branch protection**. Rules: one working directory per session; `git pull --rebase origin main` right before each push; stage named paths only; one writer per folder (`tpm/`, `pm/`, `pe/`, code = SE). **The SE loop opens PRs by instruction.** Switch to protected `main` + PR auto-merge on green CI only if the SE loop pushes broken code to `main`.
-- **SDE:** one branch per Linear issue, named `linear/<ISSUE-ID>-<short-description>` (e.g. `linear/LRR-2-lite-local-shell`). It opens a PR against `main` with the title `<ISSUE-ID> <Concise outcome>` and a body with these sections: Summary · Linear issue · Acceptance criteria · Validation · Risks · Follow-up. It **never merges**. It must not open a ready-for-review PR when checks fail, and must not weaken or skip tests to pass.
-- **SDE PR mechanics:** create the PR with `gh pr create --base main --head <branch> --fill`, verify it with `gh pr view`, and only then link it in Linear and move the issue to In Review. Don't use the GitHub MCP `create_pull_request` tool (it opens a form only a person can submit).
-- **TPM:** commits roadmap changes in the shared checkout. Neither the TPM prompt nor the owner decision says whether the TPM pushes or opens a PR, and in practice its commits stayed local (see [lessons.md](lessons.md) L6).
-- **Chief of staff / ad-hoc work:** deliverables meant for review go on their own branch and PR (e.g. this playbook, branch `docs/MYPA-15-agent-team-playbook`).
+**Only the user can** change or go against the spec, accept an issue that differs from it, change a rule they made, spend money, give access, change or restart Paperclip, and merge a pull request outside the SDM's flow.
 
-## 4. Review gates and human approvals
+### How a question travels
 
-| Gate | Who | Where it is enforced |
-|---|---|---|
-| PM scope decisions, conflict resolution | Human | TPM prompt: on ambiguity, stop and report |
-| Clearing a generated issue for implementation (`paperclip-ready`) | Human | TPM prompt forbids agents adding it; SDE prompt requires it |
-| Creating missing Linear labels | Human (Linear admin) | Both prompts: "do not create labels automatically" |
-| Committing an issue to a cycle, setting priority not stated in PM docs | Human | TPM prompt |
-| Reviewing and merging a PR | Human | SDE prompt "Do not merge"; no branch protection, so this is by instruction only |
-| Moving a Linear issue to Done | Human (after merge + green checks) | SDE prompt |
-| Changing agents, routines, connections | Human (board) | Not enforced in Paperclip: every agent has `canCreateAgents` and no tool policies are set. By convention only. |
-| Hiring new agents | — | `requireBoardApprovalForNewAgents: false`: no approval required |
-| Tool calls (GitHub / Linear writes) | — | No tool policies: no per-call approvals |
+1. The agent creates a Paperclip task: `[LRR-n] Decide: <question>` for the PM or the SDM, or `[ROADMAP] Decide: …` from the TPM.
+2. A build or review task waits for it as blocked. A routine run doesn't wait: it finishes the rest of its work.
+3. The PM or the SDM answers in the same session: "Decision", "Why", and what the builder and the reviewer do. A decision about a feature is also posted on the Linear issue, starting with "PM decision:".
+4. If they can't, they reassign the task to the other one, once, and then to the chief of staff. Being unsure is not a reason to pass it on: they choose the safest option that is easy to change.
+5. When the decision task is done, Paperclip wakes the waiting task.
 
-**Paperclip-side approvals:** none are configured. No execution policies (review/approval stages) are set on routine tasks, no tool policies, no board approval for hires. Every gate above is enforced by prompt wording, not by Paperclip. To make a gate binding, see the recommendations in [lessons.md](lessons.md).
+Everything else for the user goes in a task titled `Handover: …`, assigned to the chief of staff. Agents look for an earlier one on the same matter first.
 
-## 5. Run discipline
+As of the snapshot, no "Decide:" task has been created. The path is written down but hasn't been used.
 
-- **One issue per SDE run.** It picks by Linear priority > due date > current cycle > earliest milestone > documented impact > oldest. It re-checks for an existing claim or PR immediately before claiming and stops if one exists. It resumes its own In Progress issue before picking a new one.
-- **Claim comment:** "Claimed by the Paperclip SDE agent at [timestamp]. Beginning implementation in [repository]."
-- **No-op runs are normal.** The TPM reports "No PM changes detected" when nothing changed and nothing is pending. The SDE reports "No eligible SDE work" when no issue has `paperclip-ready`. Neither changes anything in that case.
-- **Final report on the Paperclip task.** Each routine run ends with a structured report as a comment on its MYPA task (fields listed in each prompt's FINAL REPORT section).
-- **Blockers:** stop, comment the exact blocker and the decision needed on the Linear issue, and don't pick a second issue.
-- **Secrets and production:** never expose secrets; never modify production data or infrastructure.
+## Sources of truth
 
-## 6. Talking to the team
+1. **PM documents** (`pm/lite-prd.md` for ClaimAtlas Lite) decide scope.
+2. **Roadmap** (`tpm/claimatlas-lite-roadmap.md` on `main`) holds milestones and order.
+3. **Linear** holds the work.
+4. **Code and merged pull requests** show what is really built.
 
-- The user talks to the **chief of staff** for anything cross-cutting. Questions about a specific run go as a comment on that run's MYPA task, which wakes the assigned agent (`wakeOnDemand`).
-- Agents name tasks by identifier (MYPA-n, LRR-n) and avoid raw IDs in messages to the user.
+A missing Linear issue doesn't prove that something isn't built. When the roadmap and the spec differ, the spec wins.
+
+## Who writes where
+
+| Area | Writer |
+|---|---|
+| `pm/`, `PRD.md` | the user only. The PM agent reads them. |
+| `tpm/` | the TPM, straight to `main` |
+| Code, tests, CI | the Senior SDEs, by pull request |
+| `docs/agent-team/` | the chief of staff, by pull request |
+| Linear: build issues | the TPM creates them, at most 5 a run, with a `TPM-SOURCE:` marker against duplicates |
+| Linear: `paperclip-ready` | the PM, or the user |
+| Linear: QA issues | the SDM creates them, QA works them |
+| Linear: bug issues | QA |
+| Agents' instructions and routines | the user, or the chief of staff when the user asks. An agent may edit its own routine. |
+
+## From issue to merge
+
+1. **Ready.** The PM compares the issue with the spec and adds `paperclip-ready` if it matches. If it doesn't match or can't be checked, the label is the user's decision. The PM never removes the label, and never adds it again after someone removed it.
+2. **Assigned.** The SDM picks the top ready issue without open dependencies. Limits: 2 open build tasks at once, 1 new one per run. It names a builder and a different SDE as reviewer.
+3. **Built.** The builder works on `linear/<ISSUE-ID>-<short-description>`, merges the latest `main` into it, runs all checks and opens the pull request.
+4. **Reviewed.** The reviewer checks out the branch, runs the checks itself and maps every acceptance criterion to verified or not verified.
+5. **Sent back**, if anything blocks. The builder fixes, merges `main` again, updates the pull request's description and returns it. Every third send-back goes to the SDM for a decision. Build tasks are created with `maxReviewRounds: 50`, because Paperclip's own limit of 3 hands the review to the user ([lessons.md](lessons.md) L22).
+6. **Merged by the reviewer**, only when nothing blocks, every criterion is verified, every GitHub check passed, there is no conflict, and the head commit is the one reviewed.
+7. **Tested.** The SDM creates a QA issue. QA tests on `main`. A failure becomes a bug issue, which goes through step 1.
+
+Nobody reviews their own work. A pull request that isn't linked to a Linear issue from the flow waits for the user, like this playbook.
+
+## Working copies
+
+The project folder is shared by every session. In it, agents only read and run git commands. Each works in its own worktree:
+
+| Worktree | Used for |
+|---|---|
+| `.worktrees/<ISSUE-ID>` | building |
+| `.worktrees/review-pr-<n>` | reviewing |
+| `.worktrees/qa-<QA-ISSUE-ID>` | testing; QA removes it afterwards |
+| `.worktrees/tpm`, `.worktrees/tpm-daily` | the TPM's two routines |
+| `.worktrees/.playwright-browsers` | one shared browser download |
+
+`.worktrees/` is ignored through `.git/info/exclude`, not `.gitignore`.
+
+- Never force-push. Only the TPM pushes to `main`, and only `tpm/` files.
+- Commit before any experiment. A session can be cut off at any moment.
+- The machine is shared too. Paperclip uses port 3100, so check that a port is free before serving a test on it.
+
+## Run rules
+
+- **Handing a task on ends the session.** Paperclip stops an agent the moment its task moves to someone else, so that update is always the last action.
+- **Every step must be safe to repeat.** Look for the task, comment or issue before creating it.
+- **Nothing to do is a normal result.** Most runs report no change and stop.
+- **Missing a tool or access means stop.** Hand it over once. Never look for another way in: no reading other processes, Paperclip's files or its database, and no creating tokens ([lessons.md](lessons.md) L23).
+- **Timestamps come from the clock**, in UTC.
+- **QA reports only what it saw run.** Something this server can't run is "not verified", with steps for the user.
+
+## Daily refresh
+
+At 7:30 am Pacific the TPM writes `tpm/runs/daily-YYYY-MM-DD.md` to `main` and hands a short version to the chief of staff. The chief of staff checks each item against the live records, drops what is settled, adds recommendations and sends one message to the user.
+
+## What is not enforced
+
+- Every agent runs without permission prompts and may hire agents. No tool policy exists.
+- `main` has no branch protection. An agent that ignored its instructions could merge or push anything.
+- "Only the PM adds `paperclip-ready`" and "only the chief of staff writes to the user" are rules in text. Paperclip doesn't check them.
+
+[lessons.md](lessons.md) L14 lists ways to tighten this.
 
 ## Stale documents
 
-These repo docs predate the Paperclip team and conflict with the live setup. They are left unchanged (this task documents only); updating or bannering them is a recommendation in [lessons.md](lessons.md) L11.
+These are older than the Paperclip team and contradict it. Agents are told to read the repository's documentation, so they can be misled by them. They were left unchanged.
 
-| Document | What is stale |
+| Document | What is out of date |
 |---|---|
-| `tpm/team-mechanisms.md` §9 (branch & workspace schema) | Describes one worktree per role, a long-lived `docs/tpm` branch and `feat/wo-<id>-<slug>` branches. Superseded by the 2026-12-20 decision (everyone on `main`, SE opens PRs) and by Paperclip's single shared checkout. |
-| `tpm/team-mechanisms.md` §1–§3 | Assumes one human rotating PM/PE/TPM hats with a single "Viber" coding agent and a file-based work queue (`tpm/work-queue.md`). Work now flows through Linear and Paperclip routines. |
-| `tpm/work-queue.md`, `tpm/requirement-register.md` | Already bannered as superseded (2026-12-20). The SDE now takes work from Linear, not the queue. |
-| `docs/agents/issue-tracker.md` | Says issues live in **GitHub Issues** and to use `gh`. Execution issues now live in **Linear** (LRRM523 / ClaimAtlas). |
-| `docs/agents/triage-labels.md` | Maps `ready-for-agent` etc. The live readiness label is `paperclip-ready` in Linear. |
-| `prompts/pm.md`, `prompts/se.md`, `prompts/tpm.md`, `prompts/pe.md` | Logs of what the human asked in chat sessions (Dec 3–15). They are **not** the Paperclip agents' prompts. Those are in [agents.md](agents.md) and [routines.md](routines.md). |
-| `pm/README.md` | Refers to "PM hat" sessions and `tpm/runs/`. The PM agent exists but has no routine. |
+| `docs/agents/issue-tracker.md` | Says issues live in GitHub Issues. They are in Linear. |
+| `docs/agents/triage-labels.md` | Uses `ready-for-agent`. The label is `paperclip-ready`. |
+| `tpm/team-mechanisms.md` §1–§3, §9 | One person switching roles, a file-based queue, one worktree per role |
+| `tpm/work-queue.md`, `tpm/requirement-register.md` | Already marked as superseded |
+| `prompts/*.md` | Logs of earlier chat sessions, not the agents' prompts |
+| `pm/README.md` | Describes PM work as chat sessions |
