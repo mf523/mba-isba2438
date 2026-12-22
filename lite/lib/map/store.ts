@@ -7,7 +7,7 @@
  * reads return what is valid, writes report a problem the page can show.
  */
 import { browserStorage, loadState, saveState } from "../local-state";
-import { isPaperMap, type PaperMap } from "./map";
+import { isPaperMap, MAX_FAILURES, type PaperMap } from "./map";
 
 export type MapsRead = { maps: PaperMap[]; available: boolean };
 
@@ -22,8 +22,14 @@ export function readMaps(): MapsRead {
   return { maps: load.state.maps.filter(isPaperMap), available: true };
 }
 
-/** Replaces the saved maps; returns a problem message when nothing could be kept. */
-export function writeMaps(maps: readonly PaperMap[]): string | null {
+/**
+ * Saves one map by applying the edit to the maps currently in storage, so a
+ * tab whose view is stale cannot erase another map or its review choices.
+ * Review choices made in another tab are preserved (a key edited here keeps
+ * this tab's newest choice) and removals never resurrect.
+ * Returns a problem message when nothing could be kept.
+ */
+export function saveMap(updated: PaperMap): string | null {
   const storage = browserStorage();
   if (!storage) {
     return "This browser has no local storage available, so map choices were not kept.";
@@ -32,9 +38,29 @@ export function writeMaps(maps: readonly PaperMap[]): string | null {
   if (load.status !== "new" && load.status !== "loaded" && load.status !== "migrated") {
     return `Your saved Lite data could not be opened, so map choices were not kept in this browser. ${load.reason}`;
   }
-  const saved = saveState(storage, { ...load.state, maps: [...maps] });
+  const current = load.state.maps.filter(isPaperMap);
+  const same = current.find((candidate) => candidate.rootPaperId === updated.rootPaperId);
+  const next = current
+    .filter((candidate) => candidate.rootPaperId !== updated.rootPaperId)
+    .concat(mergeMaps(updated, same));
+  const saved = saveState(storage, { ...load.state, maps: next });
   if (!saved.ok) return saved.reason;
   return null;
+}
+
+/** The edit wins for the keys this tab edited; unrelated choices from another tab survive. */
+function mergeMaps(updated: PaperMap, current: PaperMap | undefined): PaperMap {
+  if (!current) return updated;
+  const failures = [...current.failures];
+  for (const failure of updated.failures) {
+    if (!failures.some(({ key, reason }) => key === failure.key && reason === failure.reason)) failures.push(failure);
+  }
+  return {
+    ...updated,
+    reviews: { ...current.reviews, ...updated.reviews },
+    removed: [...new Set([...current.removed, ...updated.removed])],
+    failures: failures.length > MAX_FAILURES ? failures.slice(failures.length - MAX_FAILURES) : failures,
+  };
 }
 
 export const NEW_MAP_ID = () =>

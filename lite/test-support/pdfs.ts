@@ -128,6 +128,20 @@ export function textPdf(
   );
 }
 
+/**
+ * A readable paper with explicit one-line sections (headings, sentences and
+ * blank lines exactly as given, unwrapped), like a paper whose abstract and
+ * introduction are recognisably headed. Keep `lines` short enough to fit one
+ * page (a line every 16 points, first line at 740).
+ */
+export function sectionedPdf(title: string, lines: string[]): Uint8Array<ArrayBuffer> {
+  const all = [title, "", ...lines];
+  const ops = all
+    .map((line, i) => `BT /F1 ${i === 0 ? 18 : 10} Tf 60 ${740 - i * 16} Td (${escapePdfString(line)}) Tj ET`)
+    .join("\n");
+  return document([{ content: ops, resources: FONT_RESOURCES }], { title });
+}
+
 /** Pages that contain only a picture, like a scanned paper without a text layer. */
 export function scannedPdf(pages = 2): Uint8Array<ArrayBuffer> {
   const pixels = new Uint8Array(16 * 16).map((_, i) => (i * 37) % 256);

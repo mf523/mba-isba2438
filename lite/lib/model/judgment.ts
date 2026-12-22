@@ -3,10 +3,15 @@ import { MODEL_ID } from "./assets.mjs";
 
 export const RELATIONS = ["Supports", "Contradicts", "Extends", "Background"] as const;
 export type Relation = (typeof RELATIONS)[number];
+/**
+ * An unverified result carries only a sanitized code, never the model's
+ * relation, quote or reason: `quote-not-found` means the model named a
+ * relation and quoted, but the quote is not word for word in the passage.
+ */
 export type Judgment =
   | { kind: "judged"; relation: Relation; quote: string; reason: string }
   | { kind: "unrelated" }
-  | { kind: "unverified" };
+  | { kind: "unverified"; reason?: "quote-not-found" };
 
 const schema = {
   type: "object",
@@ -52,10 +57,13 @@ export function parseJudgment(content: string | null | undefined, finishReason: 
     if (relation === "Unrelated" && quote === "" && reason === "") return { kind: "unrelated" };
 
     const acceptedRelation = RELATIONS.find((allowed) => allowed === relation);
-    if (acceptedRelation && quote.trim() && quote.length <= 1_000 && passage.includes(quote)
-      && reason.trim() && reason.length <= 500) {
-      return { kind: "judged", relation: acceptedRelation, quote, reason };
-    }
+    if (!acceptedRelation) return { kind: "unverified" };
+    if (!quote.trim() || quote.length > 1_000 || !reason.trim() || reason.length > 500) return { kind: "unverified" };
+    // The model named a relation and quoted. The quote has to be word for word
+    // in the passage; a mismatch is kept only as a sanitized code, so the
+    // unsupported relation, quote and reason never reach the caller.
+    if (!passage.includes(quote)) return { kind: "unverified", reason: "quote-not-found" };
+    return { kind: "judged", relation: acceptedRelation, quote, reason };
   } catch {
     // Invalid JSON cannot be used as evidence.
   }

@@ -53,8 +53,9 @@ export async function judgeRelated(
   candidates: readonly RelatedLink[],
   judge: (claim: string, passage: string, signal: AbortSignal) => Promise<Judgment>,
   signal: AbortSignal,
-): Promise<{ links: EvidenceLink[]; unverified: number }> {
+): Promise<{ links: EvidenceLink[]; unverified: number; quoteMismatches: RelatedLink[] }> {
   const links: EvidenceLink[] = [];
+  const quoteMismatches: RelatedLink[] = [];
   let unverified = 0;
 
   for (const candidate of candidates) {
@@ -72,10 +73,15 @@ export async function judgeRelated(
     if (result.kind === "judged" && result.quote.trim() && candidate.passage.includes(result.quote)) {
       links.push({ ...candidate, ...result });
     } else if (result.kind !== "unrelated") {
+      // The candidate keeps its keyword association (Related, not judged). A
+      // fresh judgment whose quote the parser could not verify is reported
+      // separately so the map can record the mismatch; only the sanitized
+      // code arrives here, never the unsupported relation, quote or reason.
       links.push(candidate);
+      if (result.kind === "unverified" && result.reason === "quote-not-found") quoteMismatches.push(candidate);
       unverified++;
     }
   }
 
-  return { links, unverified };
+  return { links, unverified, quoteMismatches };
 }

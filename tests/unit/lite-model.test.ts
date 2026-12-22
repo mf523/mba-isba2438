@@ -30,8 +30,6 @@ describe("local model provider contract", () => {
     "not json",
     "null",
     "[]",
-    JSON.stringify({ ...response, quote: "wetlands retain large amounts of carbon" }),
-    JSON.stringify({ ...response, quote: "Wetlands retain carbon in their soils." }),
     JSON.stringify({ ...response, quote: " " }),
     JSON.stringify({ ...response, reason: "" }),
     JSON.stringify({ ...response, reason: 7 }),
@@ -40,6 +38,19 @@ describe("local model provider contract", () => {
     JSON.stringify({ relation: "Supports", reason: "No quote supplied" }),
   ])("returns an unverified result for malformed or ungrounded output (%s)", (output) => {
     expect(parseJudgment(output, "stop", passage)).toEqual({ kind: "unverified" });
+  });
+
+  it.each([
+    JSON.stringify({ ...response, quote: "wetlands retain large amounts of carbon" }),
+    JSON.stringify({ ...response, quote: "Wetlands retain carbon in their soils." }),
+    JSON.stringify({ ...response, quote: `${passage} (and something invented)` }),
+  ])("keeps only a sanitized mismatch code when a relation's quote is not verbatim (%s)", (output) => {
+    // The rejected relation, quote and reason are not part of the result.
+    const parsed = parseJudgment(output, "stop", passage);
+    expect(parsed).toEqual({ kind: "unverified", reason: "quote-not-found" });
+    expect(JSON.stringify(parsed)).not.toContain("Supports");
+    expect(JSON.stringify(parsed)).not.toContain("wetlands retain");
+    expect(JSON.stringify(parsed)).not.toContain("retention");
   });
 
   it("contains truncated replies and accepts explicit abstentions", () => {
@@ -76,9 +87,22 @@ describe("local discovery", () => {
       .mockRejectedValueOnce(new Error("GPU device lost"))
       .mockResolvedValueOnce({ kind: "judged", ...response });
     const signal = new AbortController().signal;
-    expect(await judgeRelated(claim, candidates, judge, signal)).toEqual({ links: candidates, unverified: 2 });
+    expect(await judgeRelated(claim, candidates, judge, signal)).toEqual({ links: candidates, unverified: 2, quoteMismatches: [] });
     expect(await judgeRelated(claim, candidates, async () => ({ kind: "unrelated" }), signal))
-      .toEqual({ links: [], unverified: 0 });
+      .toEqual({ links: [], unverified: 0, quoteMismatches: [] });
+  });
+
+  it("reports candidates whose fresh judgment's quote was not verbatim and keeps their keyword association", async () => {
+    const candidates = findRelated(claim, papers);
+    const result = await judgeRelated(
+      claim,
+      candidates,
+      async () => ({ kind: "unverified", reason: "quote-not-found" }),
+      new AbortController().signal,
+    );
+    expect(result).toEqual({ links: candidates, unverified: 2, quoteMismatches: candidates });
+    // Only keyword-level links and the sanitized code: no relation, quote or reason.
+    expect(JSON.stringify(result.links)).not.toContain('"kind":"judged"');
   });
 
   it("hands the abort signal to the running judgment and starts no further one", async () => {
@@ -127,6 +151,13 @@ describe("cancelling a judgment from the page", () => {
     worker.answer({ id: 2, kind: "judgment", judgment });
     await expect(second).resolves.toEqual(judgment);
     expect(worker.terminate).not.toHaveBeenCalled();
+  });
+
+  it("carries a sanitized mismatch code through the worker reply unchanged", async () => {
+    const local = createLocalJudge();
+    const done = local.judge(claim, passage, new AbortController().signal);
+    worker.answer({ id: 1, kind: "judgment", judgment: { kind: "unverified", reason: "quote-not-found" } });
+    await expect(done).resolves.toEqual({ kind: "unverified", reason: "quote-not-found" });
   });
 
   it("sends nothing for a judgment that is already answered or was aborted before it began", async () => {

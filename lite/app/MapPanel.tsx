@@ -6,8 +6,8 @@ import { readSearchPapers } from "../lib/collection/search-papers";
 import type { Claim } from "../lib/collection/records";
 import type { LocalJudge } from "../lib/model/client";
 import { RELATED_LABEL, type SearchPaper } from "../lib/model/discovery";
-import { PRESELECTED_CLAIMS, recheckMap, type MapLink, type PaperMap, type Review } from "../lib/map/map";
-import { NEW_MAP_ID, readMaps, writeMaps } from "../lib/map/store";
+import { PRESELECTED_CLAIMS, recheckMap, verifySavedMap, type MapLink, type PaperMap, type Review } from "../lib/map/map";
+import { NEW_MAP_ID, readMaps, saveMap } from "../lib/map/store";
 
 /**
  * Build a map from one processed paper (Linear LRR-5): select its claims from
@@ -15,12 +15,34 @@ import { NEW_MAP_ID, readMaps, writeMaps } from "../lib/map/store";
  * papers, review them (Agree, Disagree, Remove link) and re-check the
  * collection for newly added papers. Everything is chosen, judged and kept in
  * this browser.
+ *
+ * - The root picker follows the collection while the panel is open, so a
+ *   paper that becomes ready can start a map without a reload.
+ * - A saved map is verified (its judged quotes against the current stored
+ *   text) before it is shown again; review choices survive that check.
+ * - Every saved edit is applied to the maps currently in storage, so a stale
+ *   tab cannot erase another map; review choices edited in another tab are
+ *   kept, and review choices and removals made while a re-check runs are
+ *   reconciled with the re-check result.
  */
 
 type Status = string;
 
+/** How often the panel re-reads the collection while it is open. */
+const COLLECTION_REFRESH_MS = 1_000;
+
 function claimOf(map: PaperMap, claimId: string): Claim | undefined {
   return map.claims.find((claim) => claim.id === claimId);
+}
+
+function samePapers(current: readonly SearchPaper[], next: readonly SearchPaper[]): boolean {
+  return (
+    current.length === next.length &&
+    current.every((paper, index) => {
+      const other = next[index];
+      return paper.id === other.id && paper.title === other.title && paper.text === other.text;
+    })
+  );
 }
 
 export default function MapPanel({ model }: { model: LocalJudge | null }) {
@@ -36,6 +58,12 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
   const active = useRef<AbortController | null>(null);
+  // Each operation that can own `busy` takes a sequence number; only the one
+  // that still owns the panel clears the controls. Aborting one operation
+  // (a root switch, say) then restores them even if it never answered.
+  const opSeq = useRef(0);
+  const mapRef = useRef<PaperMap | null>(null);
+  const rootRef = useRef("");
 
   useEffect(() => () => active.current?.abort(), []);
 
@@ -64,25 +92,84 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
     return () => controller.abort();
   }, []);
 
+  // The picker follows the collection while the panel is open: a paper that
+  // becomes ready (or a text that changes) appears without a reload.
+  useEffect(() => {
+    const timer = setInterval(() => {
+      void (async () => {
+        try {
+          const found = await readSearchPapers();
+          setPapers((current) => (current && samePapers(current, found) ? current : found));
+        } catch {
+          // Keep the last good list; a failed refresh leaves the page as it is.
+        }
+      })();
+    }, COLLECTION_REFRESH_MS);
+    return () => clearInterval(timer);
+  }, []);
+
   function chooseRoot(nextId: string) {
     active.current?.abort();
+    // The panel now belongs to this switching operation; the operation it
+    // interrupted no longer owns `busy`, and a plain switch (no saved map to
+    // verify) is synchronous, so the controls come back at once.
+    const seq = ++opSeq.current;
     setStatus("");
     setHiddenCount(null);
-    setProblem("");
+    setBusy(false);
     setRootId(nextId);
-    if (!nextId || !papers) return;
-    const stored = savedMaps.find((candidate) => candidate.rootPaperId === nextId);
-    if (stored) {
-      setClaims(stored.claims);
-      setSelected(new Set(stored.claimIds));
-      setMap(stored);
+    rootRef.current = nextId;
+    if (!nextId || !papers) {
+      setProblem("");
+      showMap(null);
       return;
     }
-    const paper = papers.find((candidate) => candidate.id === nextId);
-    const offered = paper ? extractClaims(paper.text) : [];
-    setClaims(offered);
-    setSelected(new Set(offered.slice(0, PRESELECTED_CLAIMS).map((claim) => claim.id)));
-    setMap(null);
+    const stored = savedMaps.find((candidate) => candidate.rootPaperId === nextId);
+    if (!stored) {
+      setProblem("");
+      const paper = papers.find((candidate) => candidate.id === nextId);
+      const offered = paper ? extractClaims(paper.text) : [];
+      setClaims(offered);
+      setSelected(new Set(offered.slice(0, PRESELECTED_CLAIMS).map((claim) => claim.id)));
+      showMap(null);
+      return;
+    }
+    // A saved map is verified before it is shown again: its judged quotes are
+    // checked against the text currently stored for each source, so a stale
+    // quote is suppressed immediately, with its diagnostic, and the review
+    // choices are kept. Until then the evidence view stays empty.
+    setClaims(stored.claims);
+    setSelected(new Set(stored.claimIds));
+    setProblem("");
+    showMap(null);
+    setBusy(true);
+    setStatus("Checking the saved quotes against the stored text…");
+    void (async () => {
+      try {
+        const found = await readSearchPapers();
+        if (opSeq.current !== seq) return;
+        const textOf = (paperId: string) => Promise.resolve(found.find((candidate) => candidate.id === paperId)?.text ?? null);
+        const verified = await verifySavedMap(stored, textOf);
+        if (opSeq.current !== seq) return;
+        showMap(verified.map);
+        if (verified.hidden > 0) {
+          setHiddenCount(verified.hidden);
+          replaceSaved(verified.map);
+        }
+      } catch {
+        if (opSeq.current === seq) {
+          setProblem("The saved papers could not be opened, so this map was not verified. Try again.");
+        }
+        setStatus("");
+      } finally {
+        if (opSeq.current === seq) setBusy(false);
+      }
+    })();
+  }
+
+  function showMap(next: PaperMap | null) {
+    mapRef.current = next;
+    setMap(next);
   }
 
   function toggleClaim(claimId: string) {
@@ -96,17 +183,16 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
     if (map) {
       const withEvidence = map.claimIds.filter((id) => map.links.some((link) => link.claimId === id));
       const updated: PaperMap = { ...map, claimIds: [...new Set([...next, ...withEvidence])] };
-      setMap(updated);
+      showMap(updated);
       replaceSaved(updated);
     }
   }
 
   function replaceSaved(updated: PaperMap) {
-    const others = savedMaps.filter((candidate) => candidate.rootPaperId !== updated.rootPaperId);
-    const next = [...others, updated];
-    setSavedMaps(next);
-    const failure = writeMaps(next);
+    const failure = saveMap(updated);
     setProblem(failure ?? "");
+    const refreshed = readMaps();
+    if (refreshed.available) setSavedMaps(refreshed.maps);
   }
 
   async function buildOrRecheck() {
@@ -114,6 +200,7 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
     active.current?.abort();
     const controller = new AbortController();
     active.current = controller;
+    const seq = ++opSeq.current;
     setBusy(true);
     setProblem("");
     setStatus(map ? "Re-checking the collection for evidence…" : "Checking the selected claims against your papers…");
@@ -126,7 +213,7 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
         return;
       }
       const textById = new Map(fresh.map((candidate) => [candidate.id, candidate.text]));
-      const base: PaperMap = map ?? {
+      const base: PaperMap = mapRef.current ?? {
         schemaVersion: 1,
         id: NEW_MAP_ID(),
         rootPaperId: root.id,
@@ -151,14 +238,44 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
       });
       if (controller.signal.aborted) return;
 
-      const addedFailures = rechecked.failures.filter((failure) => !before.has(`${failure.key}:${failure.reason}`)).length;
-      setMap(rechecked);
-      setClaims(rechecked.claims);
-      setSelected(new Set(rechecked.claimIds));
-      replaceSaved(rechecked);
+      // Reconcile edits made while the re-check ran for this map: a link
+      // removed in the meantime stays removed, and a review recorded in the
+      // meantime wins. Nothing else in the result changes.
+      const rootInView = rootRef.current === root.id;
+      const current = mapRef.current;
+      const reconcilable = !!current && current.rootPaperId === target.rootPaperId;
+      let result = rechecked;
+      if (reconcilable && current) {
+        const removedDuringRun = current.removed.filter((key) => !target.removed.includes(key));
+        const links = rechecked.links.filter((link) => !removedDuringRun.includes(link.key));
+        const reviews: Record<string, Review> = {};
+        for (const link of links) {
+          const choice = current.reviews[link.key] ?? rechecked.reviews[link.key];
+          if (choice) reviews[link.key] = choice;
+        }
+        result = {
+          ...rechecked,
+          links,
+          reviews,
+          removed: [...new Set([...rechecked.removed, ...removedDuringRun])],
+        };
+      }
+
+      const addedFailures = result.failures.filter((failure) => !before.has(`${failure.key}:${failure.reason}`)).length;
+      // The re-check always updates the saved map for its root; the panel only
+      // takes the result when the user is still looking at that root.
+      replaceSaved(result);
+      if (!rootInView) {
+        setStatus("");
+        return;
+      }
+      showMap(result);
+      setClaims(result.claims);
+      setSelected(new Set(result.claimIds));
       setHiddenCount(addedFailures);
-      const what = rechecked.links.length
-        ? `${rechecked.links.length} evidence links for ${rechecked.claimIds.length} ${rechecked.claimIds.length === 1 ? "claim" : "claims"}.`
+      setHiddenCount(addedFailures);
+      const what = result.links.length
+        ? `${result.links.length} evidence links for ${result.claimIds.length} ${result.claimIds.length === 1 ? "claim" : "claims"}.`
         : "No related papers were found for the selected claims.";
       setStatus(what + (model ? "" : " Keyword-only mode: matches are labelled Related, not judged."));
     } catch (error) {
@@ -166,14 +283,14 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
         setProblem(error instanceof Error && error.name === "AbortError" ? "" : "The collection could not be re-checked. Try again.");
       }
     } finally {
-      if (!controller.signal.aborted) setBusy(false);
+      if (opSeq.current === seq) setBusy(false);
     }
   }
 
   function setReview(link: MapLink, choice: Review) {
-    if (!map || busy) return;
+    if (!map) return;
     const updated: PaperMap = { ...map, reviews: { ...map.reviews, [link.key]: choice } };
-    setMap(updated);
+    showMap(updated);
     replaceSaved(updated);
     setStatus(choice === "agree" ? "You agree with this link." : "You disagree with this link.");
   }
@@ -185,7 +302,7 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
       links: map.links.filter((candidate) => candidate.key !== link.key),
       removed: map.removed.includes(link.key) ? map.removed : [...map.removed, link.key],
     };
-    setMap(updated);
+    showMap(updated);
     replaceSaved(updated);
     setStatus("Link removed. Find evidence will not add it back.");
   }
@@ -237,6 +354,7 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
               <label key={claim.id} className="claim-option">
                 <input
                   type="checkbox"
+                  disabled={busy}
                   checked={selected.has(claim.id)}
                   onChange={() => toggleClaim(claim.id)}
                 />{" "}
@@ -244,7 +362,10 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
               </label>
             ))
           ) : (
-            <p className="muted small">No claims were found in the abstract or introduction of this paper.</p>
+            <p className="muted small">
+              No claims were found in the abstract or introduction of this paper. The claims are offered only when its
+              abstract or introduction can be identified in the text.
+            </p>
           )}
         </fieldset>
       ) : null}

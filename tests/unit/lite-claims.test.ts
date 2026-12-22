@@ -33,16 +33,52 @@ describe("claim extraction", () => {
     expect(claims.some((text) => text.startsWith("Restored"))).toBe(true);
   });
 
-  it("falls back to the lead of a paper without headings", () => {
-    const lead = [
-      "A distant title line",
-      "Wetlands store carbon in slowly decaying peat soils. Measurement studies agree on the sizes involved.",
-      ...Array.from({ length: 60 }, () => "Filler sentence for the body of this paper keeps the middle part long enough."),
-      "Methods in the far end of the text were performed on twelve fields with balanced replicates.",
+  it("keeps the text of an inline abstract that starts on its heading line", () => {
+    const inline = [
+      "Wetland carbon storage survey",
+      "Abstract: Coastal wetlands retain large amounts of carbon in their soils for many centuries of deposition. Restored marshes accumulate that carbon within only a few years of rewetting.",
+      "1. Introduction",
+      "Whether restoration reliably stores carbon is an open question in wetland science today.",
+      "2. Methods",
+      "Cores were taken at three depths and analysed by dry combustion on each site.",
     ].join("\n");
-    const claims = extractClaims(lead).map((claim) => claim.text);
-    expect(claims).toContain("Wetlands store carbon in slowly decaying peat soils.");
-    expect(claims).not.toContain("Methods in the far end of the text were performed on twelve fields with balanced replicates.");
+    const claims = extractClaims(inline).map((claim) => claim.text);
+    expect(claims).toContain("Coastal wetlands retain large amounts of carbon in their soils for many centuries of deposition.");
+    expect(claims).toContain("Restored marshes accumulate that carbon within only a few years of rewetting.");
+    expect(claims).toContain("Whether restoration reliably stores carbon is an open question in wetland science today.");
+    expect(claims.join("\n")).not.toContain("dry combustion");
+  });
+
+  it("stops at an unnumbered section boundary after the introduction", () => {
+    const unnumbered = [
+      "Soil carbon in coastal wetlands",
+      "",
+      "Abstract",
+      "Coastal wetlands retain large amounts of carbon in their soils for many centuries of deposition.",
+      "",
+      "1. Introduction",
+      "Restored wetlands are proposed as a natural climate solution across whole coastlines.",
+      "Empirical evaluation",
+      "The evaluation showed retention increasing over twelve monitored years in total.",
+      "",
+      "2. Methods",
+      "Soil cores were taken at three depths on each site for the study.",
+    ].join("\n");
+    const claims = extractClaims(unnumbered).map((claim) => claim.text);
+    expect(claims).toContain("Coastal wetlands retain large amounts of carbon in their soils for many centuries of deposition.");
+    expect(claims).toContain("Restored wetlands are proposed as a natural climate solution across whole coastlines.");
+    expect(claims).not.toContain("The evaluation showed retention increasing over twelve monitored years in total.");
+    expect(claims).not.toContain("Soil cores were taken at three depths on each site for the study.");
+  });
+
+  it("offers nothing when the parser cannot identify the abstract or the introduction", () => {
+    const body = [
+      "Materials and Methods",
+      "Soil cores were taken at three depths on each site and analysed by dry combustion.",
+      "Results and discussion",
+      "Carbon retention differed between restored and natural marshes across whole coastlines.",
+    ].join("\n");
+    expect(extractClaims(body)).toEqual([]);
   });
 
   it("returns the same ids for the same sentences", () => {
@@ -53,11 +89,14 @@ describe("claim extraction", () => {
   });
 
   it("caps the number of offered claims and drops repeats", () => {
-    const repeated = Array.from({ length: 20 }, (_, i) =>
+    const repeated = ["Abstract", ...Array.from({ length: 20 }, (_, i) =>
       `Sentence number ${i} states a claim about wetlands in plain language for testing.`,
-    ).join("\n");
+    )].join("\n");
     expect(extractClaims(repeated).length).toBeLessThanOrEqual(12);
-    expect(extractClaims(["Abstract", "Wetlands retain carbon.", "Wetlands retain carbon."].join("\n"))).toEqual([]);
+    const duplicate =
+      "Wetlands retain carbon in many long-lived soil layers across the whole surveyed region.";
+    // The repeated sentence keeps one offered claim instead of two.
+    expect(extractClaims(["Abstract", duplicate, duplicate].join("\n")).map((claim) => claim.text)).toEqual([duplicate]);
   });
 
   it("keeps abbreviations whole and rejects headings and fragments", () => {

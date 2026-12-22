@@ -1,13 +1,16 @@
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import { MODEL_ASSETS } from "../lib/model/assets.mjs";
+import { STATE_KEY } from "../lib/local-state";
+import { sectionedPdf } from "../test-support/pdfs";
 
 // Browser tests for building and reviewing a map from one paper (Linear LRR-5).
 //
-// Ingest cannot be clicked through here (the browser's own folder dialog has no
-// test hook), so the collection is seeded through the same indexedDB stores
-// the collection panel writes while processing PDFs. From then on the test
-// only uses the page itself: choosing a paper, building the map, reviewing
-// links, reloading, and re-checking with a newly added paper.
+// Most tests seed the collection through the same indexedDB stores the
+// collection panel writes while processing PDFs; the ingest test goes through
+// the page itself instead, uploading real PDFs and never reloading, so the
+// picker has to follow the collection on its own. From seeding on, tests use
+// only the page: choosing a paper, building the map, reviewing links,
+// reloading, and re-checking with a newly added paper.
 
 const rootId = "root";
 const rootTitle = "Coastal soil survey";
@@ -27,6 +30,16 @@ const rootText = [
 ].join("\n");
 const sourceTitle = "Carbon report";
 const sourceText = "Earlier surveys found the same retention of carbon in restored marshes.";
+/** The source paper with recognisable abstract and introduction, used when the test also opens it as a root. */
+const sectionedSourceText = [
+  "Carbon report",
+  "",
+  "Abstract",
+  sourceText,
+  "",
+  "1. Introduction",
+  "Retention in restored wetlands has now been measured over many additional years of observation.",
+].join("\n");
 const claims = [
   "Coastal wetlands retain carbon in their soils for many centuries.",
   "Restored marshes accumulate that carbon within a few years of rewetting.",
@@ -72,8 +85,12 @@ function fakeGpu(context: BrowserContext, available: boolean) {
 }
 
 /** A local-model worker double that answers every judge with the same judged relation and quote. */
-async function fakeModelWorker(context: BrowserContext, judgment: { kind: "judged"; relation: string; quote: string; reason: string }) {
-  await context.addInitScript((answer) => {
+async function fakeModelWorker(
+  context: BrowserContext,
+  judgment: { kind: "judged"; relation: string; quote: string; reason: string },
+  delayMs = 0,
+) {
+  await context.addInitScript(({ answer, delay }) => {
     window.Worker = new Proxy(window.Worker, {
       construct(target, args) {
         if (args[1]?.name !== "claimatlas-lite-model") return Reflect.construct(target, args);
@@ -85,13 +102,16 @@ async function fakeModelWorker(context: BrowserContext, judgment: { kind: "judge
                 ? { id: command.id, kind: "ready" }
                 : { id: command.id, kind: "judgment", judgment: answer },
             }));
-            queueMicrotask(send);
+            // `load` answers at once; judgments wait out the delay, so a test
+            // can act on the page while a re-check is still running.
+            if (command.kind === "load" || delay === 0) queueMicrotask(send);
+            else setTimeout(send, delay);
           },
           terminate() { /* nothing to free in the test double */ },
         });
       },
     });
-  }, judgment);
+  }, { answer: judgment, delay: delayMs });
 }
 
 /** Serves the model asset requests locally; the page makes no other network call. */
@@ -191,6 +211,80 @@ test("a keyword-only map is labelled Related, not judged, and keeps its reviews 
   expect(await linksAfter.count()).toBeGreaterThanOrEqual(2);
 });
 
+const pdf = (name: string, bytes: Uint8Array) => ({ name, mimeType: "application/pdf", buffer: Buffer.from(bytes) });
+
+test("a freshly processed paper appears in the picker without a reload, starts a map and joins on re-check", async ({ context, page }) => {
+  // Real PDF ingest through the page's own file input; the page never reloads.
+  const judgment = { kind: "judged", relation: "Supports", quote: sourceText, reason: "The report documents retention in restored marshes." } as const;
+  await fakeGpu(context, true);
+  await fakeModelWorker(context, judgment);
+  await serveModelAssets(context);
+  await page.goto(".");
+  await expect(page.getByTestId("map-empty")).toBeVisible();
+  await enableModel(page);
+
+  await page.getByTestId("pick-files-input").setInputFiles([
+    pdf("root.pdf", sectionedPdf(rootTitle, [
+      "Abstract",
+      "Coastal wetlands retain carbon in their soils for many centuries of deposition.",
+      "Restored marshes accumulate that carbon within a few years of rewetting.",
+      "1. Introduction",
+      "Whether restoration reliably stores carbon is an open question in wetland science.",
+      "We compare soil cores from restored and natural marshes across the coast.",
+      "2. Methods",
+      "Cores were taken at three depths and analysed by dry combustion.",
+    ])),
+    pdf("source.pdf", sectionedPdf(sourceTitle, [
+      "Abstract",
+      sourceText,
+      "1. Introduction",
+      "Retention in restored wetlands has now been measured over many additional years of observation.",
+      "Follow-up studies compared those measurements with soil samples from the same sites over time.",
+    ])),
+  ]);
+  await expect(page.getByTestId("progress-count")).toHaveText("2 of 2 papers ready");
+
+  // The map panel follows the collection: the root paper is pickable with no reload.
+  const region = mapRegion(page);
+  const rootSelect = region.getByLabel("Start from a paper");
+  await expect(rootSelect.locator("option").filter({ hasText: rootTitle })).toBeAttached();
+  await rootSelect.selectOption(rootTitle);
+  await expect(region.getByText("Claims from the abstract and introduction")).toBeVisible();
+
+  await region.getByRole("button", { name: "Build evidence map" }).click();
+  await expect(region.getByTestId("link-relation").first()).toHaveText("Supports");
+  await expect(region.getByTestId("link-quote").first()).toHaveText(sourceText);
+  const link = region.getByTestId("map-link").first();
+  await expect(link).toContainText(sourceTitle);
+  await expect(region.locator('[data-testid="map-link"][data-source="root"]')).toHaveCount(0);
+  await link.getByRole("button", { name: /^Agree with the link/ }).click();
+  await expect(link.getByText("You agree with this link.")).toBeVisible();
+
+  // A third paper is processed later and joins the map on the next check, with no reload.
+  await page.getByTestId("pick-files-input").setInputFiles([
+    pdf("added.pdf", sectionedPdf("Restoration review", [
+      "Abstract",
+      "Restoration rewetting changes soil carbon storage across restored marshes.",
+      "1. Introduction",
+      "Rewetting timelines shape restoration outcomes across the surveyed sites.",
+      "Reviews of those outcomes report consistent gains in stored soil carbon over time.",
+    ])),
+  ]);
+  await expect(page.getByTestId("progress-count")).toHaveText("3 of 3 papers ready");
+  await region.getByRole("button", { name: "Find evidence" }).click();
+  // Each of the three claims gains its own association with the new paper.
+  await expect(
+    region.getByTestId("map-link").filter({ has: page.getByText("Restoration review", { exact: true }) }),
+  ).toHaveCount(3);
+  await expect(region.getByTestId("map-link").first()).toContainText("You agree with this link.");
+
+  // The choices made before the reload-free ingest survive a reload as usual.
+  await page.reload();
+  const after = mapRegion(page);
+  await after.getByLabel("Start from a paper").selectOption(rootTitle);
+  await expect(after.getByTestId("map-link").first()).toContainText("You agree with this link.");
+});
+
 test("a judged link shows its relation, quote and reason, and one whose quote leaves the stored text is hidden", async ({ context, page }) => {
   const judgment = { kind: "judged", relation: "Supports", quote: sourceText, reason: "The report documents retention in restored marshes." } as const;
   await fakeGpu(context, true);
@@ -218,22 +312,117 @@ test("a judged link shows its relation, quote and reason, and one whose quote le
   await expect(link.getByText("You agree with this link.")).toBeVisible();
 
   // The stored text of the source changes (as a later re-extraction would), so the saved judged
-  // links no longer stand on verifiable quotes. "Find evidence" re-checks them against the text.
+  // link no longer stands on a verifiable quote.
   const reExtracted = "Later scans re-extracted different soil data for this report.";
   await seedPapers(page, [{ id: "src", title: sourceTitle, text: reExtracted }]);
   await page.reload();
   await expect(page.getByText("The local model is ready.")).toBeVisible();
   const fresh = mapRegion(page);
   await fresh.getByLabel("Start from a paper").selectOption(rootTitle);
-  await expect(fresh.getByTestId("map-link")).toHaveCount(3);
-  await fresh.getByRole("button", { name: "Find evidence" }).click();
 
-  // The suppressed judgments never appear again: no relation, no quote, no reason —
-  // the page records a diagnosable failure instead of showing an unsupported judgment.
+  // The reopened map verifies its judged links before showing them: the stale
+  // quote is suppressed at once, with the diagnostic, and nothing of the
+  // unsupported judgment is on the page.
   await expect(fresh.getByTestId("map-hidden")).toContainText("hidden");
+  await expect(fresh.getByTestId("map-link")).toHaveCount(0);
   await expect(fresh.getByTestId("link-relation")).toHaveCount(0);
   await expect(fresh.getByTestId("link-quote")).toHaveCount(0);
-  // The keyword-level association the paper still has is honest about being unjudged.
+
+  // The review choice recorded for the link is still part of the saved map.
+  const storage = await page.evaluate((key) => JSON.parse(window.localStorage.getItem(key) ?? "{}"), STATE_KEY);
+  const saved = (storage as { state?: { maps?: { reviews?: Record<string, string> }[] } }).state?.maps?.[0];
+  expect(Object.values(saved?.reviews ?? {})).toEqual(["agree"]);
+
+  // A re-check still keeps the choice: the paper stays a keyword-level
+  // association, honestly labelled Related, not judged, and carrying the review.
+  await fresh.getByRole("button", { name: "Find evidence" }).click();
   await expect(fresh.getByText("Related, not judged", { exact: true }).first()).toBeVisible();
   await expect(fresh.getByTestId("map-link").first()).toContainText("You agree with this link.");
+});
+
+test("a link removed while a delayed re-check runs stays removed after it completes", async ({ context, page }) => {
+  const judgment = { kind: "judged", relation: "Supports", quote: sourceText, reason: "The report documents retention in restored marshes." } as const;
+  await fakeGpu(context, true);
+  await fakeModelWorker(context, judgment, 400);
+  await serveModelAssets(context);
+  await page.goto(".");
+  await seedPapers(page, [
+    { id: rootId, title: rootTitle, text: rootText },
+    { id: "src", title: sourceTitle, text: sourceText },
+  ]);
+  await page.reload();
+  await enableModel(page);
+
+  const region = mapRegion(page);
+  await region.getByLabel("Start from a paper").selectOption(rootTitle);
+  await expect(region.getByText("Claims from the abstract and introduction")).toBeVisible();
+  await region.getByRole("button", { name: "Build evidence map" }).click();
+  await expect(region.getByTestId("map-evidence")).toBeVisible();
+
+  // Start a re-check whose judgments are still outstanding, and remove the
+  // link of the first claim while the panel is busy.
+  await region.getByRole("button", { name: "Find evidence" }).click();
+  await expect(region.getByTestId("map-busy")).toBeVisible();
+  const sourceLinks = region.locator('[data-testid="map-link"][data-source="src"]');
+  await expect(sourceLinks).toHaveCount(3);
+  await sourceLinks.first().getByRole("button", { name: /^Remove the link/ }).click();
+  await expect(sourceLinks).toHaveCount(2);
+
+  // When the delayed judgments land, the removal is not overwritten: the
+  // removed link stays off the map and out of the saved data, while the other
+  // claims' links survive the re-check.
+  await expect(region.getByTestId("map-busy")).toBeHidden();
+  await expect(sourceLinks).toHaveCount(2);
+
+  // And the removal persists: after a reload the removed link is not shown
+  // again, and a later re-check does not add it back either.
+  await page.reload();
+  const after = mapRegion(page);
+  await after.getByLabel("Start from a paper").selectOption(rootTitle);
+  await expect(after.getByTestId("map-evidence")).toBeVisible();
+  await expect(after.locator('[data-testid="map-link"][data-source="src"]')).toHaveCount(2);
+  await after.getByRole("button", { name: "Find evidence" }).click();
+  await expect(after.getByTestId("map-busy")).toBeHidden();
+  await expect(after.locator('[data-testid="map-link"][data-source="src"]')).toHaveCount(2);
+});
+
+test("switching roots while a delayed re-check runs aborts it and restores the controls", async ({ context, page }) => {
+  const judgment = { kind: "judged", relation: "Supports", quote: sourceText, reason: "The report documents retention in restored marshes." } as const;
+  await fakeGpu(context, true);
+  await fakeModelWorker(context, judgment, 2_000);
+  await serveModelAssets(context);
+  await page.goto(".");
+  await seedPapers(page, [
+    { id: rootId, title: rootTitle, text: rootText },
+    { id: "src", title: sourceTitle, text: sectionedSourceText },
+  ]);
+  await page.reload();
+  await enableModel(page);
+
+  const region = mapRegion(page);
+  await region.getByLabel("Start from a paper").selectOption(rootTitle);
+  await expect(region.getByText("Claims from the abstract and introduction")).toBeVisible();
+  await region.getByRole("button", { name: "Build evidence map" }).click();
+  await expect(region.getByTestId("map-evidence")).toBeVisible();
+
+  // Start another check and switch to a different root while its judgments run.
+  await region.getByRole("button", { name: "Find evidence" }).click();
+  await expect(region.getByTestId("map-busy")).toBeVisible();
+  await region.getByLabel("Start from a paper").selectOption(sourceTitle);
+
+  // The abandoned check leaves the controls working for the new root: no busy
+  // state, its own claim list, and the build button enabled again.
+  await expect(region.getByTestId("map-busy")).toBeHidden();
+  await expect(region.getByTestId("claim-list")).toContainText("Claims from the abstract and introduction");
+  await expect(region.getByText(sourceText)).toBeVisible();
+  const build = region.getByRole("button", { name: "Build evidence map" });
+  await expect(build).toBeVisible();
+  await expect(build).toBeEnabled();
+
+  // Building there works: the aborted operation did not lock the panel, and
+  // the root paper itself never shows up as a source in its own map.
+  await build.click();
+  await expect(region.getByTestId("map-evidence")).toBeVisible();
+  await expect(region.locator('[data-testid="map-link"][data-source="src"]')).toHaveCount(0);
+  await expect(region.getByText("Related, not judged", { exact: true }).first()).toBeVisible();
 });

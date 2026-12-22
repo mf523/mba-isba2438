@@ -28,7 +28,7 @@ export const PRESELECTED_CLAIMS = 3;
 /** At most this many evidence links are kept per claim (fresh results first). */
 export const MAX_LINKS_PER_CLAIM = 12;
 /** Stored suppression records are capped, so a map can never grow without bound. */
-const MAX_FAILURES = 50;
+export const MAX_FAILURES = 50;
 
 export type Review = "agree" | "disagree";
 
@@ -172,10 +172,17 @@ export async function buildClaimEvidence(
   if (!judge) {
     fresh = candidates.map((link) => ({ link: keywordLink(claim, link), judged: false }));
   } else {
-    const { links: judgedCandidates } = await judgeRelated(claim.text, candidates, judge, signal);
+    const { links: judgedCandidates, quoteMismatches } = await judgeRelated(claim.text, candidates, judge, signal);
     fresh = judgedCandidates.map((link) =>
       link.kind === "judged" ? { link: judgedLink(claim, link), judged: true } : { link: keywordLink(claim, link), judged: false },
     );
+    // A fresh judgment whose quote the real parser could not verify (the
+    // sanitized `quote-not-found` code travels through the model worker and
+    // discovery) earns only its keyword association plus a diagnosable
+    // failure; the unsupported relation, quote and reason stay out of the map.
+    for (const mismatch of quoteMismatches) {
+      failures.push({ key: reviewKey(claim.id, mismatch.paperId), claimId: claim.id, paperId: mismatch.paperId, reason: "quote-not-found" });
+    }
   }
 
   // Suppress judged results whose quote is not word for word in the stored text.
@@ -225,6 +232,8 @@ export async function buildClaimEvidence(
  * Re-checks a map against the current collection and merges the result with
  * what is already on it: review choices and removals are kept, new papers can
  * add links, and suppression records accumulate (deduplicated, capped).
+ * A claim's removed candidates are excluded before the ranking cap is
+ * applied, so a paper that was crowded out by removed matches can appear.
  */
 export async function recheckMap(map: PaperMap, args: {
   papers: readonly SearchPaper[];
@@ -242,7 +251,17 @@ export async function recheckMap(map: PaperMap, args: {
     const claim = map.claims.find((candidate) => candidate.id === claimId);
     if (!claim) continue;
     signal.throwIfAborted();
-    const candidates = findRelated(claim.text, papers, map.rootPaperId);
+    const removedPaperIds = new Set(
+      map.removed.flatMap((key) => {
+        const separator = key.indexOf("|");
+        return separator >= 0 && key.slice(0, separator) === claim.id ? [key.slice(separator + 1)] : [];
+      }),
+    );
+    const candidates = findRelated(
+      claim.text,
+      papers.filter((paper) => paper.id !== map.rootPaperId && !removedPaperIds.has(paper.id)),
+      map.rootPaperId,
+    );
     const evidence = await buildClaimEvidence(
       claim,
       candidates,
@@ -267,6 +286,44 @@ export async function recheckMap(map: PaperMap, args: {
     failures: failures.length > MAX_FAILURES ? failures.slice(failures.length - MAX_FAILURES) : failures,
     links,
     builtAt: now().toISOString(),
+  };
+}
+
+/**
+ * Verifies a map reopened from storage before it is shown again: every judged
+ * link's quote is checked against the text currently stored for its source, a
+ * stale quote is suppressed with its diagnosable failure, and keyword links,
+ * review choices and removals are kept untouched.
+ */
+export async function verifySavedMap(
+  map: PaperMap,
+  textOf: TextSource,
+): Promise<{ map: PaperMap; hidden: number }> {
+  const failures: MapFailure[] = [];
+  const links: MapLink[] = [];
+  let hidden = 0;
+  for (const link of map.links) {
+    if (link.kind === "judged") {
+      const verified = await verifyJudged(link, failures, textOf);
+      if (verified) links.push(verified);
+      else hidden++;
+    } else {
+      links.push(link);
+    }
+  }
+  // Record the new failures alongside the stored ones, deduplicated and capped.
+  const merged = [...map.failures];
+  for (const failure of failures) {
+    const same = ({ key, reason }: MapFailure) => key === failure.key && reason === failure.reason;
+    if (!merged.some(same)) merged.push(failure);
+  }
+  return {
+    map: {
+      ...map,
+      links,
+      failures: merged.length > MAX_FAILURES ? merged.slice(merged.length - MAX_FAILURES) : merged,
+    },
+    hidden,
   };
 }
 

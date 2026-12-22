@@ -1,13 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 import { extractClaims } from "../../lite/lib/collection/claims";
 import type { SearchPaper } from "../../lite/lib/model/discovery";
-import type { Relation } from "../../lite/lib/model/judgment";
+import { parseJudgment, type Relation } from "../../lite/lib/model/judgment";
 import {
   buildClaimEvidence,
   isPaperMap,
   MAX_LINKS_PER_CLAIM,
   recheckMap,
   reviewKey,
+  verifySavedMap,
   type MapKeywordLink,
   type MapLink,
   type PaperMap,
@@ -209,6 +210,96 @@ describe("claim evidence", () => {
     });
     expect(rechecked.links.length).toBeLessThanOrEqual(MAX_LINKS_PER_CLAIM);
   });
+  it("records a diagnosable failure when a fresh judgment's quote fails the real parser", async () => {
+    // The model names a relation and quotes, but the quote is fabricated: the
+    // real parser rejects it against the passage and keeps only a sanitized
+    // code that survives the worker and discovery boundary.
+    const fabricated = "The model also claimed this completely fabricated passage as its quote.";
+    const parsed = parseJudgment(
+      JSON.stringify({ relation: "Supports", quote: fabricated, reason: "Looks supportive on reading." }),
+      "stop",
+      `Real passage: ${source.text}`,
+    );
+    expect(parsed).toEqual({ kind: "unverified", reason: "quote-not-found" });
+
+    const rechecked = await recheckMap(mapWith(), {
+      papers: [source],
+      textOf: stored({ src: source.text }),
+      judge: vi.fn(async () => parsed),
+      signal: signal(),
+      now: () => new Date(),
+    });
+    // The association stays keyword-level (Related, not judged), and the
+    // failure is recorded in the map. The unsupported relation, quote and
+    // reason never reach it.
+    expect(keywordLinks(rechecked.links).map(({ paperId }) => paperId)).toEqual(["src"]);
+    expect(JSON.stringify(rechecked.links)).not.toContain("Supports");
+    expect(JSON.stringify(rechecked)).not.toContain(fabricated);
+    expect(JSON.stringify(rechecked)).not.toContain("Looks supportive");
+    expect(rechecked.failures).toEqual([
+      { key: reviewKey("claim-1", "src"), claimId: "claim-1", paperId: "src", reason: "quote-not-found" },
+    ]);
+  });
+
+  it("filters a claim's removed candidates before the ranking cap, so newly added evidence can appear", async () => {
+    const crowd: SearchPaper[] = Array.from({ length: 8 }, (_, index) => ({
+      id: `crowded-${index}`,
+      title: `Crowd report ${index}`,
+      text: `Wetlands retain carbon for decades in restored marshes on site ${index}, measured against many matching claim words about carbon retention.`,
+    }));
+    const added: SearchPaper = { id: "added", title: "Added survey", text: "Wetlands retain carbon in restored coastal marshes." };
+    const removed = crowd.map((paper) => reviewKey("claim-1", paper.id));
+    const rechecked = await recheckMap(mapWith({ removed }), {
+      papers: [...crowd, added],
+      textOf: stored(Object.fromEntries([...crowd, added].map((paper) => [paper.id, paper.text]))),
+      judge: null,
+      signal: signal(),
+      now: () => new Date(),
+    });
+    expect(rechecked.links.map(({ paperId }) => paperId)).toEqual(["added"]);
+  });
+});
+
+describe("verifying a saved map when it is reopened", () => {
+  it("suppresses judged links whose quote no longer verifies and keeps reviews and keyword links", async () => {
+    const keywordLink: MapLink = {
+      kind: "related",
+      key: reviewKey("claim-1", "other"),
+      claimId: "claim-1",
+      paperId: "other",
+      title: "Field report",
+      passage: "The wetlands are managed by the county.",
+    };
+    const judgedLink: MapLink = {
+      kind: "judged",
+      key: reviewKey("claim-1", "src"),
+      claimId: "claim-1",
+      paperId: "src",
+      title: "Carbon report",
+      relation: "Supports",
+      quote,
+      reason: "Earlier verified judgment.",
+    };
+    const saved = mapWith({ links: [judgedLink, keywordLink], reviews: { [reviewKey("claim-1", "src")]: "disagree" } });
+
+    // The stored text of the source was re-extracted: the judged link is
+    // suppressed with a diagnosable failure; the keyword link and the review
+    // choices are untouched.
+    const suppressed = await verifySavedMap(saved, stored({ src: "The stored text was replaced; the quote is absent.", other: other.text }));
+    expect(suppressed.hidden).toBe(1);
+    expect(suppressed.map.links).toEqual([keywordLink]);
+    expect(suppressed.map.reviews).toEqual(saved.reviews);
+    expect(suppressed.map.failures).toEqual([
+      { key: reviewKey("claim-1", "src"), claimId: "claim-1", paperId: "src", reason: "quote-not-found" },
+    ]);
+    expect(JSON.stringify(suppressed.map)).not.toContain("Supports");
+
+    // With the text intact, nothing changes on the saved map.
+    const intact = await verifySavedMap(saved, stored({ src: source.text, other: other.text }));
+    expect(intact.hidden).toBe(0);
+    expect(intact.map.links).toEqual([judgedLink, keywordLink]);
+    expect(intact.map.failures).toEqual([]);
+  });
 });
 
 describe("saved map validation", () => {
@@ -239,8 +330,10 @@ describe("saved map validation", () => {
 
 describe("claims for the map panel", () => {
   it("matches the extracted claims the panel offers", () => {
-    const claims = extractClaims(source.text);
+    const sectioned = ["Coastal wetlands survey", "Abstract", source.text].join("\n");
+    const claims = extractClaims(sectioned);
     expect(claims.length).toBeGreaterThan(0);
     expect(claims.every((claim) => typeof claim.text === "string" && claim.id.length > 0)).toBe(true);
+    expect(extractClaims(source.text)).toEqual([]);
   });
 });

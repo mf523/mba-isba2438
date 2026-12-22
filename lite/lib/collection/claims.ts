@@ -5,10 +5,10 @@
  *
  * The PDF text is plain, unwrapped lines, so section headings are matched on
  * lines: a line that starts with the heading word (optionally numbered, such
- * as "1. Introduction"). When a paper has no recognisable headings, the lead
- * region (the front of the text, where abstract and introduction live in
- * research papers) is used instead; sentences that are not claims — headings,
- * author lines, fragments — are filtered out.
+ * as "1. Introduction"), or an "Abstract:" line whose abstract starts on that
+ * same line. Claims are offered only from sections the parser can identify —
+ * unidentified text (a body that starts at "Materials and Methods", say,
+ * or anything after an unnumbered heading) is never offered as claims.
  */
 import type { Claim } from "./records";
 
@@ -18,17 +18,18 @@ export const MAX_OFFERED_CLAIMS = 12;
 export const MIN_CLAIM_CHARACTERS = 40;
 export const MAX_CLAIM_CHARACTERS = 400;
 
-/** How much of the front of a paper counts as abstract + introduction when it has no headings. */
-const LEAD_REGION_CHARACTERS = 2_000;
 const MAX_REGION_CHARACTERS = 3_000;
 
-const ABSTRACT_LINE = /^\s*(?:a\s*b\s*s\s*t\s*r\s*a\s*c\s*t|abstract)\b.{0,60}\s*$/i;
+/** How far past the heading word a line may still run and count as a heading line. */
+const MAX_HEADING_TAIL = 60;
+
+const ABSTRACT_LINE = /^\s*(?:a\s*b\s*s\s*t\s*r\s*a\s*c\s*t|abstract)\b\s*[:.;\-–—]?\s*(.*)$/i;
 const INTRODUCTION_LINE = /^\s*(?:(?:\d+(?:\.\d+)*|[ivxlc]+)[.(\d]*\s*)?introduction\b.{0,60}\s*$/i;
 /** A heading that ends the region being read: the next numbered section, or a trailing front-matter heading. */
 const NEXT_SECTION_LINE =
   /^\s*(?:(?:\d+(?:\.\d+)*[\s.)]*|[ivxlc]+[.)]\s+)[A-Z]|related\s+works?|background|methods?\b|materials\s+and\s+methods|experimental|results?\b|discussion|conclusions?|approach|overview|keywords?\b|index\s+terms|references|acknowledg\w*|summary)/i;
 
-/** Sentence splitting: a short capitalised line without terminal punctuation is a heading or title, not part of a sentence; a fragment that starts with a lower-case letter or "(" belongs to the previous sentence ("e.g.", "et al."). */
+/** A short capitalised line without terminal punctuation is a heading or title, not part of a sentence; a fragment that starts with a lower-case letter or "(" belongs to the previous sentence ("e.g.", "et al."). */
 export function sentencesOf(region: string): string[] {
   const flows: string[] = [];
   let buffer = "";
@@ -39,8 +40,7 @@ export function sentencesOf(region: string): string[] {
       buffer = "";
       continue;
     }
-    const headingish = line.length <= 60 && /^[A-Z0-9]/.test(line) && !/[.!?]["')\]]?$/.test(line);
-    if (headingish) {
+    if (isHeadingLine(line)) {
       if (buffer) flows.push(buffer);
       buffer = "";
       flows.push(line);
@@ -69,6 +69,11 @@ export function claimId(text: string): string {
   return `claim-${hash.toString(36)}`;
 }
 
+/** A short capitalised line without terminal punctuation reads as a heading or title, not prose. */
+function isHeadingLine(line: string): boolean {
+  return line.length > 0 && line.length <= 60 && /^[A-Z0-9]/.test(line) && !/[.!?]["')\]]?$/.test(line);
+}
+
 function isClaim(sentence: string): boolean {
   // Headings and author lists are short or capitalised; a claim is a written sentence.
   return (
@@ -79,9 +84,28 @@ function isClaim(sentence: string): boolean {
   );
 }
 
+/** Where a section starts: the heading line, plus its inline text when the abstract starts there. */
+type SectionStart = { line: number; inline: string };
+
+function findSection(all: string[], heading: RegExp, sectionTextOnLine: boolean): SectionStart | null {
+  for (let i = 0; i < all.length; i++) {
+    const match = all[i].match(heading);
+    if (!match) continue;
+    if (sectionTextOnLine) {
+      const rest = (match[1] ?? "").trim();
+      // A short remainder is heading decoration ("Abstract." or "Abstract keywords");
+      // a long remainder with a sentence end is the abstract itself being set
+      // on the heading line ("Abstract: Coastal wetlands retain …").
+      if (rest.length > MAX_HEADING_TAIL && /[.!?]/.test(rest)) return { line: i, inline: rest };
+    }
+    return { line: i, inline: "" };
+  }
+  return null;
+}
+
 /** The sentences between a heading line (exclusive) and the first line that matches `end` or the size cap. */
-function after(all: string[], startLine: number, end: (line: string) => boolean): string {
-  let region = "";
+function after(all: string[], startLine: number, end: (line: string) => boolean, inline = ""): string {
+  let region = inline ? `${inline}\n` : "";
   for (let i = startLine + 1; i < all.length; i++) {
     if (end(all[i])) break;
     region += all[i] + "\n";
@@ -90,27 +114,36 @@ function after(all: string[], startLine: number, end: (line: string) => boolean)
   return region;
 }
 
+/** The next numbered or unnumbered section heading ends a region being read. */
+function endsWithHeading(line: string): boolean {
+  return NEXT_SECTION_LINE.test(line) || isHeadingLine(line.trim());
+}
+
 /**
  * The claims of one paper: sentences from its abstract and introduction, in
- * reading order, at most MAX_OFFERED_CLAIMS of them, deduplicated.
+ * reading order, at most MAX_OFFERED_CLAIMS of them, deduplicated. Only
+ * sections this parser identifies are offered: text with no abstract or
+ * introduction heading (body text the parser cannot place) offers no claims.
  */
 export function extractClaims(text: string): Claim[] {
   if (!text || text.length < MIN_CLAIM_CHARACTERS) return [];
   const all = text.split("\n");
-  const abstractLine = all.findIndex((line) => ABSTRACT_LINE.test(line));
-  const introLine = all.findIndex((line) => INTRODUCTION_LINE.test(line));
+  const abstract = findSection(all, ABSTRACT_LINE, true);
+  const introduction = findSection(all, INTRODUCTION_LINE, false);
+  if (!abstract && !introduction) return [];
 
   let sentences: string[];
-  if (abstractLine < 0 && introLine < 0) {
-    // No headings: the lead of the paper stands in for the abstract and introduction.
-    sentences = sentencesOf(text.slice(0, LEAD_REGION_CHARACTERS));
+  if (abstract) {
+    const abstractRegion = after(
+      all,
+      abstract.line,
+      (line) => INTRODUCTION_LINE.test(line) || endsWithHeading(line),
+      abstract.inline,
+    );
+    const introRegion = introduction ? after(all, introduction.line, endsWithHeading) : "";
+    sentences = [...sentencesOf(abstractRegion), ...sentencesOf(introRegion)];
   } else {
-    const abstract =
-      abstractLine >= 0
-        ? after(all, abstractLine, (line) => INTRODUCTION_LINE.test(line) || NEXT_SECTION_LINE.test(line))
-        : "";
-    const intro = introLine >= 0 ? after(all, introLine, (line) => NEXT_SECTION_LINE.test(line)) : "";
-    sentences = [...sentencesOf(abstract), ...sentencesOf(intro)];
+    sentences = sentencesOf(after(all, introduction!.line, endsWithHeading));
   }
 
   const claims: Claim[] = [];
