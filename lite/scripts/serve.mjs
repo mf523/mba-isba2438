@@ -9,6 +9,10 @@ import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../out");
 const port = Number(process.argv[2] ?? process.env.LITE_PORT ?? 3200);
+const basePath = process.env.CLAIMATLAS_LITE_BASE_PATH ?? "";
+if (basePath && !/^\/[A-Za-z0-9._/-]+$/.test(basePath)) {
+  throw new Error("CLAIMATLAS_LITE_BASE_PATH must be empty or an absolute URL path");
+}
 const TYPES = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
@@ -21,7 +25,12 @@ const TYPES = {
 };
 
 async function resolveFile(urlPath) {
-  const clean = normalize(decodeURIComponent(urlPath.split("?")[0])).replace(/^(\.\.[/\\])+/, "");
+  let pathname = decodeURIComponent(urlPath.split("?")[0]);
+  if (basePath) {
+    if (pathname !== basePath && !pathname.startsWith(`${basePath}/`)) return null;
+    pathname = pathname.slice(basePath.length) || "/";
+  }
+  const clean = normalize(pathname).replace(/^(\.\.[/\\])+/, "");
   const candidate = join(root, clean);
   if (candidate !== root && !candidate.startsWith(root + sep)) return null;
   for (const path of [candidate, join(candidate, "index.html"), `${candidate}.html`]) {
@@ -49,5 +58,5 @@ createServer(async (req, res) => {
     res.writeHead(404).end("Not found. Run npm run lite:build first.");
   }
 }).listen(port, "127.0.0.1", () => {
-  console.log(`ClaimAtlas Lite (static) on http://127.0.0.1:${port}`);
+  console.log(`ClaimAtlas Lite (static) on http://127.0.0.1:${port}${basePath}/`);
 });

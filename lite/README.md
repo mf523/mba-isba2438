@@ -2,6 +2,10 @@
 
 ClaimAtlas Lite is the browser-only edition of ClaimAtlas: a static site that works on the papers on your own computer, with no server of ours. Product spec: [pm/lite-prd.md](../pm/lite-prd.md).
 
+The daily browser-accessible build is a **pre-release preview**, not the stable
+release governed by LRR-9. Its URL, deployed commit contract, and verification
+rules are recorded in [docs/claimatlas-lite-preview.md](../docs/claimatlas-lite-preview.md).
+
 **Your papers never leave your computer.**
 
 What is here so far: the Lite page with the privacy promise and network disclosure, and the browser-local storage contract (Linear LRR-2); picking and reading your own PDF collection (LRR-3); local model settings and discovery across saved paper text (LRR-4). Claims, maps and export come in later slices.
