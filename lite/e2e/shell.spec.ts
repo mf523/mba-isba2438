@@ -21,6 +21,7 @@ function watch(page: Page): Watch {
  */
 function expectOnlyPageLoad(w: Watch, baseURL: string) {
   const origin = new URL(baseURL).origin;
+  const basePath = new URL(baseURL).pathname.replace(/\/$/, "");
   const offenders = w.requests
     .map((r) => ({ method: r.method(), url: new URL(r.url()), type: r.resourceType() }))
     .filter(
@@ -29,9 +30,9 @@ function expectOnlyPageLoad(w: Watch, baseURL: string) {
         method !== "GET" ||
         url.pathname.startsWith("/api/") ||
         !(
-          url.pathname === "/" ||
-          url.pathname === "/favicon.ico" ||
-          url.pathname.startsWith("/_next/static/")
+          url.pathname === `${basePath}/` ||
+          url.pathname === `${basePath}/favicon.ico` ||
+          url.pathname.startsWith(`${basePath}/_next/static/`)
         ) ||
         ["fetch", "xhr", "websocket", "eventsource", "ping"].includes(type),
     )
@@ -54,9 +55,10 @@ test("first screen shows the privacy promise and the network disclosure, and onl
   baseURL,
 }) => {
   const w = watch(page);
-  await page.goto("/");
+  await page.goto(".");
 
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(PRIVACY_PROMISE);
+  await expect(page.getByText("Pre-release preview", { exact: true })).toBeVisible();
   const items = page.getByTestId("network-disclosure").getByRole("listitem");
   await expect(items).toHaveText([...ALLOWED_NETWORK_CALLS]);
   await expect(page.getByTestId("local-state-ok")).toBeVisible();
@@ -68,7 +70,7 @@ test("first screen shows the privacy promise and the network disclosure, and onl
 
 test("versioned local state survives a reload and leaves full-edition data alone", async ({ page, baseURL }) => {
   const w = watch(page);
-  await page.goto("/");
+  await page.goto(".");
   await page.evaluate(([k, v]) => window.localStorage.setItem(k, v), [FULL_EDITION_KEY, FULL_EDITION_VALUE]);
   await page.reload();
 
@@ -96,7 +98,7 @@ test("versioned local state survives a reload and leaves full-edition data alone
 
 test("corrupt local state fails visibly and can be reset without an uncaught error", async ({ page, baseURL }) => {
   const w = watch(page);
-  await page.goto("/");
+  await page.goto(".");
   await page.evaluate(
     ([k, v, fk, fv]) => {
       window.localStorage.setItem(k, v);
@@ -128,7 +130,7 @@ test("corrupt local state fails visibly and can be reset without an uncaught err
 test("state from a newer Lite version is reported as incompatible, kept, and resettable", async ({ page }) => {
   const w = watch(page);
   const newer = JSON.stringify({ schemaVersion: 99, savedAt: "2030-01-01T00:00:00.000Z", state: {} });
-  await page.goto("/");
+  await page.goto(".");
   await page.evaluate(([k, v]) => window.localStorage.setItem(k, v), [STATE_KEY, newer]);
   await page.reload();
 

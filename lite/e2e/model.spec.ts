@@ -79,6 +79,7 @@ async function watchNetwork(context: BrowserContext, baseURL: string, modelStatu
   const model: string[] = [];
   const unexpected: string[] = [];
   const origin = new URL(baseURL).origin;
+  const basePath = new URL(baseURL).pathname.replace(/\/$/, "");
   await context.route("**/*", async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -90,7 +91,8 @@ async function watchNetwork(context: BrowserContext, baseURL: string, modelStatu
         headers: { "Access-Control-Allow-Origin": origin, "Content-Type": "application/octet-stream" },
       });
     } else if (url.origin === origin && request.method() === "GET"
-      && (url.pathname === "/" || url.pathname === "/favicon.ico" || url.pathname.startsWith("/_next/static/"))) {
+      && (url.pathname === `${basePath}/` || url.pathname === `${basePath}/favicon.ico`
+        || url.pathname.startsWith(`${basePath}/_next/static/`))) {
       await route.continue();
     } else {
       unexpected.push(request.url());
@@ -112,7 +114,7 @@ test("first download requires consent, then the saved model starts again without
   await fakeGpu(context, true);
   await fakeModelWorker(context);
   const network = await watchNetwork(context, baseURL!);
-  await page.goto("/");
+  await page.goto(".");
   const prompt = await openConsent(page);
   expect(network.model).toEqual([]);
 
@@ -134,7 +136,7 @@ test("first download requires consent, then the saved model starts again without
 test("canceling with Escape and declining from the prompt leave the model network idle", async ({ context, page, baseURL }) => {
   await fakeGpu(context, true);
   const network = await watchNetwork(context, baseURL!);
-  await page.goto("/");
+  await page.goto(".");
   await openConsent(page);
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toBeHidden();
@@ -155,7 +157,7 @@ test("removal deletes model entries only and requires new consent before another
   await fakeGpu(context, true);
   await fakeModelWorker(context);
   const network = await watchNetwork(context, baseURL!);
-  await page.goto("/");
+  await page.goto(".");
   const prompt = await openConsent(page);
   await prompt.getByRole("button", { name: "Download model" }).click();
   await expect(page.getByText("The local model is ready.")).toBeVisible();
@@ -194,7 +196,7 @@ test("removal reports storage errors", async ({ context, page, baseURL }) => {
     Cache.prototype.delete = async () => { throw new Error("storage is blocked"); };
   });
   const network = await watchNetwork(context, baseURL!);
-  await page.goto("/");
+  await page.goto(".");
   await page.getByRole("button", { name: "Remove downloaded model" }).click();
   await expect(page.getByText("Could not remove all model files. Try again.")).toBeVisible();
   expect(network.model).toEqual([]);
@@ -204,7 +206,7 @@ test("removal reports storage errors", async ({ context, page, baseURL }) => {
 test("a browser without WebGPU stays in keyword-only mode", async ({ context, page, baseURL }) => {
   await fakeGpu(context, false);
   const network = await watchNetwork(context, baseURL!);
-  await page.goto("/");
+  await page.goto(".");
   await expect(page.getByText(/Compatible WebGPU is unavailable/)).toBeVisible();
   await expect(page.getByRole("button", { name: "Enable local judging" })).toHaveCount(0);
   await seedCollection(page);
@@ -216,7 +218,7 @@ test("a browser without WebGPU stays in keyword-only mode", async ({ context, pa
 test("a download error is explained and never silently retries", async ({ context, page, baseURL }) => {
   await fakeGpu(context, true);
   const network = await watchNetwork(context, baseURL!, 503);
-  await page.goto("/");
+  await page.goto(".");
   const prompt = await openConsent(page);
   await prompt.getByRole("button", { name: "Download model" }).click();
   await expect(page.getByText(/The model download could not be completed/)).toBeVisible();
@@ -231,7 +233,7 @@ test("the actual WebLLM worker reports invalid cached WASM as a startup failure 
 }) => {
   await fakeGpu(context, true);
   const network = await watchNetwork(context, baseURL!);
-  await page.goto("/");
+  await page.goto(".");
   const prompt = await openConsent(page);
   await prompt.getByRole("button", { name: "Download model" }).click();
   await expect(page.getByText(/The saved model could not start/)).toBeVisible();
@@ -249,7 +251,7 @@ test("the actual WebLLM worker reports invalid cached WASM as a startup failure 
 test("searching an empty workspace does not create a paper database", async ({ context, page, baseURL }) => {
   await fakeGpu(context, false);
   const network = await watchNetwork(context, baseURL!);
-  await page.goto("/");
+  await page.goto(".");
   await searchCollection(page);
   await expect(page.getByText("No processed papers are saved in this browser yet.")).toBeVisible();
   expect(await page.evaluate(async () => (await indexedDB.databases()).map((entry) => entry.name))).toEqual([]);
