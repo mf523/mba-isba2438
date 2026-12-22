@@ -34,7 +34,6 @@ import type { Extract } from "./extractor";
 import { failure as makeFailure, type Failure } from "./failures";
 import {
   contentFingerprint,
-  isContentFingerprint,
   isTooLarge,
   newPaperRecord,
   progressOf,
@@ -413,8 +412,9 @@ export class PaperCollection {
       try {
         file = await fileAtPath(this.folder!.handle, paper.origin.path);
         if (isTooLarge(file)) return this.fail(paper, makeFailure("too-large").failure);
-        const changed = file.size !== paper.size || file.lastModified !== paper.lastModified || !isContentFingerprint(paper.fingerprint);
-        fingerprint = changed ? await this.identify(file) : paper.fingerprint;
+        // Identified from its contents every time: a replacement can keep the old size and
+        // modification time, so those are not proof that the contents are unchanged.
+        fingerprint = await this.identify(file);
       } catch (error) {
         return this.fail(paper, makeFailure("unreadable", errorMessage(error)).failure);
       }

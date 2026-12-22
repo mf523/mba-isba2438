@@ -883,6 +883,32 @@ describe("no two papers with the same contents", () => {
     expectNoDuplicateContents(papers);
   });
 
+  it("folder: Retry re-identifies the file from its contents even when its size and modification time are unchanged", async () => {
+    const store = new MemoryPaperStore();
+    const original = pdfFile("a.pdf");
+    const bytes = new Uint8Array(await original.arrayBuffer());
+    // b.pdf fails, and has exactly the size and modification time of a.pdf.
+    const tree: Tree = { "a.pdf": original, "b.pdf": pdfFile("b.pdf", new Uint8Array(bytes.length).fill(0x20)) };
+    const collection = makeCollection(store);
+    await collection.open();
+    await collection.useFolder(folder("Papers", tree));
+    await collection.whenIdle();
+    const b = collection.getSnapshot().papers.find((p) => p.fileName === "b.pdf")!;
+    expect(b.status).toBe("failed");
+    expect([b.size, b.lastModified]).toEqual([original.size, original.lastModified]);
+
+    // The user replaces b.pdf with a copy of a.pdf that keeps the same size and modification time, and retries.
+    tree["b.pdf"] = pdfFile("b.pdf", bytes.slice());
+    expect(await collection.retry(b.id)).toEqual({ ok: true });
+    await collection.whenIdle();
+    expect(collection.getSnapshot().papers.find((p) => p.id === b.id)).toMatchObject({
+      status: "failed",
+      failure: { code: "duplicate" },
+    });
+    expect(collection.readyPapers().map((p) => p.fileName)).toEqual(["a.pdf"]);
+    expectNoDuplicateContents(await store.loadPapers());
+  });
+
   it("folder: a failed, unreadable PDF that comes back as a copy of a kept paper is not read twice", async () => {
     const original = pdfFile("a.pdf");
     const tree: Tree = { "a.pdf": original, "locked.pdf": new Error("NotReadableError: busy") };
