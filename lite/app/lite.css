@@ -37,6 +37,18 @@ body {
   font-weight: 600;
 }
 
+.lite .preview-label {
+  display: inline-block;
+  margin-top: 0.35rem;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  padding: 0.1rem 0.55rem;
+  color: var(--accent);
+  font-size: 0.78rem;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+}
+
 .lite section {
   margin-top: 2rem;
   padding-top: 1.25rem;

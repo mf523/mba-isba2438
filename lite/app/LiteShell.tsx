@@ -79,6 +79,7 @@ export default function LiteShell() {
     <main className="lite">
       <header>
         <p className="edition">ClaimAtlas Lite</p>
+        <p className="preview-label">Pre-release preview</p>
         <h1>{PRIVACY_PROMISE}</h1>
         <p className="muted">
           Claim-and-evidence maps across your own papers, built entirely in this browser. There is no account and no
