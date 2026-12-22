@@ -440,6 +440,30 @@ for (const via of ["folder", "files"] as const) {
       m.longTasks.length = 0;
     });
 
+    // Downstream use while the rest continue, observed in the page so the result does not
+    // depend on how often Playwright polls: the moment the first paper is ready, open its
+    // text (what the user does), and count the papers ready when that text appears.
+    await page.evaluate(() => {
+      const use = { startAt: performance.now(), firstReadyAt: 0, previewAt: 0, doneWhenPreviewShown: 0 };
+      (window as unknown as { __firstUse: typeof use }).__firstUse = use;
+      const doneCount = () => document.querySelectorAll('[data-testid="paper"][data-status="done"]').length;
+      const watcher = new MutationObserver(() => {
+        const row = document.querySelector('[data-testid="paper"][data-file="paper-01.pdf"]');
+        if (!row) return;
+        if (!use.firstReadyAt && row.getAttribute("data-status") === "done") {
+          use.firstReadyAt = performance.now();
+          row.querySelector("summary")?.click();
+        }
+        const preview = row.querySelector('[data-testid="paper-text-preview"]')?.textContent ?? "";
+        if (use.firstReadyAt && preview.includes("Collected Paper Number 1")) {
+          use.previewAt = performance.now();
+          use.doneWhenPreviewShown = doneCount();
+          watcher.disconnect();
+        }
+      });
+      watcher.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+    });
+
     const start = Date.now();
     if (via === "folder") {
       await page.getByRole("button", { name: "Pick a folder of PDFs" }).click();
@@ -459,15 +483,23 @@ for (const via of ["folder", "files"] as const) {
       }, FOLDER);
     }
 
-    // Downstream use while the rest continue: open the first ready paper's text before the collection is done.
+    // The first ready paper's text was shown before the collection was done.
+    const use = (await (
+      await page.waitForFunction(
+        () => {
+          const u = (window as unknown as { __firstUse: { previewAt: number } }).__firstUse;
+          return u.previewAt ? u : null;
+        },
+        undefined,
+        { timeout: 30_000 },
+      )
+    ).jsonValue()) as { startAt: number; firstReadyAt: number; previewAt: number; doneWhenPreviewShown: number };
     const first = paper(page, "paper-01.pdf");
-    await expect(first).toHaveAttribute("data-status", "done", { timeout: 30_000 });
-    const firstReadyMs = Date.now() - start;
-    const clickAt = Date.now();
-    await first.getByText("Show the extracted text").click();
+    await expect(first.getByTestId("paper-text-preview")).toBeVisible();
     await expect(first.getByTestId("paper-text-preview")).toContainText("Collected Paper Number 1");
-    const previewMs = Date.now() - clickAt;
-    const doneWhenPreviewShown = await page.locator('[data-testid="paper"][data-status="done"]').count();
+    const firstReadyMs = Math.round(use.firstReadyAt - use.startAt);
+    const previewMs = Math.round(use.previewAt - use.firstReadyAt);
+    const doneWhenPreviewShown = use.doneWhenPreviewShown;
     expect(doneWhenPreviewShown, "the first paper was usable before the whole collection was read").toBeLessThan(COUNT);
 
     await expect(page.getByTestId("progress-count")).toHaveText(`${COUNT} of ${COUNT} papers ready`, { timeout: 90_000 });
