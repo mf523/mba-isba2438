@@ -1,3 +1,5 @@
+> **Superseded 2026-12-21.** The daily refresh is now written by the Paperclip routine "[TPM] daily-refresh", and its format is defined in that routine's instructions. The Dec 3 template below is kept as history.
+
 # Daily Refresh — template
 
 *Save runs as `tpm/runs/daily-YYYY-MM-DD.md`. Time-box: 10 min. Source of truth for status: this file; scope source: [ROADMAP.md](../../ROADMAP.md).*
