@@ -23,13 +23,19 @@ function watch(page: Page): Watch {
 /** Processing papers makes no network call: only same-origin GETs for the page and its static files (including the PDF-reader worker). */
 function expectNoPaperTraffic(w: Watch, baseURL: string) {
   const origin = new URL(baseURL).origin;
+  // The site may be served below a base path (GitHub Pages: /<repository>).
+  const basePath = new URL(baseURL).pathname.replace(/\/$/, "");
   const offenders = w.requests
     .map((r) => ({ method: r.method(), url: new URL(r.url()), type: r.resourceType() }))
     .filter(
       ({ method, url, type }) =>
         url.origin !== origin ||
         method !== "GET" ||
-        !(url.pathname === "/" || url.pathname === "/favicon.ico" || url.pathname.startsWith("/_next/static/")) ||
+        !(
+          url.pathname === `${basePath}/` ||
+          url.pathname === `${basePath}/favicon.ico` ||
+          url.pathname.startsWith(`${basePath}/_next/static/`)
+        ) ||
         ["fetch", "xhr", "websocket", "eventsource", "ping"].includes(type),
     )
     .map(({ method, url, type }) => `${method} ${url.href} (${type})`);
@@ -131,7 +137,7 @@ test("multi-file fallback: reads papers, shows reasons for bad PDFs, keeps only 
 }) => {
   await removeFolderPicker(page);
   const w = watch(page);
-  await page.goto("/");
+  await page.goto(".");
 
   await expect(page.getByRole("button", { name: "Pick a folder of PDFs" })).toHaveCount(0);
   await expect(page.getByTestId("folder-fallback-note")).toContainText("cannot open or remember a folder");
@@ -207,7 +213,7 @@ test("multi-file fallback: reads papers, shows reasons for bad PDFs, keeps only 
 
 test("multi-file fallback: papers left waiting when the page closed ask for their files, then continue", async ({ page }) => {
   await removeFolderPicker(page);
-  await page.goto("/");
+  await page.goto(".");
   await expect(page.getByText("No papers yet.")).toBeVisible();
 
   const files = [pdf("a.pdf", textPdf("Paper A")), pdf("b.pdf", textPdf("Paper B"))];
@@ -253,7 +259,7 @@ test("multi-file fallback: papers left waiting when the page closed ask for thei
 test("folder: picks and remembers a folder; Check for new papers adds only new PDFs", async ({ page, baseURL }) => {
   await useTestFolderPicker(page);
   const w = watch(page);
-  await page.goto("/");
+  await page.goto(".");
   await writeToTestFolder(page, [
     { path: "attention.pdf", bytes: textPdf("Attention Over Evidence", { pages: 2 }) },
     { path: "2024/replication.pdf", bytes: textPdf("A Replication of Evidence Attention") },
@@ -314,7 +320,7 @@ test("folder: picks and remembers a folder; Check for new papers adds only new P
 test("folder: same-named PDFs are distinct papers, and Retry reads a file fixed in the folder without a reload", async ({ page }) => {
   await useTestFolderPicker(page);
   const w = watch(page);
-  await page.goto("/");
+  await page.goto(".");
   const [paperA, paperB] = [textPdf("Paper A"), textPdf("Paper B")];
   expect(paperA.length).toBe(paperB.length);
   await writeToTestFolder(page, [
@@ -353,7 +359,7 @@ test("folder: same-named PDFs are distinct papers, and Retry reads a file fixed 
 test("multi-file fallback: same-named PDFs are distinct papers, and a corrected copy can be picked without a reload", async ({ page }) => {
   await removeFolderPicker(page);
   const w = watch(page);
-  await page.goto("/");
+  await page.goto(".");
   const [paperA, paperB] = [textPdf("Paper A"), textPdf("Paper B")];
   expect(paperA.length).toBe(paperB.length);
 
@@ -381,17 +387,35 @@ test("multi-file fallback: same-named PDFs are distinct papers, and a corrected 
   expect(w.pageErrors).toEqual([]);
 });
 
-test("Reset Lite data also deletes the collection", async ({ page }) => {
+test("Reset Lite data also deletes the collection and clears the claim and results under Find related papers", async ({ page }) => {
   await removeFolderPicker(page);
-  await page.goto("/");
+  await page.goto(".");
   await page.getByTestId("pick-files-input").setInputFiles([pdf("a.pdf", textPdf("Paper A"))]);
   await expect(page.getByTestId("progress-count")).toHaveText("1 of 1 paper ready");
 
   await page.evaluate((key) => localStorage.setItem(key, "{damaged"), STATE_KEY);
   await page.reload();
+
+  // The saved papers can still be searched while the workspace cannot be opened.
+  const discovery = page.getByRole("region", { name: "Find related papers" });
+  const claim = discovery.getByLabel("Claim or keywords");
+  await expect(page.getByTestId("local-state-problem")).toBeVisible();
+  await claim.fill("Paper A");
+  await discovery.getByRole("button", { name: "Search collection" }).click();
+  await expect(discovery.getByRole("listitem")).toContainText("Paper A");
+
   await page.getByRole("button", { name: "Reset Lite data in this browser" }).click();
   await expect(page.getByTestId("local-state-ok")).toBeVisible();
   await expect(page.getByText("No papers yet.")).toBeVisible();
+  await expect(claim).toHaveValue("");
+  await expect(discovery.getByRole("listitem")).toHaveCount(0);
+  await expect(discovery).not.toContainText("Paper A");
+
+  // Discovery works again, on the now empty collection.
+  await claim.fill("Paper A");
+  await discovery.getByRole("button", { name: "Search collection" }).click();
+  await expect(discovery.getByRole("alert")).toHaveText("No processed papers are saved in this browser yet.");
+
   await page.reload();
   await expect(page.getByText("No papers yet.")).toBeVisible();
 });
@@ -423,7 +447,7 @@ for (const via of ["folder", "files"] as const) {
         if (text && m.progress.at(-1)?.text !== text) m.progress.push({ at: performance.now(), text });
       }).observe(document, { subtree: true, childList: true, characterData: true });
     });
-    await page.goto("/");
+    await page.goto(".");
     await expect(page.getByText("No papers yet.")).toBeVisible();
 
     // Set-up, not measured: 30 papers about the size of real ones with figures

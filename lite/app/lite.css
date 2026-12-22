@@ -197,6 +197,7 @@ body {
   padding: 0.5rem 0.75rem;
   max-height: 12rem;
   overflow: auto;
+}
 
 .lite dialog {
   width: min(28rem, calc(100% - 2rem));

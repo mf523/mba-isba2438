@@ -71,6 +71,7 @@ function LocalData({ view, onReset, onRetry }: { view: View; onReset: () => void
 export default function LiteShell() {
   const model = useLocalModel();
   const [view, setView] = useState<View>({ status: "checking" });
+  const [resetting, setResetting] = useState(false);
 
   useEffect(() => {
     const frame = requestAnimationFrame(() => setView(loadState(browserStorage())));
@@ -108,9 +109,13 @@ export default function LiteShell() {
           view={view}
           onReset={async () => {
             // Unmount the collection (closing its database) before deleting it with the rest of Lite's data.
+            // Discovery is unmounted too: that cancels a running search or judgment and drops the typed
+            // claim and its results, and nothing can be searched until the papers are gone.
             setView({ status: "checking" });
+            setResetting(true);
             await deletePaperDatabase().catch(() => undefined);
             setView(resetState(browserStorage()));
+            setResetting(false);
           }}
           onRetry={() => setView(loadState(browserStorage()))}
         />
@@ -123,7 +128,7 @@ export default function LiteShell() {
         </section>
       ) : null}
 
-      <DiscoveryPanel model={model.judge} />
+      {resetting ? null : <DiscoveryPanel model={model.judge} />}
 
       <ModelSettings model={model} />
 

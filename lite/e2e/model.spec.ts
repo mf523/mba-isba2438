@@ -57,27 +57,38 @@ async function fakeGpu(context: BrowserContext, available: boolean) {
   }, available);
 }
 
-async function fakeModelWorker(context: BrowserContext) {
-  await context.addInitScript((quote) => {
+/** With holdJudgments, each judgment waits until the page calls window.releaseJudgments(). */
+async function fakeModelWorker(context: BrowserContext, { holdJudgments = false } = {}) {
+  await context.addInitScript(({ quote, hold }) => {
+    const held: (() => void)[] = [];
+    Object.assign(window, {
+      releaseJudgments: () => {
+        const sends = held.splice(0);
+        sends.forEach((send) => send());
+        return sends.length;
+      },
+    });
     window.Worker = new Proxy(window.Worker, {
       construct(target, args) {
         if (args[1]?.name !== "claimatlas-lite-model") return Reflect.construct(target, args);
         const events = new EventTarget();
         return Object.assign(events, {
           postMessage(command: { id: number; kind: string }) {
-            queueMicrotask(() => events.dispatchEvent(new MessageEvent("message", {
+            const send = () => events.dispatchEvent(new MessageEvent("message", {
               data: command.kind === "load" ? { id: command.id, kind: "ready" } : {
                 id: command.id,
                 kind: "judgment",
                 judgment: { kind: "judged", relation: "Supports", quote, reason: "The study reports retention." },
               },
-            })));
+            }));
+            if (hold && command.kind === "judge") held.push(send);
+            else queueMicrotask(send);
           },
           terminate() {},
         });
       },
     });
-  }, paperText);
+  }, { quote: paperText, hold: holdJudgments });
 }
 
 async function watchNetwork(context: BrowserContext, baseURL: string, modelStatus = 200) {
@@ -284,5 +295,93 @@ test("searching an empty workspace reads the collection without writing to it", 
   expect(stored.names.filter((name) => name !== "claimatlas-lite")).toEqual([]);
   expect(stored.rows).toBe(0);
   expect(network.model).toEqual([]);
+  expect(network.unexpected).toEqual([]);
+});
+
+test("the consent dialog, model actions and discovery panel keep their styles outside a paper preview", async ({
+  context, page, baseURL,
+}) => {
+  await fakeGpu(context, true);
+  await watchNetwork(context, baseURL!);
+  await page.goto(".");
+
+  const panel = discovery(page);
+  await expect(panel.getByLabel("Claim or keywords")).toHaveCSS("display", "block");
+  await expect(panel.getByLabel("Claim or keywords")).toHaveCSS("border-top-left-radius", "6px");
+  const search = panel.getByRole("button", { name: "Search collection" });
+  await expect(search).toBeDisabled();
+  await expect(search).toHaveCSS("opacity", "0.55");
+
+  const prompt = await openConsent(page);
+  await expect(prompt).toHaveCSS("padding-top", "20px");
+  await expect(prompt).toHaveCSS("border-top-left-radius", "12px");
+  await expect(prompt.locator(".model-actions")).toHaveCSS("display", "flex");
+  await page.keyboard.press("Escape");
+
+  await seedCollection(page);
+  await expectKeywordLinks(page);
+  await expect(panel.getByRole("list")).toHaveCSS("list-style-type", "none");
+  await expect(panel.getByRole("listitem")).toHaveCSS("border-top-width", "1px");
+});
+
+/** Opens the page with a saved paper and a workspace that can only be reset. */
+async function openDamagedWorkspace(page: Page) {
+  await page.goto(".");
+  await expect(page.getByText("No papers yet.")).toBeVisible();
+  await seedCollection(page);
+  await page.evaluate((key) => localStorage.setItem(key, "{damaged"), STATE_KEY);
+  await page.reload();
+  await expect(page.getByTestId("local-state-problem")).toBeVisible();
+}
+
+async function expectClearedDiscovery(page: Page) {
+  const panel = discovery(page);
+  await expect(page.getByTestId("local-state-ok")).toBeVisible();
+  await expect(page.getByText("No papers yet.")).toBeVisible();
+  await expect(panel.getByLabel("Claim or keywords")).toHaveValue("");
+  await expect(panel.getByRole("listitem")).toHaveCount(0);
+  await expect(panel.getByRole("status")).toHaveCount(0);
+  await expect(panel.getByRole("alert")).toHaveCount(0);
+}
+
+test("Reset cancels a judgment that is still running, and its late answer shows nothing", async ({ context, page, baseURL }) => {
+  await fakeGpu(context, true);
+  await fakeModelWorker(context, { holdJudgments: true });
+  const network = await watchNetwork(context, baseURL!);
+  await openDamagedWorkspace(page);
+  const prompt = await openConsent(page);
+  await prompt.getByRole("button", { name: "Download model" }).click();
+  await expect(page.getByText("The local model is ready.")).toBeVisible();
+
+  await searchCollection(page);
+  await expect(discovery(page).getByText("Checking matched passages with the local model…")).toBeVisible();
+  await page.getByRole("button", { name: "Reset Lite data in this browser" }).click();
+  await expectClearedDiscovery(page);
+
+  const released = await page.evaluate(async () => {
+    const count = (window as unknown as { releaseJudgments(): number }).releaseJudgments();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    return count;
+  });
+  expect(released).toBe(1);
+  await expectClearedDiscovery(page);
+  expect(network.unexpected).toEqual([]);
+});
+
+test("Reset cancels a search that is still reading the saved papers", async ({ context, page, baseURL }) => {
+  await fakeGpu(context, false);
+  const network = await watchNetwork(context, baseURL!);
+  await openDamagedWorkspace(page);
+  await discovery(page).getByLabel("Claim or keywords").fill("wetlands carbon");
+
+  // Both clicks happen before the browser can answer the search's first database request.
+  await page.evaluate(() => {
+    const button = (label: string) => [...document.querySelectorAll("button")].find((b) => b.textContent === label)!;
+    button("Search collection").click();
+    button("Reset Lite data in this browser").click();
+  });
+  await expectClearedDiscovery(page);
+  await page.waitForTimeout(100);
+  await expectClearedDiscovery(page);
   expect(network.unexpected).toEqual([]);
 });
