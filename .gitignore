@@ -17,6 +17,10 @@
 /.next/
 /out/
 
+# ClaimAtlas Lite (separate static edition) build output
+/lite/.next/
+/lite/out/
+
 # production
 /build
 

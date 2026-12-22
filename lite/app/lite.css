@@ -1,0 +1,144 @@
+:root {
+  --ink: #1a1d29;
+  --accent: #5b4bdb;
+  --muted: #5b6075;
+  --line: #e3e3ef;
+  --danger: #b3261e;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  color: var(--ink);
+  background: #f7f7fb;
+  line-height: 1.6;
+}
+
+.lite {
+  max-width: 42rem;
+  margin: 10vh auto 4rem;
+  padding: 0 1.5rem;
+}
+
+.lite header h1 {
+  font-size: 2rem;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+  margin: 0.25rem 0 0.75rem;
+}
+
+.lite .edition {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.lite .preview-label {
+  display: inline-block;
+  margin-top: 0.35rem;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  padding: 0.1rem 0.55rem;
+  color: var(--accent);
+  font-size: 0.78rem;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+}
+
+.lite section {
+  margin-top: 2rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--line);
+}
+
+.lite h2 {
+  font-size: 1.05rem;
+  margin-bottom: 0.5rem;
+}
+
+.lite ol {
+  margin: 0.5rem 0 0.75rem 1.5rem;
+}
+
+.lite p + p {
+  margin-top: 0.5rem;
+}
+
+.lite .muted {
+  color: var(--muted);
+}
+
+.lite .problem {
+  border: 1px solid var(--danger);
+  border-left-width: 4px;
+  border-radius: 6px;
+  padding: 0.75rem 1rem;
+  background: #fff;
+}
+
+.lite button {
+  margin-top: 0.75rem;
+  font: inherit;
+  padding: 0.4rem 0.9rem;
+  border-radius: 6px;
+  border: 1px solid var(--ink);
+  background: #fff;
+  cursor: pointer;
+}
+
+.lite dialog {
+  width: min(28rem, calc(100% - 2rem));
+  margin: auto;
+  padding: 1.25rem;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+}
+
+.lite dialog::backdrop {
+  background: rgb(26 29 41 / 55%);
+}
+
+.lite .model-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.75rem;
+}
+
+.lite button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+#discovery-claim {
+  display: block;
+  width: 100%;
+  margin-top: 0.25rem;
+  padding: 0.4rem 0.6rem;
+  color: inherit;
+  font: inherit;
+  background: #fff;
+  border: 1px solid var(--ink);
+  border-radius: 6px;
+}
+
+.evidence-results {
+  list-style: none;
+}
+
+.evidence-results li {
+  margin-top: 0.8rem;
+  padding-top: 0.8rem;
+  border-top: 1px solid var(--line);
+}
+
+.evidence-results blockquote {
+  margin: 0.4rem 0;
+  padding-left: 0.75rem;
+  border-left: 3px solid var(--line);
+  white-space: pre-wrap;
+}
