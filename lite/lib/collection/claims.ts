@@ -585,7 +585,7 @@ function endsTypesetSection(
 }
 
 /** The document's body typesetting: the font, at its size, that carries the most text. */
-function bodyTyping(lines: readonly TypesetLine[]): { size: number; font: string } | null {
+export function bodyTyping(lines: readonly TypesetLine[]): { size: number; font: string } | null {
   // Weighted by characters carried, so short headings and titles never tip
   // the balance: the body of even a narrow-column paper has more lines than
   // every heading of it together.

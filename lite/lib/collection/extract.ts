@@ -8,8 +8,8 @@
  * The PDF bytes are only read here; nothing in this module stores them.
  */
 import { extractText, getDocumentProxy, getResolvedPDFJS } from "unpdf";
-import { claimsFromTypesetLines, extractClaims } from "./claims";
-import { typesetLines, type LineItem, type TypesetLine } from "./lines";
+import { bodyTyping, claimsFromTypesetLines, extractClaims } from "./claims";
+import { typesetLines, sameSize, SIZE_EPSILON, type LineItem, type TypesetLine } from "./lines";
 import type { Claim, ClaimsSource } from "./records";
 import { failure, MAX_PDF_BYTES, type ExtractionOutcome, type FailureCode } from "./failures";
 
@@ -57,6 +57,54 @@ function usableTitle(value: unknown): string | null {
     return null;
   }
   return title;
+}
+
+/**
+ * Front matter that opens a PDF's text: repository stamps, review headers,
+ * licence text (often set in larger type than the paper behind it, so size
+ * alone does not give it away as a notice).
+ */
+const FRONT_MATTER = /^(?:arxiv\b|\d{4}\.\d{4,5}(?:v\d+)?\b|preprint\b|submitted\b|published\b|under review\b|copyright\b|©|proceedings\b|https?:\/\/)/i;
+
+/**
+ * The top lines of a paper's first page that are considered for the title.
+ * Titles stand above this window's end; authors, abstract and body follow.
+ */
+const TITLE_LINES_LIMIT = 20;
+/** Lines joined into one title, when a title is set over more than one line. */
+const TITLE_LINE_LIMIT = 3;
+
+/**
+ * The title of a paper from the first page's typeset lines: papers set their
+ * title in type larger than the body, and a notice or conference line above
+ * it (an arXiv licence note, the ICLR header) is set like the body or
+ * smaller. So the first lines set like the largest type over the body are the
+ * title; consecutive lines of that size are joined, so a title set over more
+ * than one line comes out whole.
+ *
+ * Returns `null` when the typesetting cannot tell a title from the body —
+ * nothing on the first page is set larger than the body — and the title is
+ * then read from the text instead.
+ */
+export function titleFromTypesetLines(lines: readonly TypesetLine[]): string | null {
+  if (lines.length === 0) return null;
+  const body = bodyTyping(lines);
+  if (!body) return null;
+  const window = lines.slice(0, TITLE_LINES_LIMIT);
+  const abstract = window.findIndex((line) => /^abstract\b/i.test(line.text));
+  const before = (abstract < 0 ? window : window.slice(0, abstract)).filter(
+    (line) => line.text && !FRONT_MATTER.test(line.text),
+  );
+  const largest = Math.max(...before.map((line) => line.size), 0);
+  if (largest <= body.size + SIZE_EPSILON) return null;
+  const titleLines: string[] = [];
+  for (const line of before) {
+    if (sameSize(line.size, largest)) {
+      titleLines.push(line.text.replace(/[∗*†‡]+$/, "").trim());
+      if (titleLines.length >= TITLE_LINE_LIMIT) break;
+    } else if (titleLines.length) break;
+  }
+  return usableTitle(titleLines.join(" "));
 }
 
 function titleFromText(text: string): string | null {
@@ -111,8 +159,8 @@ function toLineItem(item: unknown): LineItem | null {
  * Line grouping is per page: pages are not joined by baseline, and a page's
  * own lines are read top to bottom.
  */
-async function typesetPages(pdf: PdfDocument): Promise<TypesetLine[]> {
-  const lines: TypesetLine[] = [];
+async function typesetPages(pdf: PdfDocument): Promise<TypesetLine[][]> {
+  const pages: TypesetLine[][] = [];
   for (let n = 1; n <= pdf.numPages; n++) {
     const page = await pdf.getPage(n);
     const content = await page.getTextContent();
@@ -121,23 +169,31 @@ async function typesetPages(pdf: PdfDocument): Promise<TypesetLine[]> {
       const line = toLineItem(item);
       if (line) items.push(line);
     }
-    lines.push(...typesetLines(items));
+    pages.push(typesetLines(items));
     page.cleanup();
   }
-  return lines;
+  return pages;
 }
 
-/** The claims of a paper, read while the PDF is read. */
-function claimsOf(pdf: PdfDocument, text: string): Promise<{ claims: Claim[]; claimsSource: ClaimsSource }> {
-  return (async () => {
+/**
+ * The claims of a paper. The typesetting finds a paper's abstract and
+ * introduction — and the paper's title with it; a page whose typesetting
+ * cannot be read, or whose abstract cannot be placed, leaves the claims to
+ * the text rules.
+ */
+function claimsOf(
+  typeset: TypesetLine[][] | null,
+  text: string,
+): { claims: Claim[]; claimsSource: ClaimsSource } {
+  if (typeset) {
     try {
-      const typeset = claimsFromTypesetLines(await typesetPages(pdf));
-      if (typeset !== null) return { claims: typeset, claimsSource: "typeset" as const };
+      const claims = claimsFromTypesetLines(typeset.flat());
+      if (claims !== null) return { claims, claimsSource: "typeset" as const };
     } catch {
-      // A page whose typesetting cannot be read still has its text; the text rules then read the claims.
+      // The text rules still read the claims.
     }
-    return { claims: extractClaims(text), claimsSource: "text" as const };
-  })();
+  }
+  return { claims: extractClaims(text), claimsSource: "text" as const };
 }
 
 /**
@@ -172,11 +228,25 @@ export async function extractPdf(bytes: Uint8Array, fileName: string): Promise<E
       const { info } = await pdf.getMetadata();
       title = usableTitle((info as { Title?: unknown } | undefined)?.Title);
     } catch {
-      // Many PDFs have no metadata; the text still gives a title.
+      // Many PDFs have no metadata; the typesetting and the text still give a title.
     }
-    title ??= titleFromText(text) ?? (fileName.replace(/\.pdf$/i, "").trim() || "Untitled paper");
+    // The typeset lines are read once: they find the abstract for the claims
+    // and the title, so a notice above the title or a title set over more
+    // than one line does not lose to the plain text's first usable line.
+    let typeset: TypesetLine[][] | null = null;
+    try {
+      typeset = await typesetPages(pdf);
+    } catch {
+      // A page whose typesetting cannot be read still has its text.
+    }
+    if (!title) {
+      title =
+        titleFromTypesetLines(typeset?.[0] ?? []) ??
+        titleFromText(text) ??
+        (fileName.replace(/\.pdf$/i, "").trim() || "Untitled paper");
+    }
 
-    const { claims, claimsSource } = await claimsOf(pdf, text);
+    const { claims, claimsSource } = claimsOf(typeset, text);
 
     return { ok: true, title, text, pageCount: pdf.numPages, claims, claimsSource };
   } catch (error) {

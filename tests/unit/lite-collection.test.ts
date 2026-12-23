@@ -12,7 +12,7 @@ import {
 import { classifyOpenError, extractPdf, MAX_PDF_BYTES } from "../../lite/lib/collection/extract";
 import { createWorkerExtractor, type Extract } from "../../lite/lib/collection/extractor";
 import { claimId } from "../../lite/lib/collection/claims";
-import { typesetPdf } from "../../lite/test-support/pdfs";
+import { typesetPdf, type TypesetLineSpec } from "../../lite/test-support/pdfs";
 import { failure, FAILURE_MESSAGES, type ExtractionOutcome } from "../../lite/lib/collection/failures";
 import {
   RETAINED_PAPER_FIELDS,
@@ -446,6 +446,63 @@ describe("failure reasons", () => {
   it("falls back to the first text line, then the file name, for the title", async () => {
     const result = await extract(textPdf("A Study of Claim Maps", { metadataTitle: false }));
     expect(result).toMatchObject({ ok: true, title: "A Study of Claim Maps" });
+  });
+
+  /** Ten 10pt body lines, like the first page's prose; nothing set larger on its own. */
+  const body: TypesetLineSpec[] = Array.from({ length: 10 }, (_, i) => ({
+    pieces: [{ text: `We study claim ${i}: grounding a statement in a verbatim quotation from its source reduces error.` }],
+  }));
+
+  it.each([
+    [
+      "a larger notice above the title",
+      [
+        { pieces: [{ text: "Provided proper attribution is provided, Google hereby grants permission", size: 12 }] },
+        { pieces: [{ text: "to reproduce the tables and figures in this paper", size: 12 }] },
+        { pieces: [{ text: "scholarly works.", size: 12 }] },
+        { pieces: [{ text: "Attention Is All You Need", font: "timesBold", size: 17.2 }] },
+      ],
+      "Attention Is All You Need",
+    ],
+    [
+      "a conference line above a two-line title",
+      [
+        { pieces: [{ text: "Published as a conference paper at ICLR 2021" }] },
+        { pieces: [{ text: "AN IMAGE IS WORTH 16X16 WORDS:", font: "timesBold", size: 13.8 }] },
+        { pieces: [{ text: "TRANSFORMERS FOR IMAGE RECOGNITION AT SCALE", font: "timesBold", size: 13.8 }] },
+      ],
+      "AN IMAGE IS WORTH 16X16 WORDS: TRANSFORMERS FOR IMAGE RECOGNITION AT SCALE",
+    ],
+    [
+      "a two-line title",
+      [
+        { pieces: [{ text: "BERT: Pre-training of Deep Bidirectional", font: "timesBold", size: 14.3 }] },
+        { pieces: [{ text: "Transformers for Language Understanding", font: "timesBold", size: 14.3 }] },
+      ],
+      "BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding",
+    ],
+    [
+      "a title with footnote marks on its own baseline",
+      [
+        { pieces: [{ text: "Language Models are Few-Shot Learners", font: "timesBold", size: 17.2 }] },
+        { pieces: [{ text: "*", size: 7 }] },
+      ],
+      "Language Models are Few-Shot Learners",
+    ],
+    [
+      "a repository header set larger than the title",
+      [
+        { pieces: [{ text: "Published as a conference paper at ICLR 2015", size: 20 }] },
+        { pieces: [{ text: "NEURAL MACHINE TRANSLATION BY JOINTLY", font: "timesBold", size: 13.8 }] },
+        { pieces: [{ text: "LEARNING TO ALIGN AND TRANSLATE", font: "timesBold", size: 13.8 }] },
+      ],
+      "NEURAL MACHINE TRANSLATION BY JOINTLY LEARNING TO ALIGN AND TRANSLATE",
+    ],
+  ])("the title is kept whole above %s", async (_label, titleLines, expected) => {
+    const result = await extract(typesetPdf([...(titleLines as TypesetLineSpec[]), ...body]));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.title).toBe(expected);
   });
 
   it.each([
