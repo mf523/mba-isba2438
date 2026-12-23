@@ -667,6 +667,127 @@ test("a first map saved in another tab does not displace this tab's claim list w
   await expect(reopened.locator(`[data-testid="map-link"][data-claim="${claimId(claims[2])}"]`)).toHaveCount(0);
 });
 
+test("a waiting selected claim survives another tab's untick and gains its link when a matching source is added", async ({ context, page }) => {
+  // The review's two-tab case, extended through the newly matching source.
+  // Tab A keeps a selected claim that has no link yet, waiting for a paper
+  // whose text shares its words. Tab B shows an older, disjoint claim list
+  // for the same root, read from before the paper's claims were stored
+  // again. B's untick names one of its own claims, an id the saved map does
+  // not hold, so only that checkbox changes: A's waiting claim stays
+  // selected, and the next Find evidence run links the newly added paper
+  // to it. The old whole-list edit dropped the waiting claim instead, and
+  // the run produced zero links to the new source.
+  const waitingClaim = "Mangrove propagules drift across reef flats during the monsoon season.";
+  const ownClaims = [
+    "Coastal wetlands retain carbon in their soils for many centuries.",
+    "Restored marshes accumulate that carbon within a few years of rewetting.",
+    waitingClaim,
+  ];
+  // The older reading B holds. Its first claim matches the carbon source, the
+  // waiting claim matches nothing in the collection yet.
+  const olderClaims = ["Estuary salinity gradients shape the carbon storage of marsh plants.", "Tidal exchange controls the sediment budget of the mud flats."];
+  const carbonSource = "Earlier surveys found the same retention of carbon in restored marshes.";
+
+  await fakeGpu(context, false);
+  await page.goto(".");
+  await seedPapers(page, [
+    { id: rootId, title: rootTitle, text: rootText, claims: olderClaims },
+    { id: "src", title: "Carbon report", text: carbonSource },
+    { id: rootId, title: rootTitle, text: rootText, claims: ownClaims },
+  ]);
+  await page.reload();
+  const region = mapRegion(page);
+  await region.getByLabel("Start from a paper").selectOption(rootTitle);
+  await expect(region.getByTestId("claim-list")).toBeVisible();
+  // The first three claims are preselected; none of the three has a link yet.
+  const boxes = region.getByRole("checkbox");
+  await expect(boxes).toHaveCount(3);
+
+  // Tab B builds the first map from the older, disjoint list, so tab A
+  // builds over it and carries its own claim list into the saved map.
+  const other = await context.newPage();
+  await other.goto(".");
+  await seedPapers(other, [{ id: rootId, title: rootTitle, text: rootText, claims: olderClaims }]);
+  await other.reload();
+  const otherRegion = mapRegion(other);
+  await otherRegion.getByLabel("Start from a paper").selectOption(rootTitle);
+  await expect(otherRegion.getByTestId("claim-list")).toBeVisible();
+  await otherRegion.getByRole("button", { name: "Build evidence map" }).click();
+  await expect(otherRegion.getByTestId("map-evidence")).toBeVisible();
+
+  await region.getByRole("button", { name: "Build evidence map" }).click();
+  await expect(region.getByTestId("map-evidence")).toBeVisible();
+  // Exactly the two matching claims earned links; the waiting claim has none.
+  await expect(region.locator(`[data-testid="map-link"][data-claim="${claimId(ownClaims[0])}"]`)).toHaveCount(1);
+  await expect(region.locator(`[data-testid="map-link"][data-claim="${claimId(ownClaims[1])}"]`)).toHaveCount(1);
+  await expect(region.locator(`[data-testid="map-link"][data-claim="${claimId(waitingClaim)}"]`)).toHaveCount(0);
+  for (const index of [0, 1, 2]) await expect(boxes.nth(index)).toBeChecked();
+
+  await otherRegion.getByRole("checkbox").nth(0).uncheck();
+
+  // A reopens the map from storage: all three claims stay selected and the
+  // two links are kept.
+  await page.reload();
+  const reopened = mapRegion(page);
+  await reopened.getByLabel("Start from a paper").selectOption(rootTitle);
+  await expect(reopened.getByTestId("map-evidence")).toBeVisible();
+  const reopenedBoxes = reopened.getByRole("checkbox");
+  await expect(reopenedBoxes).toHaveCount(3);
+  for (const index of [0, 1, 2]) await expect(reopenedBoxes.nth(index)).toBeChecked();
+  await expect(reopened.locator(`[data-testid="map-link"][data-claim="${claimId(ownClaims[0])}"]`)).toHaveCount(1);
+  await expect(reopened.locator(`[data-testid="map-link"][data-claim="${claimId(ownClaims[1])}"]`)).toHaveCount(1);
+  await expect(reopened.locator(`[data-testid="map-link"][data-claim="${claimId(waitingClaim)}"]`)).toHaveCount(0);
+
+  // A paper whose text shares the waiting claim's words joins the collection;
+  // the next Find evidence run links it to that claim.
+  await seedPapers(page, [{ id: "added", title: "Mangrove review", text: "On the reef flats, drifting mangrove propagules settle each monsoon season." }]);
+  await reopened.getByRole("button", { name: "Find evidence" }).click();
+  const waiting = reopened.locator(`[data-testid="map-link"][data-claim="${claimId(waitingClaim)}"]`);
+  await expect(waiting).toHaveCount(1);
+  await expect(waiting).toContainText("Mangrove review");
+  for (const index of [0, 1, 2]) await expect(reopenedBoxes.nth(index)).toBeChecked();
+  await expect(reopened.locator(`[data-testid="map-link"][data-claim="${claimId(ownClaims[0])}"]`)).toHaveCount(1);
+  await expect(reopened.locator(`[data-testid="map-link"][data-claim="${claimId(ownClaims[1])}"]`)).toHaveCount(1);
+});
+
+test("a tick made after another tab opened survives the same claim list's checkbox edit after a reload", async ({ context, page }) => {
+  // Two tabs hold the same claim list. B opens while claim 4 is unticked; A
+  // ticks claim 4 afterwards; B then unticks claim 2. B's one-claim edit
+  // clears only claim 2, and the later tick survives the reload. No source
+  // paper is seeded, so claim 2 has no link and its untick can take hold,
+  // and none of the claims is protected by a saved link. The old whole-list
+  // edit rebuilt the selection from B's older snapshot and dropped claim 4.
+  await fakeGpu(context, false);
+  await page.goto(".");
+  await seedPapers(page, [{ id: rootId, title: rootTitle, text: rootText, claims }]);
+  await page.reload();
+  const region = mapRegion(page);
+  await region.getByLabel("Start from a paper").selectOption(rootTitle);
+  await expect(region.getByTestId("claim-list")).toBeVisible();
+  await region.getByRole("button", { name: "Build evidence map" }).click();
+  await expect(region.getByTestId("map-evidence")).toBeVisible();
+
+  const other = await context.newPage();
+  await other.goto(".");
+  const otherRegion = mapRegion(other);
+  await otherRegion.getByLabel("Start from a paper").selectOption(rootTitle);
+  await expect(otherRegion.getByTestId("map-evidence")).toBeVisible();
+
+  await region.getByRole("checkbox").nth(3).check();
+  await otherRegion.getByRole("checkbox").nth(1).uncheck();
+
+  await page.reload();
+  const reopened = mapRegion(page);
+  await reopened.getByLabel("Start from a paper").selectOption(rootTitle);
+  await expect(reopened.getByTestId("map-evidence")).toBeVisible();
+  const boxes = reopened.getByRole("checkbox");
+  await expect(boxes).toHaveCount(4);
+  await expect(boxes.nth(0)).toBeChecked();
+  await expect(boxes.nth(1)).not.toBeChecked();
+  await expect(boxes.nth(2)).toBeChecked();
+  await expect(boxes.nth(3)).toBeChecked();
+});
+
 test("a review choice returns with its link when the claim is mapped again", async ({ context, page }) => {
   const judgment = { kind: "judged", relation: "Supports", quote: sourceText, reason: "The report documents retention in restored marshes." } as const;
   await fakeGpu(context, true);
