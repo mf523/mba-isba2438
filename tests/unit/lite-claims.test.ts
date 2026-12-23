@@ -471,6 +471,216 @@ describe("claims read from a PDF's typesetting", () => {
   });
 });
 
+describe("claim reader, run by run (the decision's eleven cases)", () => {
+  // Cases 1-9 are generated PDFs through `extractPdf`; 10 and 11 run on
+  // `sentencesOf`. In 1 to 5 the prose is 10 pt and the note is two 8 pt
+  // lines carrying more characters than the prose above them, so a size
+  // estimate that counts characters reads the note as the main text.
+  const abstractFirst = "Wetland soils hold carbon that rewetting returns to the atmosphere as methane.";
+  const abstractSecond = "The survey followed twelve restored marshes over five seasons of rewetting.";
+  const intro = "Restored marshes hold that carbon longer than drained fields in every survey reported here.";
+  const methods = "Soil cores were taken at three depths and measured by dry combustion on each site.";
+  const noteLong = "1 The authors thank the wetland observatory for its long record of station work and its technicians.";
+  const noteCrew = "The tower crew kept the measurements running through the two coldest winters on record at the site.";
+
+  const abstractSection = (heading: TypesetLineSpec): TypesetLineSpec[] => [
+    heading,
+    { pieces: [{ text: "1. Introduction", font: "bold", size: 12 }] },
+    { pieces: [{ text: intro, size: 10 }] },
+    { pieces: [{ text: "2. Methods", font: "bold", size: 12 }] },
+    { pieces: [{ text: methods, size: 10 }] },
+  ];
+  const noteSection = (markerAt10 = false): TypesetLineSpec[] => [
+    markerAt10
+      ? { pieces: [{ text: "1", size: 10 }, { text: ` ${noteLong.slice(2)}`, size: 8 }] }
+      : { pieces: [{ text: noteLong, size: 8 }] },
+    { pieces: [{ text: noteCrew, size: 8 }] },
+  ];
+
+  async function claimsOf(lines: readonly TypesetLineSpec[], name: string): Promise<string[]> {
+    const result = await extractPdf(typesetPdf(lines, { title: name }), `${name}.pdf`);
+    if (!result.ok) throw new Error(result.failure.message);
+    expect(result.claimsSource).toBe("typeset");
+    return result.claims.map((claim) => claim.text);
+  }
+
+  it("case 1: a mixed-size label does not let a note below become a claim", async () => {
+    // "ABSTRACT:" is set as a 12 pt bold "A" and an 8 pt bold "BSTRACT:";
+    // the old reader took the smallest run for the prose size and read the
+    // longer note as the main text.
+    const claims = await claimsOf(
+      [
+        { pieces: [{ text: "A", font: "bold", size: 12 }, { text: "BSTRACT:", font: "bold", size: 8 }, { text: ` ${abstractFirst}`, size: 10 }] },
+        { pieces: [{ text: abstractSecond, size: 10 }] },
+        ...noteSection(),
+        ...abstractSection({ pieces: [] }),
+      ],
+      "Mixed Label",
+    );
+    expect(claims).toEqual([abstractFirst, abstractSecond, intro]);
+  });
+
+  it("case 2: a smaller digit inside the first prose line does not let a note become a claim", async () => {
+    // The digit "4" of "CH4" is set at 7 pt inside the 10 pt prose; the old
+    // reader took the smallest run of the line for the prose size.
+    const claims = await claimsOf(
+      [
+        { pieces: [{ text: "Abstract:", font: "bold", size: 12 }, { text: " Wetland CH", size: 10 }] },
+        { y: 724, x: 176, pieces: [{ text: "4", size: 7 }] },
+        { y: 724, x: 184, pieces: [{ text: " returns to the atmosphere as methane.", size: 10 }] },
+        { pieces: [{ text: abstractSecond, size: 10 }] },
+        ...noteSection(),
+        ...abstractSection({ pieces: [] }),
+      ],
+      "Small Digit",
+    );
+    expect(claims).toEqual(["Wetland CH4 returns to the atmosphere as methane.", abstractSecond, intro]);
+  });
+
+  it("case 3: a note below an own-line abstract with one prose line is not offered", async () => {
+    const claims = await claimsOf(
+      [
+        { pieces: [{ text: "Abstract", font: "bold", size: 12 }] },
+        { pieces: [{ text: abstractFirst, size: 10 }] },
+        ...noteSection(),
+        ...abstractSection({ pieces: [] }),
+      ],
+      "Own Line Abstract",
+    );
+    expect(claims).toEqual([abstractFirst, intro]);
+  });
+
+  it("case 4: a note below an introduction with one prose line is not offered", async () => {
+    const claims = await claimsOf(
+      [
+        { pieces: [{ text: "Abstract", font: "bold", size: 12 }] },
+        { pieces: [{ text: abstractFirst, size: 10 }] },
+        { pieces: [{ text: "1. Introduction", font: "bold", size: 12 }] },
+        { pieces: [{ text: intro, size: 10 }] },
+        ...noteSection(),
+        { pieces: [{ text: "2. Methods", font: "bold", size: 12 }] },
+        { pieces: [{ text: methods, size: 10 }] },
+      ],
+      "Intro Note",
+    );
+    expect(claims).toEqual([abstractFirst, intro]);
+  });
+
+  it("case 5: a note line that opens with one 10 pt character is not offered", async () => {
+    const claims = await claimsOf(
+      [
+        { pieces: [{ text: "Abstract", font: "bold", size: 12 }] },
+        { pieces: [{ text: abstractFirst, size: 10 }] },
+        { pieces: [{ text: abstractSecond, size: 10 }] },
+        ...noteSection(true),
+        ...abstractSection({ pieces: [] }),
+      ],
+      "Marker Note",
+    );
+    expect(claims).toEqual([abstractFirst, abstractSecond, intro]);
+  });
+
+  it("case 6: an inline label set smaller than its prose loses no abstract line", async () => {
+    const claims = await claimsOf(
+      [
+        { pieces: [{ text: "Abstract:", size: 9 }, { text: ` ${abstractFirst}`, size: 10 }] },
+        { pieces: [{ text: abstractSecond, size: 10 }] },
+        ...abstractSection({ pieces: [] }),
+      ],
+      "Small Label",
+    );
+    expect(claims).toEqual([abstractFirst, abstractSecond, intro]);
+  });
+
+  it("case 7: an inline label set exactly like its prose keeps a wrapped sentence whole", async () => {
+    const claims = await claimsOf(
+      [
+        { pieces: [{ text: "Abstract: Wetland soils hold carbon that rewetting", size: 10 }] },
+        { pieces: [{ text: "returns to the atmosphere as methane.", size: 10 }] },
+        ...abstractSection({ pieces: [] }),
+      ],
+      "Same Typing Label",
+    );
+    expect(claims).toEqual(["Wetland soils hold carbon that rewetting returns to the atmosphere as methane.", intro]);
+  });
+
+  it("case 8: bold words set at prose size in the next line keep the sentence whole", async () => {
+    const claims = await claimsOf(
+      [
+        { pieces: [{ text: "Abstract:", font: "bold", size: 10 }, { text: " Wetland soils hold carbon that rewetting", size: 10 }] },
+        { pieces: [{ text: "returns to the atmosphere as ", size: 10 }, { text: "methane", font: "bold", size: 10 }, { text: " across twelve marshes.", size: 10 }] },
+        ...abstractSection({ pieces: [] }),
+      ],
+      "Bold Words",
+    );
+    expect(claims).toEqual([
+      "Wetland soils hold carbon that rewetting returns to the atmosphere as methane across twelve marshes.",
+      intro,
+    ]);
+  });
+
+  it("case 9: a phrase whose run starts past the column gap stays on its sentence", async () => {
+    // A two-column page. The last piece of the second abstract line is set
+    // in another font ("times", for an italic phrase) and its run starts at
+    // 258.0, past the page's column gap (the columns leave x 253…330 open),
+    // with a gap of 4.0 points from the piece before it (that piece's
+    // Helvetica run ends at 254.0). The run must stay on its line; the old
+    // reader moved it into the other column and the sentence lost its words.
+    const firstPart: TypesetLineSpec = { y: 668, x: 60, pieces: [{ text: "In this study we introduce a novel pooling of", size: 10 }] };
+    const crossedPart: TypesetLineSpec = { y: 668, x: 255.5, pieces: [{ text: " layers, so the detector shares them directly.", font: "times", size: 10 }] };
+    const lines: TypesetLineSpec[] = [];
+    const rows: { y: number; left: string[]; right: string[] }[] = [
+      { y: 652, left: ["Layers were compared across twelve marshes at"], right: ["1. Introduction"] },
+      { y: 636, left: ["each of the three study years combined."], right: ["Coastal detector designs deserve wider"] },
+      { y: 620, left: ["A second survey confirmed the pooled set."], right: ["attention across the surveyed places."] },
+      { y: 604, left: [], right: ["2. Methods"] },
+      { y: 588, left: ["2. Methods"], right: ["Soil cores were dried at the same"] },
+      { y: 572, left: ["Detector pairs were compared on the same"], right: ["temperatures for both comparison sites."] },
+      { y: 556, left: ["test images under the same protocol."], right: ["The cores were weighed per unit."] },
+      { y: 540, left: ["Cores were dried and weighed per unit."], right: ["Another line for the body flow here."] },
+      { y: 524, left: ["Soil moisture was logged every day here."], right: ["3. Results"] },
+      { y: 508, left: [], right: ["Pooling varied with the season here."] },
+      { y: 492, left: [], right: ["Winter runs matched the open water."] },
+      { y: 476, left: [], right: ["Spring runs kept the pooled set stable."] },
+      { y: 460, left: [], right: ["Summer runs dropped the pooled set."] },
+      { y: 444, left: [], right: ["Autumn runs recovered it fully here."] },
+    ];
+    lines.push(
+      { y: 684, x: 60, pieces: [{ text: "Abstract", font: "bold", size: 12 }] },
+      firstPart,
+      crossedPart,
+    );
+    for (const row of rows) {
+      for (const text of row.left) {
+        lines.push({ y: row.y, x: 60, pieces: text.endsWith("Methods") ? [{ text, font: "bold", size: 12 }] : [{ text, size: 10 }] });
+      }
+      for (const text of row.right) {
+        lines.push({ y: row.y, x: 330, pieces: ["Introduction", "Methods", "Results"].some((word) => text.endsWith(word)) ? [{ text, font: "bold", size: 12 }] : [{ text, size: 10 }] });
+      }
+    }
+    const claims = await claimsOf(lines, "Across the Gutter");
+    expect(claims).toEqual([
+      "In this study we introduce a novel pooling of layers, so the detector shares them directly.",
+      "Layers were compared across twelve marshes at each of the three study years combined.",
+      "A second survey confirmed the pooled set.",
+      "Coastal detector designs deserve wider attention across the surveyed places.",
+    ]);
+  });
+
+  it("case 10: a citation fragment joins the sentence before it", () => {
+    const whole = "The breakthrough by Krizhevsky et al. [7] was due to supervised training of a large network.";
+    expect(sentencesOf(`${whole} A second survey followed.`)).toEqual([whole, "A second survey followed."]);
+  });
+
+  it("case 11: a parenthesis that is never closed holds no sentence open", () => {
+    expect(sentencesOf("Sampling stopped early (the second tower failed. A later survey agreed. The third followed.")).toEqual([
+      "Sampling stopped early (the second tower failed.",
+      "A later survey agreed.",
+      "The third followed.",
+    ]);
+  });
+});
+
 describe("claims for a stored paper", () => {
   it("returns the stored claims of a paper read by the typesetting or the text rules", () => {
     const stored = { id: "claim-1", text: "Stored claim sentence that stands for an offered claim here." };
