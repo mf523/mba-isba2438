@@ -1226,7 +1226,7 @@ test("a claim that could not be taken off the saved map is taken off by the next
   await addFiles(page);
   await expectReady(page, 3);
   await buildMap(page);
-  const removeButton = paperMap(page).getByRole("button", { name: `Remove claim: ${REMOVED_CLAIM}` });
+  const removeButton = page.getByRole("button", { name: `Remove claim: ${REMOVED_CLAIM}` });
   const claimId = await paperMap(page).locator(".map-claim").filter({ has: removeButton }).getByTestId("map-link").first().getAttribute("data-claim");
   await paperMap(page).locator(`[data-claim="${claimId}"]`).first().getByRole("button", { name: /^Agree/ }).click();
   await allowSaving(page, false);
