@@ -21,12 +21,14 @@ import { normalizeClaim } from "../claim-text";
 import type { Claim } from "../collection/records";
 import type { SearchPaper } from "../model/discovery";
 import {
+  hasValidExtras,
   NEW_MAP_ID,
   recheckClaims,
   verifyMapLinks,
   type Judge,
   type MapFailure,
   type MapLink,
+  type MapSource,
   type Review,
   type TextSource,
 } from "./map";
@@ -36,6 +38,10 @@ export const CLAIM_MAP_SCHEMA_VERSION = 1;
 export type ClaimMap = {
   schemaVersion: number;
   id: string;
+  /** The name the user gave the map; without one, `mapTitle` names it. */
+  title?: string;
+  /** The papers of a map that was opened from a file. */
+  sources?: MapSource[];
   /** The id of the user's own claim, which is the root of this map. */
   claimId: string;
   /** The claim as the user wrote it. */
@@ -171,6 +177,7 @@ export function isClaimMap(value: unknown): value is ClaimMap {
   const map = value as Record<string, unknown>;
   return (
     typeof map.id === "string" &&
+    hasValidExtras(map) &&
     typeof map.claimId === "string" &&
     typeof map.claimText === "string" &&
     typeof map.builtAt === "string" &&

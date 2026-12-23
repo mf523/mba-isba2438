@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import { claimLength, MAX_CLAIM_CHARACTERS } from "../lib/claim-text";
-import { readSearchPapers } from "../lib/collection/search-papers";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import { onChange, type Change } from "../lib/changes";
+import { claimLength, MAX_CLAIM_CHARACTERS, sameClaim } from "../lib/claim-text";
+import { readPaperIds, readSearchPapers } from "../lib/collection/search-papers";
 import {
   clearAutoDraft,
   deleteSavedDraft,
@@ -15,7 +16,9 @@ import type { LocalJudge } from "../lib/model/client";
 import { RELATED_LABEL } from "../lib/model/discovery";
 import { buildClaimMap, claimOf, mergeClaimEdits, verifyClaimMap, type ClaimMap } from "../lib/map/claim-map";
 import { readClaimMaps, saveClaimMap } from "../lib/map/claim-store";
+import { isFromPaper, missingPapers, withoutPaper } from "../lib/map/content";
 import type { MapLink, Review } from "../lib/map/map";
+import MissingPapers, { NotCheckedNote } from "./MissingPapers";
 
 /**
  * Build a map from a claim of the user's own (Linear LRR-6, lite PRD L-5).
@@ -32,6 +35,10 @@ import type { MapLink, Review } from "../lib/map/map";
  * - The map belongs to the claim it was built from: changing the claim
  *   cancels the running check, clears what the page says about it, and drops
  *   the result of a check that answers late.
+ * - A map from a file (Linear LRR-7) can be opened without its papers: its
+ *   quotes are shown as the file holds them, and Find evidence is off until the
+ *   papers are in the collection. A paper or a map that is deleted is gone from
+ *   here at once.
  */
 
 type Status = string;
@@ -78,6 +85,11 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
   // when the claim changes, and it is started again when that claim is
   // written once more, so its map comes back with it.
   const verifying = useRef<string | null>(null);
+  // True while a saved map is being read and verified.
+  const opening = useRef(false);
+  // The papers that are ready, once they are known: a map from a file may need others.
+  const [ready, setReady] = useState<readonly { id: string }[] | null>(null);
+  const panel = useRef<HTMLDivElement>(null);
 
   /** Shows a map on the page and remembers which claim it belongs to. */
   const showMap = useCallback((next: ClaimMap | null) => {
@@ -96,6 +108,7 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
     // The operation that owned `busy` no longer does, and its answer is
     // dropped when it arrives.
     opSeq.current += 1;
+    opening.current = false;
     setBusy(false);
     setStatus("");
   }
@@ -109,6 +122,7 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
     const seq = ++opSeq.current;
     const id = claimOf(text).id;
     verifying.current = id;
+    opening.current = false;
     setVerifyProblem("");
     const stored = readClaimMaps();
     const found = stored.maps.find((candidate) => candidate.claimId === id);
@@ -122,9 +136,11 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
       setHiddenCount(null);
       return;
     }
+    opening.current = true;
     try {
       const fresh = await readSearchPapers();
       if (opSeq.current !== seq) return;
+      setReady(fresh);
       const textById = new Map(fresh.map((candidate) => [candidate.id, candidate.text]));
       const verified = await verifyClaimMap(found, (paperId) => Promise.resolve(textById.get(paperId) ?? null));
       if (opSeq.current !== seq) return;
@@ -145,6 +161,8 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
       showMap(null);
       setHiddenCount(null);
       setVerifyProblem("The saved papers could not be opened, so this map was not verified. Try again.");
+    } finally {
+      if (opSeq.current === seq) opening.current = false;
     }
   }, [showMap]);
 
@@ -173,9 +191,72 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
     })();
     return () => {
       cancelled = true;
+      // Nothing that is still running may save a map once the panel is gone:
+      // the user may have deleted all data.
       active.current?.abort();
+      opSeq.current += 1;
     };
   }, [showSavedMap]);
+
+  /**
+   * Shows a saved map and puts its claim in the field. The claim the user was
+   * writing stays in this browser as the auto-draft until they write again.
+   */
+  function openMap(saved: ClaimMap) {
+    cancelRunning();
+    setClaim(saved.claimText);
+    setError("");
+    setProblem("");
+    setVerifyProblem("");
+    setHiddenCount(null);
+    const draft = readDrafts().state.auto;
+    setNotice(
+      draft && !sameClaim(draft, saved.claimText)
+        ? "The claim you were writing is still your draft: reload the page to go back to it. Writing in the field now replaces it."
+        : "",
+    );
+    if (mapRef.current && mapRef.current.claimId !== saved.claimId) showMap(null);
+    void showSavedMap(saved.claimText);
+    panel.current?.scrollIntoView({ block: "start" });
+    panel.current?.focus({ preventScroll: true });
+  }
+
+  /** Follows what was opened or deleted elsewhere on the page, or deleted in another tab. */
+  const followChange = useEffectEvent((change: Change) => {
+    const id = claimOf(claim).id;
+    if (change.kind === "open-map" && !isFromPaper(change.map)) {
+      openMap(change.map);
+    } else if (change.kind === "map-deleted" && change.claimId !== null) {
+      // Also a map that is only remembered for its claim must not come back.
+      if (mapRef.current?.claimId === change.claimId) showMap(null);
+      if (change.claimId !== id) return;
+      cancelRunning();
+      setHiddenCount(null);
+      // A map that was replaced by one from a file is shown as it is now.
+      if (readClaimMaps().maps.some((candidate) => candidate.claimId === id)) void showSavedMap(claim);
+      else setStatus("This map was deleted.");
+    } else if (change.kind === "paper-deleted") {
+      setReady((current) => current && current.filter((paper) => paper.id !== change.paperId));
+      const reopen = opening.current;
+      if (busy) {
+        cancelRunning();
+        setStatus("A paper was deleted, so the check was stopped. You can start it again.");
+      }
+      if (mapRef.current) {
+        mapRef.current = withoutPaper(mapRef.current, change.paperId);
+        setMap((shown) => shown && mapRef.current);
+      }
+      // The saved map no longer holds the paper's links: it is read again.
+      if (reopen) void showSavedMap(claim);
+    } else if (change.kind === "papers-changed") {
+      const wasMissing = map && ready ? missingPapers(map, ready).length : 0;
+      setReady(change.ready);
+      // A map from a file may have found its papers: its quotes can be checked now.
+      if (opening.current || wasMissing) void showSavedMap(claim);
+    }
+  });
+
+  useEffect(() => onChange((change) => followChange(change)), []);
 
   /** The claim as it is written: the auto-draft keeps it, and a rejected claim never replaces a valid one. */
   function changeClaim(next: string) {
@@ -279,6 +360,7 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
     const controller = new AbortController();
     active.current = controller;
     const seq = ++opSeq.current;
+    opening.current = false;
     setBusy(true);
     setProblem("");
     setVerifyProblem("");
@@ -291,6 +373,7 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
         setStatus("No processed papers are ready in this browser, so a map cannot start yet.");
         return;
       }
+      setReady(fresh);
       const textById = new Map(fresh.map((candidate) => [candidate.id, candidate.text]));
       // What this check builds on is the claim map as it is saved in storage
       // right now, reviews and removals included: another tab's edits since
@@ -311,14 +394,21 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
         now: () => new Date(),
         earlier,
       });
+      // A paper deleted while the check ran (in another tab, too) must not come
+      // back into the map with its links.
+      const kept = await readPaperIds();
       if (controller.signal.aborted || opSeq.current !== seq) return;
+      const checked = fresh.reduce(
+        (current, paper) => (kept.has(paper.id) ? current : withoutPaper(current, paper.id) ?? current),
+        result,
+      );
       // Reconcile the edits the user made while the check ran: a link removed
       // in the meantime stays removed, and review choices are kept by key.
       // The map on the screen is the one that holds those edits, so they are
       // merged into the result of this check. A check must not undo them, not
       // even when the result cannot be written to storage.
       const current = mapRef.current;
-      const reconciled = current && current.claimId === id ? mergeClaimEdits(result, current) : result;
+      const reconciled = current && current.claimId === id ? mergeClaimEdits(checked, current) : checked;
       const saved = saveClaimMap(reconciled, { kind: "replace" });
       if (saved.problem) setProblem(saved.problem);
       // What the page shows is the map it verified with the edits the user
@@ -369,9 +459,10 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
   const length = claimLength(claim);
   const tooLongClaim = length > MAX_CLAIM_CHARACTERS;
   const canUse = length > 0 && !tooLongClaim;
+  const missing = map && ready ? missingPapers(map, ready) : [];
 
   return (
-    <div className="claim-map" data-testid="claim-map-panel">
+    <div className="claim-map" data-testid="claim-map-panel" ref={panel} tabIndex={-1}>
       <label htmlFor="claim-input">Your claim</label>
       <textarea
         id="claim-input"
@@ -403,7 +494,8 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
           className="primary"
           data-testid="claim-build-button"
           onClick={() => void build()}
-          disabled={!canUse || busy}
+          disabled={!canUse || busy || missing.length > 0}
+          aria-describedby={missing.length > 0 ? "claim-map-missing" : undefined}
         >
           {map ? "Find evidence" : "Build evidence map"}
         </button>
@@ -466,6 +558,7 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
               word in the saved paper text, so that judgment is not shown.
             </p>
           ) : null}
+          <MissingPapers id="claim-map-missing" missing={missing} rootId={null} />
           {map.links.length === 0 ? (
             <p className="muted small" data-testid="claim-map-empty">
               No evidence linked for your claim yet. Find evidence can look again.
@@ -490,6 +583,7 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
                     ) : (
                       <p className="muted small">{link.passage}</p>
                     )}
+                    {missing.some((paper) => paper.id === link.paperId) ? <NotCheckedNote /> : null}
                     <p className="review-state" data-testid="review-state">
                       {choice === "agree" ? "You agree with this link." : choice === "disagree" ? "You disagree with this link." : ""}
                     </p>

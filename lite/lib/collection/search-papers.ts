@@ -77,9 +77,22 @@ export async function readSearchPapers(): Promise<SearchPaper[]> {
           text,
           claims: claimsOf(plain),
           claimsSource: source === "typeset" || source === "text" ? source : null,
+          fingerprint: typeof plain.fingerprint === "string" ? plain.fingerprint : null,
         },
       ];
     });
+  } finally {
+    database.close();
+  }
+}
+
+/** The ids of every paper record that is kept now, whatever its state. */
+export async function readPaperIds(): Promise<Set<string>> {
+  const database = await openExistingCollection();
+  if (!database) return new Set();
+  try {
+    const keys = await collect(database.transaction(PAPERS, "readonly").objectStore(PAPERS).getAllKeys());
+    return new Set(keys.map(String));
   } finally {
     database.close();
   }

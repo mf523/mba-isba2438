@@ -1,13 +1,18 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { announce, onChange, type Change } from "../lib/changes";
 import { claimsForPaper, MAX_OFFERED_CLAIMS } from "../lib/collection/claims";
-import { readSearchPapers } from "../lib/collection/search-papers";
+import { readPaperIds, readSearchPapers } from "../lib/collection/search-papers";
 import type { Claim } from "../lib/collection/records";
 import type { LocalJudge } from "../lib/model/client";
 import { RELATED_LABEL, type SearchPaper } from "../lib/model/discovery";
+import { isFromPaper, mapTitle, missingPapers, withoutClaim, withoutPaper } from "../lib/map/content";
+import { findPapersOfMaps } from "../lib/map/manage";
 import { PRESELECTED_CLAIMS, recheckMap, verifySavedMap, type MapLink, type PaperMap, type Review } from "../lib/map/map";
 import { NEW_MAP_ID, readMaps, saveMap, type MapEdit } from "../lib/map/store";
+import MissingPapers, { NotCheckedNote } from "./MissingPapers";
+import { useSavedMaps } from "./useSavedMaps";
 
 /**
  * Build a map from one processed paper (Linear LRR-5): select its claims from
@@ -24,6 +29,11 @@ import { NEW_MAP_ID, readMaps, saveMap, type MapEdit } from "../lib/map/store";
  *   current saved map, so a stale tab cannot erase another map or undo the
  *   edits another tab made on the same map; re-checks are reconciled with the
  *   reviews and removals kept in storage.
+ * - A map from a file (Linear LRR-7) can be opened without its papers. Its
+ *   quotes are shown as the file holds them, and Find evidence is off until the
+ *   papers are in the collection; they are recognised by their contents.
+ * - A paper or a map deleted on this page or in another tab is gone from here
+ *   at once, and a check that was using it is stopped.
  */
 
 type Status = string;
@@ -77,48 +87,78 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
   const opSeq = useRef(0);
   const mapRef = useRef<PaperMap | null>(null);
   const rootRef = useRef("");
+  const papersRef = useRef<SearchPaper[] | null>(null);
+  // The saved map that is on the screen or being verified for it.
+  const openId = useRef<string | null>(null);
+  const running = useRef<"build" | "verify" | null>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const saved = useSavedMaps();
 
-  useEffect(() => () => active.current?.abort(), []);
+  useEffect(
+    () => () => {
+      // Nothing that is still running may save a map once the panel is gone:
+      // the user may have deleted all data.
+      active.current?.abort();
+      opSeq.current += 1;
+    },
+    [],
+  );
 
-  useEffect(() => {
-    const controller = new AbortController();
-    (async () => {
-      try {
-        const found = await readSearchPapers();
-        const stored = readMaps();
-        if (controller.signal.aborted) return;
-        setPapers(found);
-        if (!stored.available) {
-          setProblem(
-            "Your saved Lite data could not be opened, so map choices are not kept in this browser. You can still build a map now.",
-          );
-        }
-      } catch {
-        if (!controller.signal.aborted) {
-          setProblem("The saved papers could not be opened. Try again after the collection has loaded.");
-        }
-      } finally {
-        if (!controller.signal.aborted) setOpening(false);
+  /**
+   * Takes the papers as they are in the collection now. A map from a file may
+   * find papers it was missing: they get their ids in this collection, and the
+   * map on the screen is shown again with its quotes checked.
+   */
+  function takePapers(found: SearchPaper[]) {
+    const before = papersRef.current;
+    if (before && samePapers(before, found)) return;
+    papersRef.current = found;
+    setPapers(found);
+    // A problem here is a workspace that cannot be opened, which the page already shows.
+    findPapersOfMaps(found);
+    const stored = openId.current ? readMaps().maps.find((candidate) => candidate.id === openId.current) : undefined;
+    if (stored) {
+      const shown = mapRef.current;
+      const foundMore = !!shown && missingPapers(stored, found).length < missingPapers(shown, before ?? []).length;
+      if (stored.rootPaperId !== rootRef.current || foundMore) chooseRoot(stored.rootPaperId);
+    }
+    announce({ kind: "papers-changed", ready: found.map((paper) => ({ id: paper.id })) });
+  }
+
+  /** Follows what was opened or deleted elsewhere on the page, or deleted in another tab. */
+  function follow(change: Change) {
+    if (change.kind === "open-map" && isFromPaper(change.map)) {
+      chooseRoot(change.map.rootPaperId);
+      panel.current?.scrollIntoView({ block: "start" });
+      panel.current?.focus({ preventScroll: true });
+    } else if (change.kind === "map-deleted" && change.rootPaperId !== null && change.rootPaperId === rootRef.current) {
+      const inCollection = papersRef.current?.some((paper) => paper.id === change.rootPaperId);
+      const replaced = selectSavedMap(change.rootPaperId);
+      chooseRoot(inCollection || replaced ? change.rootPaperId : "");
+      if (!replaced) setStatus("This map was deleted.");
+    } else if (change.kind === "paper-deleted") {
+      if (papersRef.current) {
+        papersRef.current = papersRef.current.filter((paper) => paper.id !== change.paperId);
+        setPapers(papersRef.current);
       }
-    })();
-    return () => controller.abort();
-  }, []);
-
-  // The picker follows the collection while the panel is open: a paper that
-  // becomes ready (or a text that changes) appears without a reload.
-  useEffect(() => {
-    const timer = setInterval(() => {
-      void (async () => {
-        try {
-          const found = await readSearchPapers();
-          setPapers((current) => (current && samePapers(current, found) ? current : found));
-        } catch {
-          // Keep the last good list; a failed refresh leaves the page as it is.
+      if (rootRef.current === change.paperId) {
+        chooseRoot("");
+        setStatus("This paper was deleted, with the map that started from it.");
+      } else if (running.current === "verify") {
+        // The saved map no longer holds the paper's links: it is read again.
+        chooseRoot(rootRef.current);
+      } else {
+        if (running.current === "build") {
+          active.current?.abort();
+          opSeq.current += 1;
+          running.current = null;
+          setBusy(false);
+          setStatus("A paper was deleted, so the check was stopped. You can start it again.");
         }
-      })();
-    }, COLLECTION_REFRESH_MS);
-    return () => clearInterval(timer);
-  }, []);
+        if (mapRef.current) showMap(withoutPaper(mapRef.current, change.paperId));
+      }
+    }
+  }
 
   function selectSavedMap(nextId: string): PaperMap | null {
     // Read from storage now, not from when the panel opened: a map saved or
@@ -133,12 +173,13 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
     // interrupted no longer owns `busy`, and a plain switch (no saved map to
     // verify) is synchronous, so the controls come back at once.
     const seq = ++opSeq.current;
+    running.current = null;
     setStatus("");
     setHiddenCount(null);
     setBusy(false);
     setRootId(nextId);
     rootRef.current = nextId;
-    if (!nextId || !papers) {
+    if (!nextId) {
       setProblem("");
       showMap(null);
       return;
@@ -146,7 +187,7 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
     const stored = selectSavedMap(nextId);
     if (!stored) {
       setProblem("");
-      const paper = papers.find((candidate) => candidate.id === nextId);
+      const paper = papersRef.current?.find((candidate) => candidate.id === nextId);
       // The claims stored with the paper are offered; a paper saved before
       // claims were stored, or one whose PDF had no usable typesetting, gets
       // its claims read from its text by the rules for stored text.
@@ -164,11 +205,15 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
     setSelected(new Set(stored.claimIds));
     setProblem("");
     showMap(null);
+    openId.current = stored.id;
+    running.current = "verify";
     setBusy(true);
     setStatus("Checking the saved quotes against the stored text…");
     void (async () => {
       try {
         const found = await readSearchPapers();
+        if (opSeq.current !== seq) return;
+        takePapers(found);
         if (opSeq.current !== seq) return;
         const textOf = (paperId: string) => Promise.resolve(found.find((candidate) => candidate.id === paperId)?.text ?? null);
         const verified = await verifySavedMap(stored, textOf);
@@ -184,16 +229,20 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
       } catch {
         if (opSeq.current === seq) {
           setProblem("The saved papers could not be opened, so this map was not verified. Try again.");
+          setStatus("");
         }
-        setStatus("");
       } finally {
-        if (opSeq.current === seq) setBusy(false);
+        if (opSeq.current === seq) {
+          running.current = null;
+          setBusy(false);
+        }
       }
     })();
   }
 
   function showMap(next: PaperMap | null) {
     mapRef.current = next;
+    openId.current = next?.id ?? null;
     setMap(next);
   }
 
@@ -238,11 +287,14 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
     const controller = new AbortController();
     active.current = controller;
     const seq = ++opSeq.current;
+    running.current = "build";
     setBusy(true);
     setProblem("");
     setStatus(map ? "Re-checking the collection for evidence…" : "Checking the selected claims against your papers…");
     try {
       const fresh = await readSearchPapers();
+      if (controller.signal.aborted) return;
+      takePapers(fresh);
       if (controller.signal.aborted) return;
       const root = fresh.find((candidate) => candidate.id === rootId);
       if (!root) {
@@ -287,7 +339,18 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
         signal: controller.signal,
         now: () => new Date(),
       });
+      // A paper deleted while the check ran (in another tab, too) must not come
+      // back into the map with its links.
+      const kept = await readPaperIds();
       if (controller.signal.aborted) return;
+      const checked = fresh.reduce<PaperMap | null>(
+        (result, paper) => (result && !kept.has(paper.id) ? withoutPaper(result, paper.id) : result),
+        rechecked,
+      );
+      if (!checked) {
+        setStatus("That paper is not ready in this browser any more.");
+        return;
+      }
 
       // Reconcile edits made while the re-check ran for this map: a link
       // removed in the meantime stays removed, and review choices are kept
@@ -296,15 +359,15 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
       const rootInView = rootRef.current === root.id;
       const current = mapRef.current;
       const reconcilable = !!current && current.rootPaperId === target.rootPaperId;
-      let result = rechecked;
+      let result = checked;
       if (reconcilable && current) {
         const removedDuringRun = current.removed.filter((key) => !target.removed.includes(key));
-        const links = rechecked.links.filter((link) => !removedDuringRun.includes(link.key));
+        const links = checked.links.filter((link) => !removedDuringRun.includes(link.key));
         result = {
-          ...rechecked,
+          ...checked,
           links,
-          reviews: { ...rechecked.reviews, ...current.reviews },
-          removed: [...new Set([...rechecked.removed, ...removedDuringRun])],
+          reviews: { ...checked.reviews, ...current.reviews },
+          removed: [...new Set([...checked.removed, ...removedDuringRun])],
         };
       }
 
@@ -331,7 +394,10 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
         setProblem(error instanceof Error && error.name === "AbortError" ? "" : "The collection could not be re-checked. Try again.");
       }
     } finally {
-      if (opSeq.current === seq) setBusy(false);
+      if (opSeq.current === seq) {
+        running.current = null;
+        setBusy(false);
+      }
     }
   }
 
@@ -355,6 +421,64 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
     setStatus("Link removed. Find evidence will not add it back.");
   }
 
+  function removeClaim(claimId: string) {
+    if (!map) return;
+    const updated = withoutClaim(map, claimId);
+    setSelected((current) => new Set([...current].filter((id) => id !== claimId)));
+    showMap(updated);
+    saveEdit({ kind: "remove-claim", claimId }, updated);
+    setStatus("Claim removed from the map, with its links and review choices. Tick it above to map it again.");
+  }
+
+  const takeFoundPapers = useEffectEvent((found: SearchPaper[]) => takePapers(found));
+  const followChange = useEffectEvent((change: Change) => follow(change));
+
+  useEffect(() => onChange((change) => followChange(change)), []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    (async () => {
+      try {
+        const found = await readSearchPapers();
+        const stored = readMaps();
+        if (controller.signal.aborted) return;
+        takeFoundPapers(found);
+        if (!stored.available) {
+          setProblem(
+            "Your saved Lite data could not be opened, so map choices are not kept in this browser. You can still build a map now.",
+          );
+        }
+      } catch {
+        if (!controller.signal.aborted) {
+          setProblem("The saved papers could not be opened. Try again after the collection has loaded.");
+        }
+      } finally {
+        if (!controller.signal.aborted) setOpening(false);
+      }
+    })();
+    return () => controller.abort();
+  }, []);
+
+  // The picker follows the collection while the panel is open: a paper that
+  // becomes ready (or a text that changes) appears without a reload.
+  useEffect(() => {
+    let stopped = false;
+    const timer = setInterval(() => {
+      void (async () => {
+        try {
+          const found = await readSearchPapers();
+          if (!stopped) takeFoundPapers(found);
+        } catch {
+          // Keep the last good list; a failed refresh leaves the page as it is.
+        }
+      })();
+    }, COLLECTION_REFRESH_MS);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
+  }, []);
+
   if (opening) {
     return (
       <div data-testid="map-opening">
@@ -363,7 +487,14 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
     );
   }
 
-  if (papers && papers.length === 0) {
+  const ready = papers ?? [];
+  // Maps from a file whose starting paper is not here: they are listed too, so they can be opened.
+  const withoutTheirPaper = (saved?.maps ?? [])
+    .filter(isFromPaper)
+    .filter((candidate) => !ready.some((paper) => paper.id === candidate.rootPaperId));
+  const missing = map && papers ? missingPapers(map, papers) : [];
+
+  if (papers && papers.length === 0 && withoutTheirPaper.length === 0 && !rootId) {
     return (
       <div data-testid="map-empty">
         <p className="muted">No processed papers are ready in this browser, so a map cannot start yet. Process a folder of PDFs above.</p>
@@ -371,10 +502,8 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
     );
   }
 
-  const ready = papers ?? [];
-
   return (
-    <div className="map" data-testid="map-panel">
+    <div className="map" data-testid="map-panel" ref={panel} tabIndex={-1}>
       <label htmlFor="map-root">Start from a paper</label>
       <select
         id="map-root"
@@ -386,6 +515,11 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
         {ready.map((paper) => (
           <option key={paper.id} value={paper.id}>
             {paper.title}
+          </option>
+        ))}
+        {withoutTheirPaper.map((candidate) => (
+          <option key={candidate.id} value={candidate.rootPaperId}>
+            {mapTitle(candidate)} (saved map; its paper is not in your collection)
           </option>
         ))}
       </select>
@@ -425,7 +559,8 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
             className="primary"
             data-testid="map-build-button"
             onClick={() => void buildOrRecheck()}
-            disabled={busy || selected.size === 0}
+            disabled={busy || selected.size === 0 || missing.length > 0}
+            aria-describedby={missing.length > 0 ? "map-missing" : undefined}
           >
             {map ? "Find evidence" : "Build evidence map"}
           </button>
@@ -447,6 +582,10 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
               word in the saved paper text, so that judgment is not shown.
             </p>
           ) : null}
+          <MissingPapers id="map-missing" missing={missing} rootId={map.rootPaperId} />
+          {map.claimIds.length === 0 ? (
+            <p className="muted small">No claims on this map. Tick the claims to map above, then use Find evidence.</p>
+          ) : null}
           {map.claimIds.map((claimId) => {
             const claim = claimOf(map, claimId);
             const links = map.links.filter((link) => link.claimId === claimId);
@@ -454,6 +593,16 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
             return (
               <div key={claimId} className="map-claim">
                 <h3>{claim.text}</h3>
+                <div className="review-actions">
+                  <button
+                    type="button"
+                    aria-label={`Remove claim: ${claim.text}`}
+                    onClick={() => removeClaim(claimId)}
+                    disabled={busy}
+                  >
+                    Remove claim
+                  </button>
+                </div>
                 {links.length === 0 ? (
                   <p className="muted small">No evidence linked for this claim yet. Find evidence can look again.</p>
                 ) : (
@@ -479,6 +628,7 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
                           ) : (
                             <p className="muted small">{link.passage}</p>
                           )}
+                          {missing.some((paper) => paper.id === link.paperId) ? <NotCheckedNote /> : null}
                           <p className="review-state" data-testid="review-state">
                             {choice === "agree" ? "You agree with this link." : choice === "disagree" ? "You disagree with this link." : ""}
                           </p>

@@ -6,8 +6,10 @@
  * Storage that is damaged or unwritable is never guessed at and never erased:
  * reads return what is valid, writes report a problem the page can show.
  */
+import { announce } from "../changes";
 import { browserStorage, loadState, saveState, type StateStorage } from "../local-state";
 import { isClaimMap } from "./claim-map";
+import { withoutClaim } from "./content";
 import { isPaperMap, mergeFailures, type PaperMap, type Review } from "./map";
 
 export type MapsRead = { maps: PaperMap[]; available: boolean };
@@ -41,6 +43,7 @@ export type MapEdit =
   | { kind: "selection"; claimId: string; selected: boolean }
   | { kind: "review"; key: string; choice: Review }
   | { kind: "remove"; key: string }
+  | { kind: "remove-claim"; claimId: string }
   | { kind: "replace" };
 
 export type MapSave = { map: PaperMap; problem: string | null };
@@ -79,6 +82,7 @@ export function saveMap(
   ];
   const saved = saveState(storage, { ...load.state, maps: next });
   if (!saved.ok) return { map: merged, problem: saved.reason };
+  announce({ kind: "maps-saved" });
   return { map: merged, problem: null };
 }
 
@@ -114,6 +118,8 @@ function applyEdit(current: PaperMap, updated: PaperMap, edit: MapEdit): PaperMa
         removed: current.removed.includes(edit.key) ? current.removed : [...current.removed, edit.key],
         failures,
       };
+    case "remove-claim":
+      return withoutClaim({ ...current, failures }, edit.claimId);
     case "replace":
       // A re-check or saved-map verification rebuilt the links. A link the
       // user removed stays removed, in the saved links too, and review

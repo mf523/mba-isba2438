@@ -44,6 +44,8 @@ export type MapJudgedLink = {
   relation: Relation;
   quote: string;
   reason: string;
+  /** See `MapKeywordLink.fromFile`. */
+  fromFile?: true;
 };
 
 export type MapKeywordLink = {
@@ -53,6 +55,13 @@ export type MapKeywordLink = {
   paperId: string;
   title: string;
   passage: string;
+  /**
+   * The link came with a map file (lib/map/map-file.ts). Its paper may not be
+   * in this collection: the quote is then kept as the file holds it, and the
+   * page says that it was not checked here. Once the paper is in the
+   * collection, the quote is checked against its text like any other.
+   */
+  fromFile?: true;
 };
 
 export type MapLink = MapJudgedLink | MapKeywordLink;
@@ -65,9 +74,20 @@ export type MapFailure = {
   reason: "quote-not-found" | "source-missing";
 };
 
+/**
+ * A paper that a map from a file refers to. The fingerprint is the hash of the
+ * PDF's contents (`PaperRecord.fingerprint`): it finds the same paper again in
+ * this collection, where it has another id.
+ */
+export type MapSource = { id: string; title: string; fingerprint: string | null };
+
 export type PaperMap = {
   schemaVersion: number;
   id: string;
+  /** The name the user gave the map; without one, `mapTitle` names it. */
+  title?: string;
+  /** The papers of a map that was opened from a file. */
+  sources?: MapSource[];
   rootPaperId: string;
   rootTitle: string;
   /** All claims offered for this paper, so the checkboxes keep their labels across reloads. */
@@ -123,7 +143,8 @@ function judgedLink(claim: Claim, link: { paperId: string; title: string; relati
  * Verifies a judged link against the stored extracted text of its source.
  * Returns the link when the quote is word for word in the text; otherwise it
  * is dropped and a diagnosable failure is recorded. The judgment itself is
- * never exposed through the failure.
+ * never exposed through the failure. A link from a map file whose paper is not
+ * in this collection is kept: there is no text here to check it against.
  */
 async function verifyJudged(
   link: MapJudgedLink,
@@ -136,6 +157,7 @@ async function verifyJudged(
   } catch {
     text = null;
   }
+  if (text === null && link.fromFile) return link;
   if (text === null) {
     failures.push({ key: link.key, claimId: link.claimId, paperId: link.paperId, reason: "source-missing" });
     return null;
@@ -395,12 +417,27 @@ export function mergeFailures(current: readonly MapFailure[], updated: readonly 
   return merged.length > MAX_FAILURES ? merged.slice(merged.length - MAX_FAILURES) : merged;
 }
 
+/** The optional fields of a map: its name, and the papers of a map from a file. */
+export function hasValidExtras(map: Record<string, unknown>): boolean {
+  return (
+    (map.title === undefined || typeof map.title === "string") &&
+    (map.sources === undefined ||
+      (Array.isArray(map.sources) &&
+        map.sources.every(
+          (source: Partial<MapSource> | null) =>
+            !!source && typeof source.id === "string" && typeof source.title === "string" &&
+            (source.fingerprint === null || typeof source.fingerprint === "string"),
+        )))
+  );
+}
+
 /** True for a well-formed map read back from storage; anything else is dropped, never guessed at. */
 export function isPaperMap(value: unknown): value is PaperMap {
   if (!value || typeof value !== "object") return false;
   const map = value as Record<string, unknown>;
   return (
     typeof map.id === "string" &&
+    hasValidExtras(map) &&
     typeof map.rootPaperId === "string" &&
     typeof map.rootTitle === "string" &&
     typeof map.builtAt === "string" &&

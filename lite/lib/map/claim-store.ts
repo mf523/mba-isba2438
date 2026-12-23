@@ -11,6 +11,7 @@
  * Storage that is damaged or unwritable is never guessed at and never erased:
  * reads return what is valid, writes report a problem the page can show.
  */
+import { announce } from "../changes";
 import { browserStorage, loadState, saveState, type StateStorage } from "../local-state";
 import { isClaimMap, type ClaimMap } from "./claim-map";
 import { isPaperMap, mergeFailures, type Review } from "./map";
@@ -79,6 +80,7 @@ export function saveClaimMap(
   ];
   const saved = saveState(storage, { ...load.state, maps: next });
   if (!saved.ok) return { map: merged, problem: saved.reason };
+  announce({ kind: "maps-saved" });
   return { map: merged, problem: null };
 }
 
