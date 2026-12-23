@@ -6,11 +6,19 @@
  * Two readers fill the stored claims of a paper:
  *
  * - The typesetting of the PDF (`claimsFromTypesetLines`): pdf.js reports the
- *   font and size of every line, so a heading is what is typeset differently
- *   from the body, or a numbered line whose text is only a heading. A section
- *   ends at the next line typeset like its heading, or larger; length and
- *   closing punctuation play no part. Lines set smaller than a region's main
- *   text (footnotes, page footers) are never offered.
+ *   font and size of every run of every line. A line's own typing is the one
+ *   that carries most of its characters. A heading is what is typeset
+ *   differently from the body, or a numbered line whose text is only a
+ *   heading; its typesetting is taken from the heading label alone. A
+ *   section's prose typing is read from the first prose after the label,
+ *   raised to the size that carries most of the section's text when that is
+ *   larger; only lines set like that are offered, so notes (smaller, such as
+ *   footnotes and page footers) and author blocks (larger) are never offered.
+ *   A section ends at a line set unlike the prose that is set like its
+ *   heading or larger, or that opens with a run set like the heading after a
+ *   finished sentence; when the label is set exactly like its prose, only a
+ *   larger line, the Introduction or a full-line section name set unlike the
+ *   prose ends it. Length and closing punctuation play no part.
  * - The text rules (`extractClaims`), for papers saved before claims were
  *   stored and for PDFs whose headings are set exactly like the body. They
  *   never match only the first word of a line: a section ends at the next
@@ -21,7 +29,7 @@
  * decimals ("28.4") or citations ("Vaswani et al., 2017").
  */
 import type { Claim } from "./records";
-import { sameSize, SIZE_EPSILON, type TypesetLine } from "./lines";
+import { type TypesetLine, exactSize, sameSize, SIZE_EPSILON } from "./lines";
 
 /** At most this many claims are offered per paper. */
 export const MAX_OFFERED_CLAIMS = 12;
@@ -122,10 +130,11 @@ function collectClaims(sentences: readonly string[]): Claim[] {
 /**
  * Splits a flow of text into whole sentences. A period inside a number
  * ("28.4") or before a closing citation mark followed by text ("2017).") is
- * part of the sentence; a fragment that starts with a lower-case letter or
- * "(" ("e.g.", "et al.") joins the sentence before it. A mark inside a
- * parenthesis that is still open ("(J. Smith et al., 2017)") ends no
- * sentence: the citation is one part of the sentence around it.
+ * part of the sentence; a fragment that starts with a lower-case letter, a
+ * "(" or a "[" ("e.g.", "et al.") joins the sentence before it. A mark inside
+ * a parenthesis that opens and closes in the text ("(J. Smith et al., 2017)")
+ * ends no sentence: the citation is one part of the sentence around it. A
+ * "(" that is never closed holds no sentence open.
  */
 export function sentencesOf(region: string, prose = false): string[] {
   const flows: string[] = [];
@@ -156,7 +165,7 @@ export function sentencesOf(region: string, prose = false): string[] {
     for (const part of splitSentences(flow)) {
       const sentence = part.trim();
       if (!sentence) continue;
-      if (sentences.length && /^[a-z(]/.test(sentence)) sentences[sentences.length - 1] += ` ${sentence}`;
+      if (sentences.length && /^[a-z([]/.test(sentence)) sentences[sentences.length - 1] += ` ${sentence}`;
       else sentences.push(sentence);
     }
   }
@@ -169,18 +178,20 @@ const CLOSING = /["')\]]+/;
  * Scans one text flow for sentence boundaries. A mark ends a sentence only
  * when whitespace (or the end of the text) follows — so a mark inside a
  * number ("28.4") or before a figure ("v2.1") is never a boundary. Closing
- * quote and bracket marks ("2017).") end with their sentence. A mark inside
- * a parenthesis that is still open never ends a sentence, so a parenthetical
- * citation stays whole ("(J. Smith et al., 2017).").
+ * quote and bracket marks ("2017).") end with their sentence. A mark inside a
+ * parenthesis that opens and closes in the text never ends a sentence, so a
+ * parenthetical citation stays whole ("(J. Smith et al., 2017)."); a "(" that
+ * is never closed holds no sentence open.
  */
 function splitSentences(flow: string): string[] {
   const sentences: string[] = [];
   let start = 0;
   let open = 0;
+  const matched = matchedParentheses(flow);
   for (let i = 0; i < flow.length; i++) {
     const character = flow[i];
     if (character === "(") {
-      open++;
+      if (matched.has(i)) open++;
       continue;
     }
     if (character === ")") {
@@ -200,6 +211,17 @@ function splitSentences(flow: string): string[] {
   }
   if (start < flow.length) sentences.push(flow.slice(start));
   return sentences;
+}
+
+/** The positions of "(" that a later ")" closes in the same flow: only those hold a sentence open. */
+function matchedParentheses(flow: string): Set<number> {
+  const matched = new Set<number>();
+  const stack: number[] = [];
+  for (let i = 0; i < flow.length; i++) {
+    if (flow[i] === "(") stack.push(i);
+    else if (flow[i] === ")" && stack.length) matched.add(stack.pop()!);
+  }
+  return matched;
 }
 
 /** A short capitalised line without terminal punctuation reads as a heading or title, not prose. */
@@ -320,12 +342,30 @@ function findTypesetSection(
   extraEnd: RegExp | null,
 ): { line: number; region: string; bodyTypedHead: boolean } | null {
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i] ?? { text: "", size: 0, font: "", runs: [] };
+    const line = lines[i] ?? { text: "", size: 0, font: "", runs: [], spans: [] };
     // "Abstract: …" carries its text on the heading line; its words, set like
     // a heading, start the section either way.
-    const onLine = inline ? inline.exec(line.text)?.[1]?.trim() : undefined;
+    const match = inline ? inline.exec(line.text) : null;
+    const onLine = match ? (match[1]?.trim() ?? "") : undefined;
     if (onLine !== undefined || (heading.test(line.text) && isTypesetHeading(line, body))) {
-      const region = typesetRegion(lines, i, headingKey(line), extraEnd, onLine ?? "");
+      // The heading's typesetting is the label's own: the part of the line
+      // before the prose, for an inline abstract, or the whole heading line.
+      let label: { size: number; font: string };
+      let afterLabel: { size: number; font: string } | null;
+      if (onLine !== undefined && match) {
+        const proseStart = match.index + match[0].length - match[1].length;
+        label = dominantTypingOfRange(line, 0, proseStart) ?? { size: line.size, font: line.font };
+        afterLabel = onLine ? dominantTypingOfRange(line, proseStart, line.text.length) : null;
+      } else {
+        label = { size: line.size, font: line.font };
+        afterLabel = null; // decided below from the first prose line after the heading
+      }
+      // A label set exactly like its prose is no separator: every prose line
+      // is set like the "heading", so the section ends only at a larger line,
+      // the Introduction line or a full-line section name set unlike the prose.
+      const relaxed =
+        afterLabel !== null && sameSize(label.size, afterLabel.size) && label.font === afterLabel.font;
+      const region = typesetRegion(lines, i, label, extraEnd, onLine ?? "", afterLabel, relaxed);
       return {
         line: i,
         region,
@@ -338,8 +378,34 @@ function findTypesetSection(
   return null;
 }
 
-function headingKey(line: TypesetLine): { size: number; font: string } {
-  return { size: line.size, font: line.font };
+/** The typing that carries most of a line's characters between two of its text offsets. */
+function dominantTypingOfRange(
+  line: TypesetLine,
+  start: number,
+  end: number,
+): { size: number; font: string } | null {
+  if (end <= start) return null;
+  const byKey = new Map<string, { size: number; font: string; chars: number }>();
+  line.runs.forEach((run, index) => {
+    const span = line.spans[index];
+    if (!span) return;
+    const from = Math.max(span.start, start);
+    const to = Math.min(span.end, end);
+    if (to <= from) return;
+    const key = `${run.font}@\u0000${run.size.toFixed(1)}`;
+    const entry = byKey.get(key) ?? { size: run.size, font: run.font, chars: 0 };
+    entry.chars += to - from;
+    byKey.set(key, entry);
+  });
+  let best: { size: number; font: string } | null = null;
+  let bestChars = -1;
+  for (const entry of byKey.values()) {
+    if (entry.chars > bestChars) {
+      best = { size: entry.size, font: entry.font };
+      bestChars = entry.chars;
+    }
+  }
+  return best;
 }
 
 /** Only the section word, optionally numbered and marked, and set unlike the body — or numbered. */
@@ -353,10 +419,24 @@ function isTypesetHeading(line: TypesetLine, body: { size: number; font: string 
 
 /**
  * The lines of a section: from its heading line's own text (for an inline
- * abstract) and after its heading until the next line that is typeset like
- * the section's heading, or larger (a fraction-numbered subheading never ends
- * it and is not offered), with lines set smaller than the section's main text
- * (footnotes, footers) dropped.
+ * abstract) and after its heading.
+ *
+ * The prose typing is known from the first prose after the label — the rest
+ * of the heading line for "Abstract: …", otherwise the first prose line below
+ * the heading — and grows to the size that carries most of the section's text
+ * when that is larger, so two short note lines set smaller cannot make
+ * themselves the section's prose by carrying more characters.
+ *
+ * The section ends at a line set unlike the prose that carries one of its
+ * runs set like the heading or larger than both heading and prose, or at a
+ * line that opens with a run set like the heading after a finished sentence.
+ * A line that carries prose-set text belongs to the section however it ends,
+ * its words being part of a sentence. A label set exactly like its prose
+ * (relaxed) ends its section only at a larger line, the Introduction line or
+ * a full-line section name set unlike the prose.
+ *
+ * Of the lines collected, only those set like the prose are offered: smaller
+ * lines are notes (footnotes, footers), larger ones are author blocks.
  */
 function typesetRegion(
   lines: readonly TypesetLine[],
@@ -364,50 +444,73 @@ function typesetRegion(
   head: { size: number; font: string },
   extraEnd: RegExp | null,
   inline: string,
+  afterLabel: { size: number; font: string } | null,
+  relaxed: boolean,
 ): string {
-  const headLine = lines[headIndex] ?? { text: "", size: 0, font: "", runs: [] };
-  const collected: { text: string; line: TypesetLine; dropAsSubheading: boolean }[] = [];
-  for (let i = headIndex + 1; i < lines.length; i++) {
-    const line = lines[i] ?? { text: "", size: 0, font: "", runs: [] };
-    if (!line.text) continue;
-    if (isFractionSubheading(line.text)) {
-      collected.push({ text: line.text, line, dropAsSubheading: true });
-      continue;
+  // The first prose after the label, for a section opened by its own heading
+  // line: the first line below the heading that is prose — the first
+  // non-empty line that is not set like the heading itself. A heading may be
+  // set smaller than its prose ("Abstract" in small caps above 10 pt text) or
+  // larger; a heading set exactly like its prose is handled by `relaxed`
+  // below, not here. What carries most of the section's text can still raise
+  // the prose size (a note set below the first prose never does).
+  let prose: { size: number; font: string } | null = afterLabel ? { ...afterLabel } : null;
+  if (!prose) {
+    for (let i = headIndex + 1; i < lines.length; i++) {
+      const candidate = lines[i] ?? { text: "", size: 0, font: "", runs: [], spans: [] };
+      if (!candidate.text || isFractionSubheading(candidate.text)) continue;
+      if (candidate.runs.every((run) => exactSize(run.size, head.size) && run.font === head.font)) break;
+      prose = { size: candidate.size, font: candidate.font };
+      break;
     }
-    if (endsTypesetSection(line, head) || (extraEnd ? extraEnd.test(line.text) : false)) break;
-    collected.push({ text: line.text, line, dropAsSubheading: false });
-    if (collected.reduce((sum, item) => sum + item.text.length, 0) >= MAX_TYPESET_REGION_CHARACTERS) break;
   }
 
-  // The inline abstract is section prose too: it opens the region on the
-  // section's own heading line. The line's heading part is the label
-  // ("Abstract:"); the prose after it is set at the line's smallest typing —
-  // a line's runs are reported largest first, and an inline label is never
-  // set smaller than the prose it precedes. That prose typing, not the
-  // label's largest run, is what notes under the section are measured
-  // against: a footnote set below the prose stays decoration, however much
-  // text it carries.
-  const proseSize = headLine.runs.at(-1)?.size ?? headLine.size;
-  const belowProse = (size: number) => size + SIZE_EPSILON < proseSize;
-  // Without it a footnote set under a one-line inline abstract would be the
-  // only counted text and would read as the main text: the main-text
-  // estimate counts the inline abstract, and lines already known to sit
-  // below the prose never count as the main text.
-  const estimate = collected
-    .filter((item) => !inline || !belowProse(item.line.size))
-    .map((item) => ({ size: item.line.size, chars: item.text.length }));
-  if (inline) estimate.push({ size: proseSize, chars: inline.length });
-  const mainSize = mainTextSize(estimate);
+  // The region's text: the inline abstract opens it on the heading line; then
+  // the collected lines, filtered at the end to the prose's size.
   const texts: string[] = [];
+  const collected: { line: TypesetLine; drop: boolean }[] = [];
+  const weights = new Map<string, { size: number; font: string; chars: number }>();
+  const addWeight = (size: number, font: string, chars: number) => {
+    const key = `${font}@\u0000${size.toFixed(1)}`;
+    const entry = weights.get(key) ?? { size, font, chars: 0 };
+    entry.chars += chars;
+    weights.set(key, entry);
+  };
+  if (inline) addWeight(afterLabel?.size ?? head.size, afterLabel?.font ?? head.font, inline.length);
+
+  // The collected text as a section flow, so "after a finished sentence" can
+  // be read off the section so far.
+  let kept = inline;
+  let finished = /[.!?]["')\]]*$/.test(kept.trim());
+  const limit = MAX_TYPESET_REGION_CHARACTERS - (inline ? inline.length : 0);
+  for (let i = headIndex + 1; i < lines.length; i++) {
+    const line = lines[i] ?? { text: "", size: 0, font: "", runs: [], spans: [] };
+    if (!line.text) continue;
+    if (isFractionSubheading(line.text)) continue;
+    if (endsTypesetSection(line, head, prose, extraEnd, relaxed, finished)) break;
+    collected.push({ line, drop: false });
+    addWeight(line.size, line.font, line.text.length);
+    kept = kept ? `${kept}\n${line.text}` : line.text;
+    finished = /[.!?]["')\]]*$/.test(line.text);
+    if (collected.reduce((sum, item) => sum + item.line.text.length, 0) >= limit) break;
+  }
+
+  // The size that carries most of the section's text, against the first
+  // prose's typing: the larger of the two is the section's prose size, so
+  // notes that carry more characters than the prose above them stay notes.
+  if (prose) {
+    let best: { size: number; font: string } | null = null;
+    let bestChars = -1;
+    for (const entry of weights.values()) if (entry.chars > bestChars) { best = entry; bestChars = entry.chars; }
+    if (best && best.size > prose.size + SIZE_EPSILON) prose = { size: best.size, font: best.font };
+  }
+
   if (inline) texts.push(inline); // The abstract starts on its heading line: its own text is region text.
-  for (const item of collected) {
-    if (item.dropAsSubheading) continue;
-    if (item.line.size + 0.05 < mainSize) continue; // footnotes and footers are set smaller
-    // A line set clearly below the prose that opens the section is decoration
-    // under it (a footnote below a one-line inline abstract), however much
-    // text it carries — and however the label and the prose are set apart.
-    if (inline && belowProse(item.line.size)) continue;
-    texts.push(item.text);
+  for (const { line } of collected) {
+    // A note (smaller) or an author block (larger) is set unlike the prose;
+    // only lines set like it are section prose.
+    if (!prose || !sameSize(line.size, prose.size)) continue;
+    texts.push(line.text);
   }
   return texts.join("\n");
 }
@@ -418,23 +521,67 @@ function isFractionSubheading(text: string): boolean {
 }
 
 /**
- * True when this line ends a section: one of its runs is typeset like that
- * section's heading (same size and font), or larger — so a heading that leads
- * with a full-size number still ends by its small-capital run. Length and
- * closing punctuation play no part; a run set smaller than the heading (a
- * footnote under the section) never ends it.
+ * True when this line ends a section.
+ *
+ * Normally: a line that carries none of the prose's typing (so no sentence
+ * continues into it) and one of whose runs is set like the section's heading,
+ * or larger than both heading and prose; or a line that opens with a run set
+ * like the heading once the section's sentence is finished ("Index Terms—…").
+ * A run set smaller than the heading (a footnote under the section) never
+ * ends it; nothing below the prose's size is prose, so small lines inside the
+ * section are dropped rather than ending anything.
+ *
+ * When the label is set exactly like the prose (relaxed), only a larger line,
+ * the Introduction line or a full-line section name set unlike the prose ends.
  */
-function endsTypesetSection(line: TypesetLine, head: { size: number; font: string }): boolean {
-  return line.runs.some((run) => run.size > head.size + SIZE_EPSILON || (sameSize(run.size, head.size) && run.font === head.font));
-}
-
-/** The size carrying most of the text of a region (its main text), so smaller lines are decoration. */
-function mainTextSize(entries: readonly { size: number; chars: number }[]): number {
-  const bySize = new Map<number, number>();
-  for (const { size, chars } of entries) bySize.set(size, (bySize.get(size) ?? 0) + chars);
-  let best = { size: 0, chars: -1 };
-  for (const [size, chars] of bySize) if (chars > best.chars) best = { size, chars };
-  return best.size;
+function endsTypesetSection(
+  line: TypesetLine,
+  head: { size: number; font: string },
+  prose: { size: number; font: string } | null,
+  extraEnd: RegExp | null,
+  relaxed: boolean,
+  finished: boolean,
+): boolean {
+  if (extraEnd ? extraEnd.test(line.text) : false) return true;
+  if (relaxed) {
+    if (!prose) return false;
+    if (
+      line.runs.some((run) => run.size > prose.size + SIZE_EPSILON) ||
+      line.size > prose.size + SIZE_EPSILON
+    ) {
+      return true;
+    }
+    if (
+      sectionNameFillsLine(line.text) &&
+      !line.runs.every((run) => sameSize(run.size, prose.size) && run.font === prose.font)
+    ) {
+      return true;
+    }
+    return false;
+  }
+  // No line of this section's prose is known yet: a line set like the heading,
+  // or larger than it, is a boundary for sure.
+  const likeProse =
+    prose !== null &&
+    line.runs.some((run) => sameSize(run.size, prose.size) && run.font === prose.font);
+  if (!likeProse) {
+    if (
+      line.runs.some(
+        (run) =>
+          (exactSize(run.size, head.size) && run.font === head.font) ||
+          (prose !== null
+            ? run.size > head.size + SIZE_EPSILON && run.size > prose.size + SIZE_EPSILON
+            : run.size > head.size + SIZE_EPSILON),
+      )
+    ) {
+      return true;
+    }
+  }
+  // "Index Terms—…": the line opens with the heading's own typesetting after
+  // the section's sentence is finished.
+  const opener = line.runs[0];
+  if (opener && exactSize(opener.size, head.size) && opener.font === head.font && finished) return true;
+  return false;
 }
 
 /** The document's body typesetting: the font, at its size, that carries the most text. */
