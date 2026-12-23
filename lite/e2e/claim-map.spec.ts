@@ -11,6 +11,7 @@ import { STATE_KEY } from "../lib/local-state";
 // its links.
 
 const CLAIM = "Restored marshes store more carbon in their soils.";
+const OTHER_CLAIM = "Coastal wetlands retain carbon in their soils.";
 const sourceTitle = "Carbon report";
 const sourceText = "Coastal wetlands retain carbon in their soils for many centuries.";
 const otherTitle = "Restoration review";
@@ -90,6 +91,66 @@ async function breakCollection(page: Page) {
         throw new DOMException("The browser refused to open the collection.", "UnknownError");
       },
     });
+  });
+}
+
+/** Lets the collection be opened again, after it was broken. */
+async function mendCollection(page: Page) {
+  await page.evaluate(() => {
+    delete (indexedDB as unknown as Record<string, unknown>).open;
+  });
+}
+
+/** Makes the browser refuse to write the workspace, as a full storage would. */
+async function refuseWorkspaceWrites(page: Page) {
+  await page.evaluate((key) => {
+    const prototype = Object.getPrototypeOf(window.localStorage) as Storage;
+    const original = prototype.setItem;
+    prototype.setItem = function setItem(name: string, value: string) {
+      if (name === key) throw new DOMException("The storage is full.", "QuotaExceededError");
+      return original.call(this, name, value);
+    };
+  }, STATE_KEY);
+}
+
+/**
+ * Holds a write lock on the paper store, as a browser that is busy with the
+ * papers would. A read of the papers cannot finish while the lock is held.
+ */
+async function holdPaperStore(page: Page) {
+  await page.evaluate(() => {
+    const holder = { open: true };
+    (window as unknown as { __paperHold: typeof holder }).__paperHold = holder;
+    const request = indexedDB.open("claimatlas-lite", 1);
+    request.onupgradeneeded = () => {
+      const database = request.result;
+      for (const name of ["papers", "paperText"]) {
+        if (!database.objectStoreNames.contains(name)) database.createObjectStore(name, { keyPath: "id" });
+      }
+    };
+    request.onsuccess = () => {
+      const database = request.result;
+      const transaction = database.transaction(["paperText"], "readwrite");
+      const store = transaction.objectStore("paperText");
+      // A request that is asked for again in every answer keeps the
+      // transaction alive, so the store stays locked until it is released.
+      const keep = () => {
+        const held = store.get("__hold__");
+        held.onerror = () => {};
+        held.onsuccess = () => {
+          if (!holder.open) return;
+          keep();
+        };
+      };
+      keep();
+    };
+  });
+}
+
+/** Releases the lock on the paper store. */
+async function releasePaperStore(page: Page) {
+  await page.evaluate(() => {
+    (window as unknown as { __paperHold: { open: boolean } }).__paperHold.open = false;
   });
 }
 
@@ -497,4 +558,187 @@ test("Find evidence keeps the removals and the reviews when the workspace cannot
   // falls back to the map it is showing.
   await expect(region.getByTestId("claim-map-link")).toHaveCount(1);
   await expect(region.getByTestId("review-state").first()).toContainText("You agree with this link.");
+});
+
+test("Find evidence keeps the removals and the reviews that storage refused to save", async ({ context, page }) => {
+  await fakeGpu(context, false);
+  await page.goto(".");
+  await seedPapers(page, [
+    { id: "src", title: sourceTitle, text: sourceText },
+    { id: "other", title: otherTitle, text: otherText },
+  ]);
+  await page.reload();
+
+  const region = claimRegion(page);
+  await region.getByLabel("Your claim").fill(CLAIM);
+  await region.getByRole("button", { name: "Build evidence map" }).click();
+  await expect(region.getByTestId("claim-map-link")).toHaveCount(2);
+
+  // The browser refuses to write the workspace from now on, as a browser with
+  // a full storage would. The map that is on the screen is all that is left.
+  await refuseWorkspaceWrites(page);
+
+  // One link is agreed with, the other is removed. Neither can be stored.
+  await region.getByTestId("claim-map-link").first().getByRole("button", { name: /^Agree with the link/ }).click();
+  await region.getByTestId("claim-map-link").nth(1).getByRole("button", { name: /^Remove the link/ }).click();
+  await expect(region.getByTestId("claim-map-link")).toHaveCount(1);
+  await expect(region.getByTestId("review-state").first()).toContainText("You agree with this link.");
+
+  // The check cannot store its result either, and it must not undo the
+  // removal or the review that storage refused to save.
+  await region.getByRole("button", { name: "Find evidence" }).click();
+  await expect(region.getByTestId("claim-status")).toContainText("evidence links for your claim");
+  await expect(region.getByTestId("claim-map-link")).toHaveCount(1);
+  await expect(region.getByTestId("review-state").first()).toContainText("You agree with this link.");
+});
+
+test("a removal and a review made while a check runs are kept when the workspace is damaged", async ({ context, page }) => {
+  const judgment = {
+    kind: "judged",
+    relation: "Supports",
+    quote: "carbon",
+    reason: "The report documents the retention of carbon.",
+  } as const;
+  await fakeGpu(context, true);
+  // The judgment takes a moment, so the map can be edited while the check runs.
+  await fakeModelWorker(context, judgment, 1_500);
+  await serveModelAssets(context);
+  await page.goto(".");
+  await seedPapers(page, [
+    { id: "src", title: sourceTitle, text: sourceText },
+    { id: "other", title: otherTitle, text: otherText },
+  ]);
+  await page.reload();
+  await enableModel(page);
+
+  const region = claimRegion(page);
+  await region.getByLabel("Your claim").fill(CLAIM);
+  await region.getByRole("button", { name: "Build evidence map" }).click();
+  await expect(region.getByTestId("claim-map-link")).toHaveCount(2);
+
+  // The workspace cannot be opened any more, so the check cannot read or write
+  // the saved map.
+  await page.evaluate((key) => window.localStorage.setItem(key, "{not json"), STATE_KEY);
+  await region.getByRole("button", { name: "Find evidence" }).click();
+  await expect(region.getByTestId("claim-busy")).toBeVisible();
+
+  // While the check runs, one link is agreed with and the other is removed.
+  await region.getByTestId("claim-map-link").first().getByRole("button", { name: /^Agree with the link/ }).click();
+  await region.getByTestId("claim-map-link").nth(1).getByRole("button", { name: /^Remove the link/ }).click();
+  await expect(region.getByTestId("claim-map-link")).toHaveCount(1);
+
+  // When the check finishes, the removal and the review are still there.
+  await expect(region.getByTestId("claim-busy")).toHaveCount(0);
+  await expect(region.getByTestId("claim-map-link")).toHaveCount(1);
+  await expect(region.getByTestId("review-state").first()).toContainText("You agree with this link.");
+});
+
+test("Use this draft never shows the map of another claim", async ({ context, page }) => {
+  await fakeGpu(context, false);
+  await page.goto(".");
+  await seedPapers(page, [
+    { id: "src", title: sourceTitle, text: sourceText },
+    { id: "other", title: otherTitle, text: otherText },
+  ]);
+  await page.reload();
+
+  const region = claimRegion(page);
+  // The map of the first claim, and the draft that keeps it.
+  await region.getByLabel("Your claim").fill(CLAIM);
+  await region.getByRole("button", { name: "Build evidence map" }).click();
+  await expect(region.getByTestId("claim-map-link")).toHaveCount(2);
+  await region.getByRole("button", { name: "Save draft" }).click();
+
+  // The map of the second claim, with a review on it, and its own draft.
+  await region.getByLabel("Your claim").fill(OTHER_CLAIM);
+  await region.getByRole("button", { name: "Build evidence map" }).click();
+  await expect(region.getByTestId("claim-map-link")).toHaveCount(2);
+  await region.getByTestId("claim-map-link").first().getByRole("button", { name: /^Agree with the link/ }).click();
+  await expect(region.getByTestId("review-state").first()).toContainText("You agree with this link.");
+  await region.getByRole("button", { name: "Save draft" }).click();
+
+  // The papers cannot be read while the store is locked, so the saved map of
+  // the first claim takes a while to be verified.
+  await holdPaperStore(page);
+  await region.getByTestId("saved-draft").first().getByRole("button", { name: "Use this draft" }).click();
+  await expect(region.getByLabel("Your claim")).toHaveValue(CLAIM);
+
+  // The map of the other claim is not shown under this claim, not even while
+  // the saved map of this claim is still being verified.
+  await expect(region.getByTestId("claim-map-link")).toHaveCount(0);
+  await expect(region.getByTestId("review-state")).toHaveCount(0);
+
+  // When the papers can be read again, the map of this claim is shown, and it
+  // carries no review of the other claim.
+  await releasePaperStore(page);
+  await expect(region.getByTestId("claim-map-link")).toHaveCount(2);
+  await expect(region).not.toContainText("You agree with this link.");
+});
+
+test("Use this draft keeps the map on the screen when the workspace cannot be opened", async ({ context, page }) => {
+  await fakeGpu(context, false);
+  await page.goto(".");
+  await seedPapers(page, [
+    { id: "src", title: sourceTitle, text: sourceText },
+    { id: "other", title: otherTitle, text: otherText },
+  ]);
+  await page.reload();
+
+  const region = claimRegion(page);
+  await region.getByLabel("Your claim").fill(CLAIM);
+  await region.getByRole("button", { name: "Build evidence map" }).click();
+  await expect(region.getByTestId("claim-map-link")).toHaveCount(2);
+  // One link is removed, and the draft of the claim is kept.
+  await region.getByTestId("claim-map-link").first().getByRole("button", { name: /^Remove the link/ }).click();
+  await expect(region.getByTestId("claim-map-link")).toHaveCount(1);
+  await region.getByRole("button", { name: "Save draft" }).click();
+
+  // The workspace cannot be opened any more, so the saved map cannot be read.
+  await page.evaluate((key) => window.localStorage.setItem(key, "{not json"), STATE_KEY);
+  await region.getByTestId("saved-draft").getByRole("button", { name: "Use this draft" }).click();
+
+  // The map on the screen is the map of this claim, so it is kept, and the
+  // link that was removed does not come back with the next check.
+  await expect(region.getByTestId("claim-map-link")).toHaveCount(1);
+  await region.getByRole("button", { name: "Find evidence" }).click();
+  await expect(region.getByTestId("claim-status")).toContainText("evidence links for your claim");
+  await expect(region.getByTestId("claim-map-link")).toHaveCount(1);
+});
+
+test("the complaint about a map that was not verified goes when the papers can be read again", async ({ context, page }) => {
+  const judgment = {
+    kind: "judged",
+    relation: "Supports",
+    quote: sourceText,
+    reason: "The report documents retention in restored marshes.",
+  } as const;
+  await fakeGpu(context, true);
+  await fakeModelWorker(context, judgment);
+  await serveModelAssets(context);
+  await page.goto(".");
+  await seedPapers(page, [
+    { id: "src", title: sourceTitle, text: sourceText },
+    { id: "other", title: otherTitle, text: otherText },
+  ]);
+  await page.reload();
+  await enableModel(page);
+
+  const region = claimRegion(page);
+  await region.getByLabel("Your claim").fill(CLAIM);
+  await region.getByRole("button", { name: "Build evidence map" }).click();
+  await expect(region.getByTestId("claim-map-link").first()).toBeVisible();
+  await region.getByRole("button", { name: "Save draft" }).click();
+
+  // The collection cannot be opened any more, so the quotes of the saved map
+  // cannot be checked against the stored text.
+  await breakCollection(page);
+  await page.reload();
+  await expect(claimRegion(page).getByTestId("claim-problem")).toContainText("not verified");
+
+  // The collection can be opened again: the map is verified and shown, and
+  // the complaint about the map that was not verified is gone.
+  await mendCollection(page);
+  await claimRegion(page).getByTestId("saved-draft").getByRole("button", { name: "Use this draft" }).click();
+  await expect(claimRegion(page).getByTestId("claim-map-link").first()).toBeVisible();
+  await expect(claimRegion(page).getByTestId("claim-problem")).toHaveCount(0);
 });

@@ -13,7 +13,7 @@ import {
 } from "../lib/drafts/store";
 import type { LocalJudge } from "../lib/model/client";
 import { RELATED_LABEL } from "../lib/model/discovery";
-import { buildClaimMap, claimOf, verifyClaimMap, type ClaimMap } from "../lib/map/claim-map";
+import { buildClaimMap, claimOf, mergeClaimEdits, verifyClaimMap, type ClaimMap } from "../lib/map/claim-map";
 import { readClaimMaps, saveClaimMap } from "../lib/map/claim-store";
 import type { MapLink, Review } from "../lib/map/map";
 
@@ -55,6 +55,10 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
   const [error, setError] = useState<Status>("");
   const [status, setStatus] = useState<Status>("");
   const [problem, setProblem] = useState<Status>("");
+  // The complaint about a map that could not be verified is its own: it says
+  // that the quotes of the map could not be checked, and it goes when a later
+  // check succeeds or the claim changes.
+  const [verifyProblem, setVerifyProblem] = useState<Status>("");
   // The drafts have a store of their own, so they have a problem of their
   // own: a complaint about the drafts is not cleared by a map that works.
   const [draftProblem, setDraftProblem] = useState<Status>("");
@@ -70,6 +74,10 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
   // while the claim in the field changes, so the claim it was built for comes
   // back when the user writes it again.
   const mapRef = useRef<ClaimMap | null>(null);
+  // The claim whose saved map is being verified. The verification is dropped
+  // when the claim changes, and it is started again when that claim is
+  // written once more, so its map comes back with it.
+  const verifying = useRef<string | null>(null);
 
   /** Shows a map on the page and remembers which claim it belongs to. */
   const showMap = useCallback((next: ClaimMap | null) => {
@@ -100,10 +108,17 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
   const showSavedMap = useCallback(async (text: string) => {
     const seq = ++opSeq.current;
     const id = claimOf(text).id;
+    verifying.current = id;
+    setVerifyProblem("");
     const stored = readClaimMaps();
     const found = stored.maps.find((candidate) => candidate.claimId === id);
     if (!found) {
-      showMap(null);
+      // There is no saved map for this claim. The map on the screen is the one
+      // for this claim when it could not be written to storage, so it is kept:
+      // a workspace that cannot be opened does not undo a removal or a review.
+      const own = mapRef.current;
+      if (own && own.claimId === id) showMap(own);
+      else showMap(null);
       setHiddenCount(null);
       return;
     }
@@ -129,7 +144,7 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
       // shown: a quote that cannot be checked is never shown.
       showMap(null);
       setHiddenCount(null);
-      setProblem("The saved papers could not be opened, so this map was not verified. Try again.");
+      setVerifyProblem("The saved papers could not be opened, so this map was not verified. Try again.");
     }
   }, [showMap]);
 
@@ -171,6 +186,7 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
     const complaintText = complaint(next);
     setError(complaintText);
     setNotice("");
+    setVerifyProblem("");
     if (!complaintText) {
       const written = writeAutoDraft(next);
       if (written.recovered) setNotice(written.reason);
@@ -178,10 +194,17 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
       else setDraftProblem("");
     }
     // The map belongs to the claim it was built from.
+    const id = claimOf(next).id;
     const current = mapRef.current;
-    if (!current || current.claimId === claimOf(next).id) setMap(current);
+    if (!current || current.claimId === id) setMap(current);
     else setMap(null);
     setHiddenCount(null);
+    // The saved map of the claim that was being verified comes back when that
+    // claim is written once more: the verification was dropped with the
+    // claim, and the map of that claim belongs to it.
+    if (verifying.current === id && !(current && current.claimId === id)) {
+      void showSavedMap(next);
+    }
   }
 
   function saveDraft() {
@@ -212,6 +235,12 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
     setClaim(draft.text);
     setError(complaint(draft.text));
     setHiddenCount(null);
+    setVerifyProblem("");
+    // The map on the screen belongs to another claim: it is cleared before the
+    // check starts, so it is never shown under this claim, not even while the
+    // saved map of this claim is still being verified.
+    const current = mapRef.current;
+    if (current && current.claimId !== claimOf(draft.text).id) showMap(null);
     const written = writeAutoDraft(draft.text);
     if (written.recovered) setNotice(written.reason);
     else if (!written.ok && written.reason) setDraftProblem(written.reason);
@@ -226,6 +255,7 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
     setError("");
     showMap(null);
     setHiddenCount(null);
+    setVerifyProblem("");
     if (result.recovered) setNotice(result.reason);
     else if (!result.ok) setDraftProblem(result.reason);
     else {
@@ -251,6 +281,7 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
     const seq = ++opSeq.current;
     setBusy(true);
     setProblem("");
+    setVerifyProblem("");
     setNotice("");
     setStatus(map ? "Re-checking the collection for evidence…" : "Checking your claim against your papers…");
     try {
@@ -281,15 +312,26 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
         earlier,
       });
       if (controller.signal.aborted || opSeq.current !== seq) return;
-      const saved = saveClaimMap(result, { kind: "replace" });
+      // Reconcile the edits the user made while the check ran: a link removed
+      // in the meantime stays removed, and review choices are kept by key.
+      // The map on the screen is the one that holds those edits, so they are
+      // merged into the result of this check. A check must not undo them, not
+      // even when the result cannot be written to storage.
+      const current = mapRef.current;
+      const reconciled = current && current.claimId === id ? mergeClaimEdits(result, current) : result;
+      const saved = saveClaimMap(reconciled, { kind: "replace" });
       if (saved.problem) setProblem(saved.problem);
-      showMap(saved.map);
+      // What the page shows is the map it verified with the edits the user
+      // made. When the map could not be written, storage holds an older one,
+      // so the map on the screen is the one that is kept.
+      const shown = saved.problem ? reconciled : saved.map;
+      showMap(shown);
       // The judgments that were suppressed in this round are reported, so the
       // failure is diagnosable instead of silently missing.
-      const addedFailures = saved.map.failures.filter((failure) => !before.has(`${failure.key}:${failure.reason}`)).length;
+      const addedFailures = shown.failures.filter((failure) => !before.has(`${failure.key}:${failure.reason}`)).length;
       setHiddenCount(addedFailures);
-      const what = saved.map.links.length
-        ? `${saved.map.links.length} evidence links for your claim.`
+      const what = shown.links.length
+        ? `${shown.links.length} evidence links for your claim.`
         : "No related papers were found for your claim.";
       setStatus(what + (model ? "" : " Keyword-only mode: matches are labelled Related, not judged."));
     } catch {
@@ -374,9 +416,9 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
           {notice}
         </p>
       ) : null}
-      {problem ? (
+      {problem || verifyProblem ? (
         <p role="alert" className="problem" data-testid="claim-problem">
-          {problem}
+          {[problem, verifyProblem].filter(Boolean).join(" ")}
         </p>
       ) : null}
       {draftProblem ? (

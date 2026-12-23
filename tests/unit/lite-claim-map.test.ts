@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { sameClaim } from "../../lite/lib/drafts/store";
 import type { SearchPaper } from "../../lite/lib/model/discovery";
-import { buildClaimMap, claimOf, emptyClaimMap, isClaimMap, recheckClaimMap, verifyClaimMap, type ClaimMap } from "../../lite/lib/map/claim-map";
+import { buildClaimMap, claimOf, emptyClaimMap, isClaimMap, mergeClaimEdits, recheckClaimMap, verifyClaimMap, type ClaimMap } from "../../lite/lib/map/claim-map";
 import { readClaimMaps, saveClaimMap } from "../../lite/lib/map/claim-store";
 import { isPaperMap, reviewKey, type MapLink, type PaperMap } from "../../lite/lib/map/map";
 import { saveMap } from "../../lite/lib/map/store";
@@ -143,6 +143,40 @@ describe("re-checking a map from the user's own claim", () => {
     expect(verified.map.failures.some((failure) => failure.reason === "quote-not-found")).toBe(true);
     // The keyword links are kept.
     expect(verified.map.links.some((link) => link.kind === "related")).toBe(true);
+  });
+});
+
+describe("the edits made while a check runs", () => {
+  it("keeps a link that was removed while the check ran", async () => {
+    const built = await build();
+    const removedKey = reviewKey(claimOf(CLAIM).id, "other");
+    // The user removes a link while the check runs.
+    const edited: ClaimMap = {
+      ...built,
+      links: built.links.filter((link) => link.key !== removedKey),
+      removed: [removedKey],
+    };
+    // The check finishes and finds the link again.
+    const merged = mergeClaimEdits(built, edited);
+    expect(merged.links.some((link) => link.key === removedKey)).toBe(false);
+    expect(merged.removed).toContain(removedKey);
+  });
+
+  it("keeps the review choices that were made while the check ran", async () => {
+    const built = await build();
+    const key = reviewKey(claimOf(CLAIM).id, "src");
+    const edited: ClaimMap = { ...built, reviews: { [key]: "agree" } };
+    const merged = mergeClaimEdits(built, edited);
+    expect(merged.reviews[key]).toBe("agree");
+  });
+
+  it("changes nothing else", async () => {
+    const built = await build();
+    const merged = mergeClaimEdits(built, { ...built, reviews: {}, removed: [] });
+    expect(merged.links).toEqual(built.links);
+    expect(merged.removed).toEqual(built.removed);
+    expect(merged.reviews).toEqual(built.reviews);
+    expect(merged.failures).toEqual(built.failures);
   });
 });
 

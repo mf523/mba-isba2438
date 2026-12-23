@@ -130,6 +130,25 @@ export async function buildClaimMap(
 }
 
 /**
+ * Reconciles the edits the user made while a check was running: a link
+ * removed in the meantime stays removed, and review choices are kept by key.
+ * Nothing else changes.
+ *
+ * The map on the screen is the one the user is looking at, so it is the one
+ * that holds the edits. A check that started before an edit must not undo it,
+ * not even when the check could not be written to storage.
+ */
+export function mergeClaimEdits(result: ClaimMap, current: ClaimMap): ClaimMap {
+  const removedDuringRun = current.removed.filter((key) => !result.removed.includes(key));
+  return {
+    ...result,
+    links: result.links.filter((link) => !removedDuringRun.includes(link.key)),
+    reviews: { ...result.reviews, ...current.reviews },
+    removed: [...new Set([...result.removed, ...removedDuringRun])],
+  };
+}
+
+/**
  * Verifies a saved claim map before it is shown again: every judged link's
  * quote is checked against the text currently stored for its source, a stale
  * quote is suppressed with its diagnosable failure, and keyword links, review
