@@ -702,8 +702,8 @@ test("a claim removed in one tab while another tab is checking the map stays rem
   expect(JSON.stringify([map.links, map.reviews, map.removed])).not.toContain(claimId);
 });
 
-test("a map file never holds the whole text of a short paper, and the page says which links it left out", async ({ context, page }) => {
-  // The stand-in model quotes everything it is given, so the quote is the paper's whole text.
+/** A model that quotes everything it is given, so the quote for a short paper is the paper's whole text. */
+async function quoteEverything(context: BrowserContext) {
   await context.addInitScript(() => {
     Object.defineProperty(navigator, "gpu", { value: { requestAdapter: async () => ({ features: new Set(["shader-f16"]) }) } });
     window.Worker = new Proxy(window.Worker, {
@@ -722,24 +722,210 @@ test("a map file never holds the whole text of a short paper, and the page says 
       },
     });
   });
+}
+
+test("a quote that is a short paper's whole text is withheld from a file, and comes back with the paper", async ({ context, page }) => {
+  await quoteEverything(context);
   await page.goto(".");
   await enableModel(page);
   await addFiles(page, ["report.pdf"]);
   await expectReady(page, 1);
   await buildClaimMap(page);
-  const quote = (await claimMap(page).getByTestId("link-quote").textContent())!;
+  const panel = claimMap(page);
+  const link = panel.getByTestId("claim-map-link");
+  const quote = (await link.getByTestId("link-quote").textContent())!;
   expect(quote).toContain("Follow-up studies compared those measurements");
-  await claimMap(page).getByRole("button", { name: /^Agree/ }).click();
+  await link.getByRole("button", { name: /^Agree/ }).click();
 
   const file = await saveFile(page, OWN_CLAIM);
-  await expect(maps(page).getByTestId("maps-status")).toContainText("1 link left out: with the quote, the file would hold more than half of the paper's text. Your map still has it.");
+  await expect(maps(page).getByTestId("maps-status")).toContainText("1 link saved without its exact quote or matching text: with it, the file would hold the paper's whole text.");
   expect(file.text).not.toContain(QUOTE);
   expect(file.text).not.toContain("Follow-up studies");
-  await expect(claimMap(page).getByTestId("link-quote")).toHaveCount(1);
-  // The file still opens, and keeps the choice for when the paper is checked again.
+  await expect(link.getByTestId("link-quote")).toHaveText(quote);
+
+  await page.getByRole("button", { name: "Delete all my data" }).click();
+  await confirm(page, "Delete all my data");
+  await expect(page.getByTestId("maps-empty")).toBeVisible();
+  await openFile(page, file.text);
+
+  // Without the paper: everything but the quote, and Find evidence is off.
+  const expectWithheld = async () => {
+    await expect(link).toHaveCount(1);
+    await expect(link).toContainText(REPORT);
+    await expect(link.getByTestId("link-relation")).toHaveText("Supports");
+    await expect(link).toContainText("Model reason: All of it.");
+    await expect(link.getByTestId("review-state")).toHaveText("You agree with this link.");
+    await expect(link.getByTestId("link-withheld")).toContainText("Exact quote withheld from the map file");
+    await expect(link.getByTestId("link-withheld")).toContainText("needs the original PDF. Add the same PDF under Your papers to get it back.");
+    await expect(link.getByTestId("link-quote")).toHaveCount(0);
+    await expect(page.getByTestId("claim-build-button")).toBeDisabled();
+    await expect(panel.getByTestId("missing-papers")).toContainText(REPORT);
+  };
+  await expectWithheld();
+  await page.reload();
+  await maps(page).getByRole("button", { name: /^Open: / }).click();
+  await expectWithheld();
+  const again = await saveFile(page, OWN_CLAIM);
+  expect(JSON.parse(again.text).map).toEqual(JSON.parse(file.text).map);
+  const [markdown] = await Promise.all([page.waitForEvent("download"), maps(page).getByRole("button", { name: /^Export Markdown/ }).click()]);
+  expect(await contents(markdown)).toContain(`- **SUPPORTS** — [VERIFIED] ${REPORT}\n  _Exact quote withheld from the map file`);
+
+  // Another paper does not bring it back; this one does, and the quote is kept.
+  await addFiles(page, ["review.pdf"]);
+  await expectReady(page, 1);
+  await expectWithheld();
+  await addFiles(page, ["report.pdf"]);
+  const expectBack = async () => {
+    await expect(link.getByTestId("link-quote")).toHaveText(quote);
+    await expect(link.getByTestId("link-withheld")).toHaveCount(0);
+    await expect(link.getByTestId("review-state")).toHaveText("You agree with this link.");
+    await expect(page.getByTestId("claim-build-button")).toBeEnabled();
+    await expect(panel.getByTestId("missing-papers")).toHaveCount(0);
+  };
+  await expectBack();
+  expect(JSON.parse((await storedState(page))!).state.maps[0].links[0]).toMatchObject({ quote });
+  expect(await storedState(page)).not.toContain("withheld");
+  // A file opened where the paper is already here has its quote at once.
   await openFile(page, file.text);
   await confirm(page, "Replace my map");
-  await expect(claimMap(page).getByTestId("claim-map-empty")).toBeVisible();
-  await page.getByTestId("claim-build-button").click();
-  await expect(claimMap(page).getByTestId("review-state")).toHaveText("You agree with this link.");
+  await expectBack();
+});
+
+test("a withheld quote on a map built from a paper comes back too, and Find evidence waits for its paper", async ({ context, page }) => {
+  await quoteEverything(context);
+  await page.goto(".");
+  await enableModel(page);
+  await addFiles(page, ["root.pdf", "report.pdf"]);
+  await expectReady(page, 2);
+  await buildMap(page);
+  const count = await links(page).count();
+  const quote = (await links(page).first().getByTestId("link-quote").textContent())!;
+  await links(page).first().getByRole("button", { name: /^Disagree/ }).click();
+  const file = await saveFile(page, ROOT);
+  await page.getByRole("button", { name: "Delete all my data" }).click();
+  await confirm(page, "Delete all my data");
+  await expect(page.getByTestId("maps-empty")).toBeVisible();
+
+  // The paper the map starts from is there, the source is not.
+  await addFiles(page, ["root.pdf"]);
+  await expectReady(page, 1);
+  await openFile(page, file.text);
+  const findEvidence = paperMap(page).getByRole("button", { name: "Find evidence" });
+  await expect(links(page)).toHaveCount(count);
+  await expect(paperMap(page).getByTestId("link-withheld")).toHaveCount(count);
+  await expect(links(page).first().getByTestId("review-state")).toHaveText("You disagree with this link.");
+  await expect(findEvidence).toBeDisabled();
+  await expect(paperMap(page).getByTestId("missing-papers").getByRole("listitem")).toHaveText([REPORT]);
+
+  await addFiles(page, ["report.pdf"]);
+  await expect(findEvidence).toBeEnabled();
+  await expect(paperMap(page).getByTestId("link-withheld")).toHaveCount(0);
+  await expect(links(page).first().getByTestId("link-quote")).toHaveText(quote);
+  await expect(links(page).first().getByTestId("review-state")).toHaveText("You disagree with this link.");
+  await expect.poll(() => storedState(page)).not.toContain("withheld");
+});
+
+test("a tab that still shows a removed claim or link cannot review it or remove it", async ({ context, page }) => {
+  await page.goto(".");
+  await addFiles(page);
+  await expectReady(page, 3);
+  await buildMap(page);
+  const claimed = links(page).filter({ hasText: REPORT }).nth(1);
+  const claimId = (await claimed.getAttribute("data-claim"))!;
+  const other = await context.newPage();
+  await other.goto(".");
+  const ofClaim = (tab: Page) => paperMap(tab).locator(`[data-testid="map-link"][data-claim="${claimId}"]`);
+  const removeClaim = (tab: Page) => paperMap(tab).getByRole("button", { name: `Remove claim: ${REMOVED_CLAIM}` });
+  const openOther = async () => {
+    await maps(other).getByRole("button", { name: `Open: ${ROOT}` }).click();
+    await expect(ofClaim(other)).not.toHaveCount(0);
+  };
+  const mapAgain = async () => {
+    await paperMap(page).getByRole("checkbox", { name: REMOVED_CLAIM }).check();
+    await paperMap(page).getByRole("button", { name: "Find evidence" }).click();
+    await expect(ofClaim(page)).not.toHaveCount(0);
+  };
+
+  for (const action of [/^Agree/, /^Remove the link/]) {
+    await openOther();
+    const count = await ofClaim(page).count();
+    await removeClaim(page).click();
+    const before = await storedState(page);
+    await ofClaim(other).first().getByRole("button", { name: action }).click();
+    await expect(paperMap(other).getByTestId("map-status")).toContainText("not on your saved map any more");
+    await expect(ofClaim(other)).toHaveCount(0);
+    await expect(removeClaim(other)).toHaveCount(0);
+    await expect(paperMap(other).getByRole("checkbox", { name: REMOVED_CLAIM })).not.toBeChecked();
+    await expect(links(other)).not.toHaveCount(0);
+    expect(await storedState(page)).toBe(before);
+    // Mapped afresh, every link is there and none has a choice.
+    await mapAgain();
+    await expect(ofClaim(page)).toHaveCount(count);
+    await expect(ofClaim(page).getByTestId("review-state")).toHaveText(Array(count).fill(""));
+  }
+
+  // One link that was removed: the other links of the claim stay.
+  await openOther();
+  const count = await links(other).count();
+  await links(page).first().getByRole("button", { name: /^Remove the link/ }).click();
+  const before = await storedState(page);
+  await links(other).first().getByRole("button", { name: /^Disagree/ }).click();
+  await expect(paperMap(other).getByTestId("map-status")).toContainText("not on your saved map any more");
+  await expect(links(other)).toHaveCount(count - 1);
+  expect(await storedState(page)).toBe(before);
+
+  // The same on a map of the user's own claim.
+  await buildClaimMap(page);
+  await maps(other).getByRole("button", { name: `Open: ${OWN_CLAIM}` }).click();
+  const own = (tab: Page) => claimMap(tab).getByTestId("claim-map-link");
+  const ownCount = await own(page).count();
+  await expect(own(other)).toHaveCount(ownCount);
+  await own(page).first().getByRole("button", { name: /^Remove the link/ }).click();
+  const ownBefore = await storedState(page);
+  await own(other).first().getByRole("button", { name: /^Agree/ }).click();
+  await expect(claimMap(other).getByTestId("claim-status")).toContainText("not on your saved map any more");
+  await expect(own(other)).toHaveCount(ownCount - 1);
+  expect(await storedState(page)).toBe(ownBefore);
+});
+
+test("choices on links that the browser could not save stay on the page, and are saved by the next check", async ({ page }) => {
+  await page.goto(".");
+  await addFiles(page, ["root.pdf", "report.pdf"]);
+  await expectReady(page, 2);
+  await buildMap(page);
+  await addFiles(page, ["review.pdf"]);
+  await expectReady(page, 3);
+  const allow = (allowed: boolean) => page.evaluate(([key, ok]) => {
+    const page = window as unknown as { setItem?: typeof Storage.prototype.setItem };
+    page.setItem ??= Storage.prototype.setItem;
+    const original = page.setItem;
+    Storage.prototype.setItem = ok ? original : function setItem(this: Storage, name: string, value: string) {
+      if (name === key) throw new DOMException("Full.", "QuotaExceededError");
+      return original.call(this, name, value);
+    };
+  }, [STATE_KEY, allowed] as const);
+  const findEvidence = paperMap(page).getByRole("button", { name: "Find evidence" });
+  await allow(false);
+  await findEvidence.click();
+  await expect(linkTo(page, REVIEW)).not.toHaveCount(0);
+  await expect(paperMap(page).getByTestId("map-problem")).toBeVisible();
+  await allow(true);
+
+  // The saved map never had these links, so they were not taken off it either.
+  const count = await linkTo(page, REVIEW).count();
+  expect(count).toBeGreaterThan(1);
+  await linkTo(page, REVIEW).nth(1).getByRole("button", { name: /^Remove the link/ }).click();
+  await linkTo(page, REVIEW).first().getByRole("button", { name: /^Agree/ }).click();
+  await expect(paperMap(page).getByTestId("map-problem")).toContainText("kept only on this page");
+  await expect(linkTo(page, REVIEW)).toHaveCount(count - 1);
+  await findEvidence.click();
+  await expect(paperMap(page).getByTestId("map-problem")).toHaveCount(0);
+  const expectKept = async () => {
+    await expect(linkTo(page, REVIEW)).toHaveCount(count - 1);
+    await expect(linkTo(page, REVIEW).first().getByTestId("review-state")).toHaveText("You agree with this link.");
+  };
+  await expectKept();
+  await page.reload();
+  await maps(page).getByRole("button", { name: `Open: ${ROOT}` }).click();
+  await expectKept();
 });
