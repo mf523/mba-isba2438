@@ -73,10 +73,25 @@ export function saveMap(
 function applyEdit(current: PaperMap, updated: PaperMap, edit: MapEdit): PaperMap {
   const failures = mergeFailures(current.failures, updated.failures);
   switch (edit.kind) {
-    case "selection":
+    case "selection": {
       // Only the claim selection changed; links, reviews and removals keep
-      // what storage holds.
-      return { ...current, claimIds: edit.claimIds, failures };
+      // what storage holds. The selection is kept against the claim list the
+      // saved map holds, because that list is what the saved links name: two
+      // tabs can build from different readings of the same paper, and a
+      // stale tab's ids may name none of the stored claims. Ids that name a
+      // stored claim are kept as chosen; ids the saved links need stay
+      // selected (they would otherwise be orphaned by their own map on
+      // reload); ids that name nothing are dropped, and an id that names a
+      // stored claim is kept even without a link of its own.
+      const claims = new Set(current.claims.map((claim) => claim.id));
+      const claimIds: string[] = [];
+      const keep = (id: string) => {
+        if (claims.has(id) && !claimIds.includes(id)) claimIds.push(id);
+      };
+      for (const id of edit.claimIds) keep(id);
+      for (const link of current.links) keep(link.claimId);
+      return { ...current, claimIds, failures };
+    }
     case "review":
       return { ...current, reviews: { ...current.reviews, [edit.key]: edit.choice }, failures };
     case "remove":

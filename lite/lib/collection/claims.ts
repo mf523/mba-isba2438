@@ -380,11 +380,23 @@ function typesetRegion(
   }
 
   // The inline abstract is section prose too: it opens the region on the
-  // section's own heading line, so the main-text estimate counts it. Without
-  // it a footnote set under a one-line inline abstract would be the only
-  // counted text and would read as the main text.
-  const estimate = collected.map((item) => ({ size: item.line.size, chars: item.text.length }));
-  if (inline) estimate.push({ size: headLine.size, chars: inline.length });
+  // section's own heading line. The line's heading part is the label
+  // ("Abstract:"); the prose after it is set at the line's smallest typing —
+  // a line's runs are reported largest first, and an inline label is never
+  // set smaller than the prose it precedes. That prose typing, not the
+  // label's largest run, is what notes under the section are measured
+  // against: a footnote set below the prose stays decoration, however much
+  // text it carries.
+  const proseSize = headLine.runs.at(-1)?.size ?? headLine.size;
+  const belowProse = (size: number) => size + SIZE_EPSILON < proseSize;
+  // Without it a footnote set under a one-line inline abstract would be the
+  // only counted text and would read as the main text: the main-text
+  // estimate counts the inline abstract, and lines already known to sit
+  // below the prose never count as the main text.
+  const estimate = collected
+    .filter((item) => !inline || !belowProse(item.line.size))
+    .map((item) => ({ size: item.line.size, chars: item.text.length }));
+  if (inline) estimate.push({ size: proseSize, chars: inline.length });
   const mainSize = mainTextSize(estimate);
   const texts: string[] = [];
   if (inline) texts.push(inline); // The abstract starts on its heading line: its own text is region text.
@@ -393,10 +405,8 @@ function typesetRegion(
     if (item.line.size + 0.05 < mainSize) continue; // footnotes and footers are set smaller
     // A line set clearly below the prose that opens the section is decoration
     // under it (a footnote below a one-line inline abstract), however much
-    // text it carries. The bound is read from the heading line only when all
-    // of its runs share one typing, so a label set larger than its text never
-    // hides the text that follows.
-    if (inline && headLine.runs.length === 1 && item.line.size + SIZE_EPSILON < headLine.size) continue;
+    // text it carries — and however the label and the prose are set apart.
+    if (inline && belowProse(item.line.size)) continue;
     texts.push(item.text);
   }
   return texts.join("\n");

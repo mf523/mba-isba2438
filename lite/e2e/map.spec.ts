@@ -644,6 +644,27 @@ test("a first map saved in another tab does not displace this tab's claim list w
   await expect(region.locator(`[data-testid="map-link"][data-claim="${claimId(claims[0])}"]`)).toHaveCount(1);
   await expect(region.locator(`[data-testid="map-link"][data-claim="${claimId(claims[1])}"]`)).toHaveCount(1);
   await expect(region.locator(`[data-testid="map-link"][data-claim="${claimId(claims[2])}"]`)).toHaveCount(0);
+
+  // Tab B still shows its own older claim list. Unticking one of its claims
+  // edits a saved map whose claims are A's: B's ids name none of the saved
+  // claims, so the saved selection is reconciled with them and keeps the
+  // ids the saved links need — the map must not reopen without a selection
+  // and therefore without its links.
+  await otherRegion.getByRole("checkbox").nth(0).uncheck();
+
+  // A reopens the map from storage: its claims are offered, both stay
+  // selected, and neither saved link is orphaned.
+  await page.reload();
+  const reopened = mapRegion(page);
+  await reopened.getByLabel("Start from a paper").selectOption(rootTitle);
+  await expect(reopened.getByTestId("map-evidence")).toBeVisible();
+  const reopenedBoxes = reopened.getByRole("checkbox");
+  await expect(reopenedBoxes).toHaveCount(2);
+  await expect(reopenedBoxes.first()).toBeChecked();
+  await expect(reopenedBoxes.nth(1)).toBeChecked();
+  await expect(reopened.locator(`[data-testid="map-link"][data-claim="${claimId(claims[0])}"]`)).toHaveCount(1);
+  await expect(reopened.locator(`[data-testid="map-link"][data-claim="${claimId(claims[1])}"]`)).toHaveCount(1);
+  await expect(reopened.locator(`[data-testid="map-link"][data-claim="${claimId(claims[2])}"]`)).toHaveCount(0);
 });
 
 test("a review choice returns with its link when the claim is mapped again", async ({ context, page }) => {

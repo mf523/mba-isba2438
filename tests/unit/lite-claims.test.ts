@@ -270,6 +270,34 @@ describe("claims read from a PDF's typesetting", () => {
     expect(result.claims?.some((claim) => claim.text.includes("observatory"))).toBe(false);
   });
 
+  it("drops a footnote under an inline abstract whose label and prose are set in different fonts", async () => {
+    // The label ("Abstract:") is bold at a larger size than the prose that
+    // follows it, and the note below carries more text than the whole
+    // abstract. The note's filter reads the prose's typing — the line's
+    // smallest, since its runs are reported largest first and a label is
+    // never set smaller than its prose — not the label's largest run, and
+    // not a count of characters that the longer note can win. A second
+    // abstract line at the prose size is section prose and is kept.
+    const abstractFirst = "Wetland soils hold carbon that rewetting returns to the atmosphere as methane.";
+    const abstractSecond = "The survey followed twelve restored marshes over five seasons of rewetting.";
+    const note = "1 The authors thank the wetland observatory for its long record of station measurements, its technicians and its support staff.";
+    const introduction = "Restored marshes hold that carbon longer than drained fields in every survey reported here.";
+    const lines: TypesetLineSpec[] = [
+      { pieces: [{ text: "Abstract:", font: "bold", size: 12 }, { text: abstractFirst, size: 10 }] },
+      { pieces: [{ text: abstractSecond, size: 10 }] },
+      { pieces: [{ text: note, size: 8 }] },
+      { pieces: [{ text: "1. Introduction", font: "bold", size: 12 }] },
+      { pieces: [{ text: introduction, size: 10 }] },
+      { pieces: [{ text: "2. Methods", font: "bold", size: 12 }] },
+      { pieces: [{ text: "Soil cores were taken at three depths and measured by dry combustion on each site.", size: 10 }] },
+    ];
+    const result = await extractPdf(typesetPdf(lines, { title: "Mixed Inline Abstract" }), "mixed.pdf");
+    if (!result.ok) throw new Error(result.failure.message);
+    expect(result.claimsSource).toBe("typeset");
+    expect(result.claims?.map((claim) => claim.text)).toEqual([abstractFirst, abstractSecond, introduction]);
+    expect(result.claims?.some((claim) => claim.text.includes("observatory"))).toBe(false);
+  });
+
   it("reads a narrow-column paper whose headings are small capitals typeset letter by letter", async () => {
     const pdf = typesetPdf([
       { pieces: [{ text: "A", size: 12 }, { text: "BSTRACT", size: 9 }] },
@@ -455,4 +483,3 @@ describe("claims for a stored paper", () => {
     expect(claimsForPaper({ claimsSource: null, text })).toEqual(extractClaims(text));
   });
 });
-

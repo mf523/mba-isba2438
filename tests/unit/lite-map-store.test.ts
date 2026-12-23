@@ -152,14 +152,43 @@ describe("Lite map store: edits apply to the current saved map", () => {
   });
 
   it("a selection edit changes only the mapped claims", () => {
+    // The panel saves the ids it computed: the still-selected claims first,
+    // then every id its own links still need (that is how `toggleClaim`
+    // builds them), so claim 0, unticked but linked, stays mapped.
     const current = makeMap("root", { reviews: { [KEY0]: "agree" } });
     const storage = fakeStorage([current]);
-    const selected = [claimId("Another claim about rewetting marshes.")];
+    const selected = [claimId("Another claim about rewetting marshes."), C0];
     const updated = makeMap("root", { claimIds: selected });
     const saved = saveMap(updated, { kind: "selection", claimIds: selected }, storage);
     expect(saved.problem).toBeNull();
     const stored = storedMaps(storage);
     expect(stored[0].claimIds).toEqual(selected);
+    expect(stored[0].reviews[KEY0]).toBe("agree");
+    expect(stored[0].links).toHaveLength(2);
+  });
+
+  it("a stale tab's selection edit reconciles with the saved claim list and keeps the ids its links need", () => {
+    // Two tabs built from different claim readings of the same paper: the
+    // saved map holds tab A's claims and links, and the stale tab B only
+    // knows the ids of its own list. Its selection edit cannot name the
+    // saved claims — those unknown ids are dropped — and the ids the saved
+    // links need stay selected, so the map reopens with its claims, its
+    // selection and its links, instead of links without a selection.
+    const current = makeMap("root", { reviews: { [KEY0]: "agree" } });
+    const storage = fakeStorage([current]);
+    const staleId = claimId("A claim the stale tab offered that storage never held.");
+    const chosen = [staleId, C1];
+    const stale = makeMap("root", {
+      claims: [claim("A claim the stale tab offered that storage never held."), claim("Another claim about rewetting marshes.")],
+      claimIds: chosen,
+    });
+    const saved = saveMap(stale, { kind: "selection", claimIds: chosen }, storage);
+    expect(saved.problem).toBeNull();
+    const stored = storedMaps(storage);
+    // The saved claim list stays; the unknown id is gone and the linked ids
+    // are kept (C1 was chosen, C0 its link needs).
+    expect(stored[0].claims.map((claim) => claim.id)).toEqual([C0, C1]);
+    expect(stored[0].claimIds).toEqual([C1, C0]);
     expect(stored[0].reviews[KEY0]).toBe("agree");
     expect(stored[0].links).toHaveLength(2);
   });
