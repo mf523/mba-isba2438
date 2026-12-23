@@ -15,7 +15,7 @@ import { RELATED_LABEL } from "../model/discovery";
 import { isFromPaper, mapTitle, type SavedMap } from "./content";
 import { excerptOf, matchingSentence } from "./excerpt";
 import type { MapKeywordLink, MapLink, Review } from "./map";
-import { MATCH_WITHHELD, QUOTE_WITHHELD, REASON_WITHHELD } from "./withheld";
+import { MATCH_WITHHELD, QUOTE_WITHHELD } from "./withheld";
 
 /** The full edition's note on a link that was found by keyword only (src/lib/evidence.ts). */
 const NOT_JUDGED_NOTE = "Related paper only. Support or contradiction has not been established.";
@@ -40,7 +40,7 @@ function matchText(link: MapKeywordLink, claim: string, paperText: string | unde
 
 /** The quote of a link, or a line that says why there is none. */
 function quoteLines(link: MapLink, claim: string, paperText: string | undefined): string[] {
-  if (link.kind === "judged") return link.withheld?.quote ? [`  _${QUOTE_WITHHELD}_`] : quoted(link.quote);
+  if (link.kind === "judged") return link.withheld ? [`  _${QUOTE_WITHHELD}_`] : quoted(link.quote);
   if (link.fromFile && !link.passage && paperText === undefined) return [`  _${MATCH_WITHHELD}_`];
   return quoted(matchText(link, claim, paperText));
 }
@@ -51,7 +51,7 @@ function linkLines(link: MapLink, claim: string, review: Review | undefined, pap
   return [
     `- **${relation}** — [${state}] ${oneLine(link.title) || "Untitled"}`,
     ...quoteLines(link, claim, paperText),
-    `  ${link.kind !== "judged" ? NOT_JUDGED_NOTE : link.withheld?.reason ? `_${REASON_WITHHELD}_` : oneLine(link.reason)}`,
+    `  ${link.kind === "judged" ? oneLine(link.reason) : NOT_JUDGED_NOTE}`,
   ];
 }
 

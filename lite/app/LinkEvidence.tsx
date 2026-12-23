@@ -1,9 +1,9 @@
 import type { MapLink } from "../lib/map/map";
-import { MATCH_WITHHELD, QUOTE_WITHHELD, REASON_WITHHELD } from "../lib/map/withheld";
+import { MATCH_WITHHELD, QUOTE_WITHHELD } from "../lib/map/withheld";
 
 /** What an evidence link shows of its paper: the quote with the model's reason, or the matching passage. */
 export default function LinkEvidence({ link, paperMissing }: { link: MapLink; paperMissing: boolean }) {
-  const withheld = link.kind === "judged" ? !!link.withheld?.quote : !!link.fromFile && !link.passage;
+  const withheld = link.kind === "judged" ? !!link.withheld : !!link.fromFile && !link.passage;
   return (
     <>
       {withheld ? (
@@ -18,9 +18,7 @@ export default function LinkEvidence({ link, paperMissing }: { link: MapLink; pa
       ) : (
         <p className="muted small">{link.passage}</p>
       )}
-      {link.kind === "judged" ? (
-        <p className="muted small">{link.withheld?.reason ? REASON_WITHHELD : `Model reason: ${link.reason}`}</p>
-      ) : null}
+      {link.kind === "judged" ? <p className="muted small">Model reason: {link.reason}</p> : null}
       {paperMissing && !withheld ? (
         <p className="muted small" data-testid="link-not-checked">
           From a map file. This paper is not in your collection, so the quote is not checked here.

@@ -7,7 +7,7 @@ import type { SearchPaper } from "../lib/model/discovery";
 import { isFromPaper, mapTitle, MAX_TITLE_CHARACTERS, type SavedMap } from "../lib/map/content";
 import { addOpenedMap, currentWorkspace, deleteMap, readSavedMaps, renameMap } from "../lib/map/manage";
 import { verifyMapLinks } from "../lib/map/map";
-import { decodeMapFile, encodeMapFile, fileNameFor, MAP_FILE_EXTENSION, MAX_MAP_FILE_BYTES } from "../lib/map/map-file";
+import { decodeMapFile, encodeMapFile, fileNameFor, MAP_FILE_EXTENSION, MapFileRefused, MAX_MAP_FILE_BYTES } from "../lib/map/map-file";
 import { mapMarkdown } from "../lib/map/markdown";
 import ConfirmDialog, { type Confirmation } from "./ConfirmDialog";
 import { useSavedMaps } from "./useSavedMaps";
@@ -60,7 +60,8 @@ export default function MapsPanel() {
    * Writes a map to a file. The map is read from storage now, and its quotes
    * are checked as they are when a map is opened: a quote that is not in its
    * paper's text does not leave the browser either. Links that are not in the
-   * file, or are there without their quote, are counted, with the reason.
+   * file, or are there without their quote, are counted, with the reason. A map
+   * that no file can hold is not saved, and the page says why.
    */
   async function write(
     id: string,
@@ -83,7 +84,8 @@ export default function MapsPanel() {
           ? `${plural(withheld, "link")} saved without ${withheld === 1 ? "its" : "their"} exact quote or matching text: with it, the file would hold the paper's whole text. A quote comes back where the original PDF is in the collection. Your map here still has everything.`
           : "",
       ].filter(Boolean).join(" "));
-    } catch {
+    } catch (error) {
+      if (error instanceof MapFileRefused) return report("", error.message);
       report("", "The saved papers could not be opened, so the quotes of this map could not be checked. Nothing was saved. Try again.");
     }
   }

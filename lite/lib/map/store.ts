@@ -10,8 +10,8 @@ import { announce } from "../changes";
 import type { Claim } from "../collection/records";
 import { browserStorage, loadState, saveState, type StateStorage } from "../local-state";
 import { isClaimMap } from "./claim-map";
-import { splitKey, withoutClaim } from "./content";
-import { isPaperMap, mergeFailures, type MapFailure, type MapLink, type PaperMap, type Review } from "./map";
+import { splitKey, withoutClaim, type SavedMap } from "./content";
+import { isPaperMap, mergeFailures, sameJudgment, type MapFailure, type MapLink, type PaperMap, type Review } from "./map";
 
 export type MapsRead = { maps: PaperMap[]; available: boolean };
 
@@ -40,32 +40,47 @@ export function readMaps(): MapsRead {
  * A re-check or saved-map verification rebuilds the links wholesale; that is
  * "replace". It takes time, so it names the saved map it began with (`base`,
  * null when there was none): what another tab changed since then is kept, a
- * removed claim above all.
+ * removed claim above all. A review or a removal names the link the user saw
+ * (`seen`), because another tab may have put another judgment under its key.
  */
 export type MapEdit =
   | { kind: "selection"; claimId: string; selected: boolean }
-  | { kind: "review"; key: string; choice: Review }
-  | { kind: "remove"; key: string }
+  | { kind: "review"; key: string; choice: Review; seen?: MapLink }
+  | { kind: "remove"; key: string; seen?: MapLink }
   | { kind: "remove-claim"; claimId: string }
   | { kind: "replace"; base?: PaperMap | null };
 
-/** `gone`: the saved map does not have the link the edit is about, so nothing was changed. */
-export type MapSave = { map: PaperMap; problem: string | null; gone?: true };
+/**
+ * Why a review or a removal was not saved, when the saved map does not have the
+ * link the user saw: `gone` when it has no such link, `changed` when it has
+ * another judgment in its place. Nothing was changed then.
+ */
+export type Refusal = { gone?: true; changed?: true };
+export type MapSave = { map: PaperMap; problem: string | null } & Refusal;
 
 /** Said instead of saving a review or a removal, when another tab has taken the link off the map. */
 export const LINK_GONE =
   "This link is not on your saved map any more: it, or its claim, was taken off in another tab. Your choice was not saved.";
+/** Said when another tab has replaced the judgment. The page then shows the one that is saved. */
+export const LINK_CHANGED =
+  "This link was changed in another tab, so your choice was not saved. Read the link as it is now, and choose again.";
+export const CHECK_STOPPED = "The check that was running was stopped. You can start it again.";
 
 /**
- * True for a review or a removal of a link that is not on the saved map: it, or
- * its claim, was taken off in another tab that this tab has not followed. The
- * choice must not wait there for a link that is found afresh later. Removing a
- * link that is removed already is what the user asked for.
+ * Whether a review or a removal is about a link that the saved map does not
+ * have, or not with the judgment the user saw: another tab, which this tab has
+ * not followed, took it off or checked the map again. The choice must not wait
+ * for a link that is found afresh later, nor count for a judgment the user
+ * never saw. Removing a link that is removed already is what the user asked for.
  */
-export function isAboutGoneLink(saved: { links: readonly MapLink[]; removed: readonly string[] }, edit: { kind: string; key?: string }): boolean {
-  if (edit.kind !== "review" && edit.kind !== "remove") return false;
-  if (saved.links.some((link) => link.key === edit.key)) return false;
-  return edit.kind === "review" || !saved.removed.includes(edit.key!);
+export function refusalOf(
+  saved: { links: readonly MapLink[]; removed: readonly string[] },
+  edit: { kind: string; key?: string; seen?: MapLink },
+): Refusal | null {
+  if (edit.kind !== "review" && edit.kind !== "remove") return null;
+  const link = saved.links.find((candidate) => candidate.key === edit.key);
+  if (link) return edit.seen && !sameJudgment(edit.seen, link) ? { changed: true } : null;
+  return edit.kind === "review" || !saved.removed.includes(edit.key!) ? { gone: true } : null;
 }
 
 /**
@@ -95,7 +110,8 @@ export function saveMap(
   if (edit.kind === "replace" && edit.base && same?.id !== edit.base.id) {
     return { map: updated, problem: "This map was deleted or replaced while it was being checked, so the result was not saved." };
   }
-  if (same && isAboutGoneLink(same, edit)) return { map: same, problem: null, gone: true };
+  const refusal = same && refusalOf(same, edit);
+  if (refusal) return { map: same, problem: null, ...refusal };
   const merged = same ? applyEdit(same, updated, edit) : updated;
   // The maps built from the user's own claim are kept as they are.
   const claimMaps = load.state.maps.filter(isClaimMap);
@@ -220,8 +236,8 @@ export function claimsToCheck(
 }
 
 /** Adds an edit to the ones that are not in the saved map, in place of those it overrules. */
-export function withPendingEdit(edits: readonly MapEdit[], edit: MapEdit, inSavedMap: boolean): MapEdit[] {
-  const overruled = (other: MapEdit) => {
+export function withPendingEdit<Edit extends MapEdit>(edits: readonly Edit[], edit: Edit, inSavedMap: boolean): Edit[] {
+  const overruled = (other: Edit) => {
     if (edit.kind === "replace") return inSavedMap;
     if (edit.kind === "remove-claim") {
       return "claimId" in other ? other.claimId === edit.claimId : "key" in other && splitKey(other.key)?.claimId === edit.claimId;
@@ -240,6 +256,18 @@ export function withPendingEdit(edits: readonly MapEdit[], edit: MapEdit, inSave
  */
 export function editsFor(saved: PaperMap, claimIds: readonly string[], edits: readonly MapEdit[]): MapEdit[] {
   return edits.filter((edit) => !("key" in edit) || (claimIds.includes(splitKey(edit.key)?.claimId ?? "") && !saved.removed.includes(edit.key)));
+}
+
+/**
+ * The edits that could not be saved and still mean something on the saved map,
+ * when it is read again: a choice only on the link the user made it on.
+ */
+export function editsOn<Edit extends MapEdit>(saved: SavedMap, edits: readonly Edit[]): Edit[] {
+  return edits.filter((edit) => {
+    if (!("key" in edit)) return true;
+    const link = saved.links.find((candidate) => candidate.key === edit.key);
+    return !!link && (!edit.seen || sameJudgment(edit.seen, link));
+  });
 }
 
 /** A map with edits that could not be saved. Selections are left to `claimsToCheck`. */

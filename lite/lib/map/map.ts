@@ -21,6 +21,7 @@
 import { findRelated, judgeRelated, type RelatedLink, type SearchPaper } from "../model/discovery";
 import type { Judgment, Relation } from "../model/judgment";
 import type { Claim } from "../collection/records";
+import { sha256 } from "../sha256";
 
 export const MAP_SCHEMA_VERSION = 1;
 /** A new map id. Every map — from a paper or from the user's own claim — gets one. */
@@ -46,7 +47,7 @@ export type MapJudgedLink = {
   reason: string;
   /** See `MapKeywordLink.fromFile`. */
   fromFile?: true;
-  /** What the map file this link came with does not hold; the text itself is then empty. */
+  /** The map file this link came with does not hold the quote; `quote` is then empty. */
   withheld?: Withheld;
 };
 
@@ -54,10 +55,9 @@ export type MapJudgedLink = {
  * What a map file leaves out of a judged link, because with it the file would
  * hold the whole text of the paper. The quote is described by its place in the
  * paper's text and its SHA-256 hash, so exactly that quote can be put back once
- * the paper is in the collection. The model's reason is not part of the paper
- * and cannot be put back; it is left out only when no quote is left to withhold.
+ * the paper is in the collection.
  */
-export type Withheld = { quote?: QuotePlace; reason?: true };
+export type Withheld = { quote: QuotePlace };
 export type QuotePlace = { start: number; length: number; hash: string };
 
 export type MapKeywordLink = {
@@ -152,18 +152,31 @@ function judgedLink(claim: Claim, link: { paperId: string; title: string; relati
   };
 }
 
-/** The SHA-256 hash of a text. */
-export async function textHash(text: string): Promise<string> {
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
-  return Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
+function sameQuote(a: MapJudgedLink, b: MapJudgedLink): boolean {
+  if (!a.withheld && !b.withheld) return a.quote === b.quote;
+  const hashOf = (link: MapJudgedLink) => link.withheld?.quote.hash ?? sha256(link.quote);
+  return hashOf(a) === hashOf(b);
+}
+
+/**
+ * True when two links under one key say the same, so a choice made on one is a
+ * choice on the other: the same relation, quote and reason, or the same
+ * matching passage. A quote that a map file withheld is the quote it stands for.
+ */
+export function sameJudgment(a: MapLink, b: MapLink): boolean {
+  if (a.kind === "judged" && b.kind === "judged") {
+    return a.relation === b.relation && a.reason === b.reason && sameQuote(a, b);
+  }
+  return a.kind === "related" && b.kind === "related" && a.passage === b.passage;
 }
 
 /** The link with the quote its map file withheld, or null when that quote is not at its place in the text. */
-async function withQuoteRestored(link: MapJudgedLink, place: QuotePlace, text: string): Promise<MapJudgedLink | null> {
+function withQuoteRestored(link: MapJudgedLink, place: QuotePlace, text: string): MapJudgedLink | null {
   const quote = text.slice(place.start, place.start + place.length);
-  if (!quote.trim() || (await textHash(quote)) !== place.hash) return null;
-  const { withheld, ...rest } = link;
-  return { ...rest, quote, ...(withheld?.reason ? { withheld: { reason: true } } : {}) };
+  if (!quote.trim() || sha256(quote) !== place.hash) return null;
+  const restored = { ...link, quote };
+  delete restored.withheld;
+  return restored;
 }
 
 /**
@@ -191,7 +204,7 @@ async function verifyJudged(
     return null;
   }
   const place = link.withheld?.quote;
-  const verified = place ? await withQuoteRestored(link, place, text) : text.includes(link.quote) ? link : null;
+  const verified = place ? withQuoteRestored(link, place, text) : text.includes(link.quote) ? link : null;
   if (!verified) failures.push({ key: link.key, claimId: link.claimId, paperId: link.paperId, reason: "quote-not-found" });
   return verified;
 }
@@ -502,12 +515,10 @@ export function isPaperMap(value: unknown): value is PaperMap {
 
 function isWithheld(value: unknown): value is Withheld {
   if (!value || typeof value !== "object") return false;
-  const { quote, reason } = value as { quote?: Partial<QuotePlace> | null; reason?: unknown };
+  const { quote } = value as { quote?: Partial<QuotePlace> | null };
   return (
-    (reason === undefined || reason === true) &&
-    (quote === undefined ||
-      (!!quote && Number.isSafeInteger(quote.start) && quote.start! >= 0 && Number.isSafeInteger(quote.length) && quote.length! > 0 &&
-        typeof quote.hash === "string" && /^[0-9a-f]{64}$/.test(quote.hash)))
+    !!quote && Number.isSafeInteger(quote.start) && quote.start! >= 0 && Number.isSafeInteger(quote.length) && quote.length! > 0 &&
+    typeof quote.hash === "string" && /^[0-9a-f]{64}$/.test(quote.hash)
   );
 }
 

@@ -4,7 +4,7 @@
  * claim or a paper is taken out. Nothing here touches storage.
  */
 import type { ClaimMap } from "./claim-map";
-import { reviewKey, type MapLink, type PaperMap } from "./map";
+import { reviewKey, sameJudgment, type MapLink, type PaperMap } from "./map";
 
 export type SavedMap = PaperMap | ClaimMap;
 
@@ -108,6 +108,11 @@ export function asSaved<T extends SavedMap>(shown: T, saved: SavedMap): T {
     reviews: saved.reviews,
     removed: saved.removed,
   };
+}
+
+/** True when a page shows a link with another judgment than the saved map has for it. */
+export function showsOtherJudgments(shown: SavedMap, saved: SavedMap): boolean {
+  return shown.links.some((link) => saved.links.some((other) => other.key === link.key && !sameJudgment(other, link)));
 }
 
 /** The map with other paper ids: a paper of a map file has another id in this collection. */

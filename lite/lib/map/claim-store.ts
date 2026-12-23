@@ -14,8 +14,8 @@
 import { announce } from "../changes";
 import { browserStorage, loadState, saveState, type StateStorage } from "../local-state";
 import { isClaimMap, type ClaimMap } from "./claim-map";
-import { isPaperMap, mergeFailures, type Review } from "./map";
-import { isAboutGoneLink } from "./store";
+import { isPaperMap, mergeFailures, type MapLink, type Review } from "./map";
+import { refusalOf, type Refusal } from "./store";
 
 export type ClaimMapsRead = { maps: ClaimMap[]; available: boolean };
 
@@ -38,15 +38,15 @@ export function readClaimMaps(storage: StateStorage | null | undefined = browser
  * The one change a tab makes to a claim map. Only the action taken is applied
  * to the claim map currently in storage, so a tab whose view is stale cannot
  * overwrite another tab's review or bring a link the other tab removed back.
- * A re-check rebuilds the links wholesale; that is "replace".
+ * A re-check rebuilds the links wholesale; that is "replace". `seen` is the link
+ * the user saw (see `MapEdit`).
  */
 export type ClaimMapEdit =
-  | { kind: "review"; key: string; choice: Review }
-  | { kind: "remove"; key: string }
+  | { kind: "review"; key: string; choice: Review; seen?: MapLink }
+  | { kind: "remove"; key: string; seen?: MapLink }
   | { kind: "replace" };
 
-/** `gone`: the saved map does not have the link the edit is about, so nothing was changed. */
-export type ClaimMapSave = { map: ClaimMap; problem: string | null; gone?: true };
+export type ClaimMapSave = { map: ClaimMap; problem: string | null } & Refusal;
 
 /**
  * Saves one edit of a claim map: the edit is applied to the claim maps
@@ -72,7 +72,8 @@ export function saveClaimMap(
   }
   const current = load.state.maps.filter(isClaimMap);
   const same = current.find((candidate) => candidate.claimId === updated.claimId);
-  if (same && isAboutGoneLink(same, edit)) return { map: same, problem: null, gone: true };
+  const refusal = same && refusalOf(same, edit);
+  if (refusal) return { map: same, problem: null, ...refusal };
   const merged = same ? applyEdit(same, updated, edit) : updated;
   // The maps built from a paper are kept as they are.
   const paperMaps = load.state.maps.filter(isPaperMap);
@@ -85,6 +86,11 @@ export function saveClaimMap(
   if (!saved.ok) return { map: merged, problem: saved.reason };
   announce({ kind: "maps-saved" });
   return { map: merged, problem: null };
+}
+
+/** A claim map with choices that could not be saved. */
+export function withClaimMapEdits(map: ClaimMap, edits: readonly ClaimMapEdit[]): ClaimMap {
+  return edits.reduce((result, edit) => (edit.kind === "replace" ? result : applyEdit(result, result, edit)), map);
 }
 
 /** Applies one action to the current saved claim map; unrelated stored state is left as it is. */

@@ -7,10 +7,24 @@ import { readPaperIds, readSearchPapers } from "../lib/collection/search-papers"
 import type { Claim } from "../lib/collection/records";
 import type { LocalJudge } from "../lib/model/client";
 import { RELATED_LABEL, type SearchPaper } from "../lib/model/discovery";
-import { asSaved, isFromPaper, mapTitle, missingPapers, withoutClaim, withoutPaper } from "../lib/map/content";
+import { asSaved, isFromPaper, mapTitle, missingPapers, showsOtherJudgments, withoutClaim, withoutPaper } from "../lib/map/content";
 import { findPapersOfMaps, removePaperFromMaps } from "../lib/map/manage";
 import { PRESELECTED_CLAIMS, recheckMap, verifySavedMap, type MapLink, type PaperMap, type Review } from "../lib/map/map";
-import { claimsToCheck, editsFor, LINK_GONE, NEW_MAP_ID, readMaps, saveMap, withEdits, withPendingEdit, type MapEdit, type MapSave } from "../lib/map/store";
+import {
+  CHECK_STOPPED,
+  claimsToCheck,
+  editsFor,
+  editsOn,
+  LINK_CHANGED,
+  LINK_GONE,
+  NEW_MAP_ID,
+  readMaps,
+  saveMap,
+  withEdits,
+  withPendingEdit,
+  type MapEdit,
+  type MapSave,
+} from "../lib/map/store";
 import LinkEvidence from "./LinkEvidence";
 import MissingPapers from "./MissingPapers";
 import { useSavedMaps } from "./useSavedMaps";
@@ -178,7 +192,12 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
     return stored.maps.find((candidate) => candidate.rootPaperId === nextId) ?? null;
   }
 
-  function chooseRoot(nextId: string) {
+  /**
+   * Shows the paper and its saved map. `again` is for a map that was on the
+   * screen already and is read again because another tab changed it: the page
+   * says so (`note`), and keeps the choices that the saved map does not have.
+   */
+  function chooseRoot(nextId: string, again: { note: string; edits: readonly MapEdit[] } | null = null) {
     active.current?.abort();
     // The panel now belongs to this switching operation; the operation it
     // interrupted no longer owns `busy`, and a plain switch (no saved map to
@@ -231,20 +250,27 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
         const textOf = (paperId: string) => Promise.resolve(found.find((candidate) => candidate.id === paperId)?.text ?? null);
         const verified = await verifySavedMap(stored, textOf);
         if (opSeq.current !== seq) return;
-        setStatus("");
+        setStatus(again?.note ?? "");
+        let next = verified.map;
         if (verified.hidden > 0 || verified.restored > 0) {
           setHiddenCount(verified.hidden);
-          const kept = saveEdit({ kind: "replace", base: stored }, verified.map).map;
-          showMap(kept);
-          setSelected(new Set(kept.claimIds));
+          next = saveEdit({ kind: "replace", base: stored }, verified.map).map;
+          setSelected(new Set(next.claimIds));
         } else {
-          showMap(verified.map);
           setProblem("");
         }
+        if (again) {
+          pendingEdits.current = editsOn(next, again.edits);
+          next = withEdits(next, pendingEdits.current);
+          const ticks = new Map(pendingEdits.current.flatMap((edit) => (edit.kind === "selection" ? [[edit.claimId, edit.selected] as const] : [])));
+          const { claims: offered, claimIds } = next;
+          setSelected(new Set(offered.map(({ id }) => id).filter((id) => ticks.get(id) ?? claimIds.includes(id))));
+        }
+        showMap(next);
       } catch {
         if (opSeq.current === seq) {
           setProblem("The saved papers could not be opened, so this map was not verified. Try again.");
-          setStatus("");
+          setStatus(again?.note ?? "");
         }
       } finally {
         if (opSeq.current === seq) {
@@ -295,25 +321,38 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
     // snapshot: a tab whose view is stale cannot overwrite another tab's
     // review or bring a link the other tab removed back.
     const stored = saveMap(updated, edit);
+    const refused = stored.gone || stored.changed;
     setProblem(stored.problem ?? "");
-    if (stored.gone && !unsaved.current) return stored;
+    if (refused && !unsaved.current) return stored;
     if (edit.kind === "replace") unsaved.current = !!stored.problem;
     // A map that was not in storage at all is saved as it is on the screen.
     else if (!stored.problem && stored.map === updated) unsaved.current = false;
     const inSavedMap =
-      !stored.problem && !stored.gone && (edit.kind !== "selection" || stored.map.claimIds.includes(edit.claimId) === edit.selected);
+      !stored.problem && !refused && (edit.kind !== "selection" || stored.map.claimIds.includes(edit.claimId) === edit.selected);
     pendingEdits.current = withPendingEdit(pendingEdits.current, edit, inSavedMap);
-    if (!stored.gone) return stored;
+    if (!refused) return stored;
     setProblem("This map could not be saved, so your choice is kept only on this page. Use Find evidence to save the map again.");
     return { map: updated, problem: null };
   }
 
-  /** Saves a review or a removal. False when another tab has taken the link off the map: the page then stops showing it. */
+  /**
+   * Saves a review or a removal. False when another tab has taken the link off
+   * the map, which the page then stops showing, or has put another judgment in
+   * its place: the saved map is then opened again, with its quotes checked.
+   */
   function saveLinkEdit(edit: MapEdit, updated: PaperMap): boolean {
     const stored = saveEdit(edit, updated);
-    if (!stored.gone) {
+    if (!stored.gone && !stored.changed) {
       showMap(updated);
       return true;
+    }
+    if (stored.changed || showsOtherJudgments(updated, stored.map)) {
+      const note = stored.changed ? LINK_CHANGED : LINK_GONE;
+      chooseRoot(updated.rootPaperId, {
+        note: running.current === "build" ? `${note} ${CHECK_STOPPED}` : note,
+        edits: pendingEdits.current,
+      });
+      return false;
     }
     showMap(asSaved(updated, stored.map));
     setSelected((current) => new Set([...current].filter((id) => !updated.claimIds.includes(id) || stored.map.claimIds.includes(id))));
@@ -449,7 +488,7 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
   function setReview(link: MapLink, choice: Review) {
     if (!map) return;
     const updated: PaperMap = { ...map, reviews: { ...map.reviews, [link.key]: choice } };
-    if (!saveLinkEdit({ kind: "review", key: link.key, choice }, updated)) return;
+    if (!saveLinkEdit({ kind: "review", key: link.key, choice, seen: link }, updated)) return;
     setStatus(choice === "agree" ? "You agree with this link." : "You disagree with this link.");
   }
 
@@ -460,7 +499,7 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
       links: map.links.filter((candidate) => candidate.key !== link.key),
       removed: map.removed.includes(link.key) ? map.removed : [...map.removed, link.key],
     };
-    if (!saveLinkEdit({ kind: "remove", key: link.key }, updated)) return;
+    if (!saveLinkEdit({ kind: "remove", key: link.key, seen: link }, updated)) return;
     setStatus("Link removed. Find evidence will not add it back.");
   }
 

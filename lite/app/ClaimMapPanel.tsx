@@ -15,10 +15,10 @@ import {
 import type { LocalJudge } from "../lib/model/client";
 import { RELATED_LABEL } from "../lib/model/discovery";
 import { buildClaimMap, claimOf, mergeClaimEdits, verifyClaimMap, type ClaimMap } from "../lib/map/claim-map";
-import { readClaimMaps, saveClaimMap, type ClaimMapEdit } from "../lib/map/claim-store";
-import { asSaved, isFromPaper, missingPapers, withoutPaper } from "../lib/map/content";
+import { readClaimMaps, saveClaimMap, withClaimMapEdits, type ClaimMapEdit } from "../lib/map/claim-store";
+import { asSaved, isFromPaper, missingPapers, showsOtherJudgments, withoutPaper } from "../lib/map/content";
 import type { MapLink, Review } from "../lib/map/map";
-import { LINK_GONE } from "../lib/map/store";
+import { CHECK_STOPPED, editsOn, LINK_CHANGED, LINK_GONE, withPendingEdit } from "../lib/map/store";
 import LinkEvidence from "./LinkEvidence";
 import MissingPapers from "./MissingPapers";
 
@@ -86,6 +86,9 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
   // True while the map on the screen is a check's result that the browser
   // refused to save: it can have links that the saved map never had.
   const unsaved = useRef(false);
+  // The choices made here that the browser refused to save. They are on the
+  // screen, and stay there when the saved map is read again after a refusal.
+  const pendingEdits = useRef<ClaimMapEdit[]>([]);
   // The claim whose saved map is being verified. The verification is dropped
   // when the claim changes, and it is started again when that claim is
   // written once more, so its map comes back with it.
@@ -122,8 +125,11 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
    * Shows the map already saved for a claim, with its quotes checked against
    * the stored text. A link whose quote is gone is hidden and the verified map
    * is saved, so the hidden link does not come back with the next review.
+   * `again` is for a map that was on the screen already and is read again
+   * because another tab changed it: the page says so (`note`), and keeps the
+   * choices that the saved map does not have.
    */
-  const showSavedMap = useCallback(async (text: string) => {
+  const showSavedMap = useCallback(async (text: string, again: { note: string; edits: readonly ClaimMapEdit[] } | null = null) => {
     const seq = ++opSeq.current;
     const id = claimOf(text).id;
     verifying.current = id;
@@ -159,8 +165,10 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
         shown = saved.map;
       }
       unsaved.current = false;
-      showMap(shown);
+      pendingEdits.current = again ? editsOn(shown, again.edits) : [];
+      showMap(withClaimMapEdits(shown, pendingEdits.current));
       setHiddenCount(verified.hidden);
+      if (again) setStatus(again.note);
     } catch {
       if (opSeq.current !== seq) return;
       // The papers cannot be read, so the quotes cannot be checked. No map is
@@ -168,6 +176,7 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
       showMap(null);
       setHiddenCount(null);
       setVerifyProblem("The saved papers could not be opened, so this map was not verified. Try again.");
+      if (again) setStatus(again.note);
     } finally {
       if (opSeq.current === seq) opening.current = null;
     }
@@ -235,7 +244,10 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
       openMap(change.map);
     } else if (change.kind === "map-deleted" && change.claimId !== null) {
       // Also a map that is only remembered for its claim must not come back.
-      if (mapRef.current?.claimId === change.claimId) showMap(null);
+      if (mapRef.current?.claimId === change.claimId) {
+        showMap(null);
+        pendingEdits.current = [];
+      }
       if (change.claimId !== id) return;
       cancelRunning();
       setHiddenCount(null);
@@ -423,6 +435,7 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
       // so the map on the screen is the one that is kept.
       const shown = saved.problem ? reconciled : saved.map;
       unsaved.current = !!saved.problem;
+      if (!saved.problem) pendingEdits.current = [];
       showMap(shown);
       // The judgments that were suppressed in this round are reported, so the
       // failure is diagnosable instead of silently missing.
@@ -442,17 +455,27 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
   /**
    * Saves a review or a removal and shows the map with it. What the page shows
    * is the map it verified: a link whose quote was hidden never comes back, not
-   * even when the save failed. False when another tab has taken the link off
-   * the map: nothing is saved, and the page stops showing the link.
+   * even when the save failed. False when nothing is saved, because another tab
+   * has taken the link off the map, which the page then stops showing, or has
+   * put another judgment in its place: the saved map is then opened again.
    */
   function saveLinkEdit(edit: ClaimMapEdit, updated: ClaimMap): boolean {
     const saved = saveClaimMap(updated, edit);
-    if (saved.gone && !unsaved.current) {
-      showMap(asSaved(updated, saved.map));
-      setStatus(LINK_GONE);
+    const refused = saved.gone || saved.changed;
+    if (refused && !unsaved.current) {
+      const note = saved.changed ? LINK_CHANGED : LINK_GONE;
+      if (saved.changed || showsOtherJudgments(updated, saved.map)) {
+        cancelRunning();
+        showMap(null);
+        void showSavedMap(claim, { note: busy ? `${note} ${CHECK_STOPPED}` : note, edits: pendingEdits.current });
+      } else {
+        showMap(asSaved(updated, saved.map));
+        setStatus(note);
+      }
       return false;
     }
-    if (saved.gone) setProblem("This map could not be saved, so your choice is kept only on this page. Use Find evidence to save the map again.");
+    pendingEdits.current = withPendingEdit(pendingEdits.current, edit, !refused && !saved.problem);
+    if (refused) setProblem("This map could not be saved, so your choice is kept only on this page. Use Find evidence to save the map again.");
     else if (saved.problem) setProblem(saved.problem);
     // A map that was not in storage at all is saved as it is on the screen.
     else if (saved.map === updated) unsaved.current = false;
@@ -463,7 +486,7 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
   function setReview(link: MapLink, choice: Review) {
     if (!map) return;
     const updated: ClaimMap = { ...map, reviews: { ...map.reviews, [link.key]: choice } };
-    if (!saveLinkEdit({ kind: "review", key: link.key, choice }, updated)) return;
+    if (!saveLinkEdit({ kind: "review", key: link.key, choice, seen: link }, updated)) return;
     setStatus(choice === "agree" ? "You agree with this link." : "You disagree with this link.");
   }
 
@@ -474,7 +497,7 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
       links: map.links.filter((candidate) => candidate.key !== link.key),
       removed: map.removed.includes(link.key) ? map.removed : [...map.removed, link.key],
     };
-    if (!saveLinkEdit({ kind: "remove", key: link.key }, updated)) return;
+    if (!saveLinkEdit({ kind: "remove", key: link.key, seen: link }, updated)) return;
     setStatus("Link removed. Find evidence will not add it back.");
   }
 
