@@ -1,0 +1,401 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { readSearchPapers } from "../lib/collection/search-papers";
+import {
+  clearAutoDraft,
+  deleteSavedDraft,
+  MAX_CLAIM_CHARACTERS,
+  readDrafts,
+  saveSavedDraft,
+  writeAutoDraft,
+  type SavedDraft,
+} from "../lib/drafts/store";
+import type { LocalJudge } from "../lib/model/client";
+import { RELATED_LABEL } from "../lib/model/discovery";
+import { buildClaimMap, claimOf, verifyClaimMap, type ClaimMap } from "../lib/map/claim-map";
+import { readClaimMaps, saveClaimMap } from "../lib/map/claim-store";
+import type { MapLink, Review } from "../lib/map/map";
+
+/**
+ * Build a map from a claim of the user's own (Linear LRR-6, lite PRD L-5).
+ *
+ * - The claim is written in the browser and kept as an auto-draft, so a
+ *   reload brings it back; the user can clear it on purpose.
+ * - **Save draft** adds the claim to a saved list that can be reused and
+ *   deleted; the same claim is never saved twice.
+ * - The evidence comes from the papers of the local collection, under the
+ *   same rules as the map built from a paper: a judged link is shown only
+ *   when its quote is found word for word in the stored text, keyword-only
+ *   matches are labelled "Related, not judged", and the review choices are
+ *   kept across reloads and re-checks.
+ */
+
+type Status = string;
+
+/** The message for a claim that is longer than the limit. */
+function tooLong(length: number): string {
+  return `Your claim is ${length} characters. A claim can be at most ${MAX_CLAIM_CHARACTERS} characters.`;
+}
+
+/** The complaint about a claim, or an empty string when the claim can be used. */
+function complaint(text: string): string {
+  const claim = text.trim();
+  if (!claim) return "";
+  return claim.length > MAX_CLAIM_CHARACTERS ? tooLong(claim.length) : "";
+}
+
+export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
+  const [claim, setClaim] = useState("");
+  const [saved, setSaved] = useState<SavedDraft[]>([]);
+  const [notice, setNotice] = useState<Status>("");
+  const [error, setError] = useState<Status>("");
+  const [status, setStatus] = useState<Status>("");
+  const [problem, setProblem] = useState<Status>("");
+  const [map, setMap] = useState<ClaimMap | null>(null);
+  const [hiddenCount, setHiddenCount] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
+  const active = useRef<AbortController | null>(null);
+  // Each operation that can own `busy` takes a sequence number; only the one
+  // that still owns the panel clears the controls.
+  const opSeq = useRef(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      // The drafts are read from storage when the panel opens, not while it
+      // renders: the server has no browser storage to read.
+      const drafts = await Promise.resolve(readDrafts());
+      if (cancelled) return;
+      setSaved(drafts.state.saved);
+      if (drafts.recovered) setNotice(drafts.reason);
+      else if (!drafts.ok && drafts.reason) setProblem(drafts.reason);
+      if (drafts.state.auto) {
+        setClaim(drafts.state.auto);
+        // The map already built for this claim is shown again, with its quotes
+        // checked against the text that is stored now.
+        void showSavedMap(drafts.state.auto);
+      }
+      const stored = readClaimMaps();
+      if (!stored.available) {
+        setProblem(
+          "Your saved Lite data could not be opened, so claim maps are not kept in this browser. You can still build a map now.",
+        );
+      }
+    })();
+    return () => {
+      cancelled = true;
+      active.current?.abort();
+    };
+  }, []);
+
+  /** Shows the map already saved for a claim, with its quotes checked against the stored text. */
+  async function showSavedMap(text: string) {
+    const id = claimOf(text).id;
+    const stored = readClaimMaps();
+    const found = stored.maps.find((candidate) => candidate.claimId === id);
+    if (!found) {
+      setMap(null);
+      setHiddenCount(null);
+      return;
+    }
+    try {
+      const fresh = await readSearchPapers();
+      const textById = new Map(fresh.map((candidate) => [candidate.id, candidate.text]));
+      const verified = await verifyClaimMap(found, (paperId) => Promise.resolve(textById.get(paperId) ?? null));
+      setMap(verified.map);
+      setHiddenCount(verified.hidden);
+    } catch {
+      setMap(found);
+      setHiddenCount(null);
+    }
+  }
+
+  /** The claim as it is written: the auto-draft keeps it, and a rejected claim never replaces a valid one. */
+  function changeClaim(next: string) {
+    setClaim(next);
+    const complaintText = complaint(next);
+    setError(complaintText);
+    setNotice("");
+    if (!complaintText) {
+      const written = writeAutoDraft(next);
+      if (written.recovered) setNotice(written.reason);
+      else if (!written.ok && written.reason) setProblem(written.reason);
+    }
+    // The map belongs to the claim it was built from.
+    setMap((current) => (current && current.claimId !== claimOf(next).id ? null : current));
+    setHiddenCount(null);
+  }
+
+  function saveDraft() {
+    const result = saveSavedDraft(claim);
+    setSaved(result.state.saved);
+    if (result.recovered) setNotice(result.reason);
+    else if (!result.ok) setProblem(result.reason);
+    else if (result.duplicate) setNotice(result.reason);
+    else setNotice("Draft saved. You can reuse it at any time.");
+  }
+
+  function removeDraft(id: string) {
+    const result = deleteSavedDraft(id);
+    setSaved(result.state.saved);
+    if (result.recovered) setNotice(result.reason);
+    else if (!result.ok) setProblem(result.reason);
+    else setNotice("Draft deleted.");
+  }
+
+  function reuseDraft(draft: SavedDraft) {
+    setClaim(draft.text);
+    setError(complaint(draft.text));
+    const written = writeAutoDraft(draft.text);
+    if (written.recovered) setNotice(written.reason);
+    else if (!written.ok && written.reason) setProblem(written.reason);
+    void showSavedMap(draft.text);
+  }
+
+  function clearDraft() {
+    const result = clearAutoDraft();
+    setClaim("");
+    setError("");
+    setMap(null);
+    setHiddenCount(null);
+    if (result.recovered) setNotice(result.reason);
+    else if (!result.ok) setProblem(result.reason);
+    else setNotice("The claim draft was cleared. Your saved drafts are kept.");
+  }
+
+  async function build() {
+    const text = claim.trim();
+    const complaintText = complaint(text);
+    if (!text) {
+      setError("Write a claim of your own first.");
+      return;
+    }
+    if (complaintText) {
+      setError(complaintText);
+      return;
+    }
+    active.current?.abort();
+    const controller = new AbortController();
+    active.current = controller;
+    const seq = ++opSeq.current;
+    setBusy(true);
+    setProblem("");
+    setNotice("");
+    setStatus(map ? "Re-checking the collection for evidence…" : "Checking your claim against your papers…");
+    try {
+      const fresh = await readSearchPapers();
+      if (controller.signal.aborted) return;
+      if (fresh.length === 0) {
+        setStatus("No processed papers are ready in this browser, so a map cannot start yet.");
+        return;
+      }
+      const textById = new Map(fresh.map((candidate) => [candidate.id, candidate.text]));
+      // What this check builds on is the claim map as it is saved in storage
+      // right now, reviews and removals included: another tab's edits since
+      // this tab's last read are already in it.
+      const stored = readClaimMaps();
+      const earlier = stored.maps.find((candidate) => candidate.claimId === claimOf(text).id) ?? null;
+      const result = await buildClaimMap(claimOf(text), {
+        papers: fresh,
+        textOf: (paperId) => Promise.resolve(textById.get(paperId) ?? null),
+        judge: model ? (claimText, passage, signal) => model.judge(claimText, passage, signal) : null,
+        signal: controller.signal,
+        now: () => new Date(),
+        earlier,
+      });
+      if (controller.signal.aborted) return;
+      const saved = saveClaimMap(result, { kind: "replace" });
+      if (saved.problem) setProblem(saved.problem);
+      setMap(saved.map);
+      setHiddenCount(null);
+      const what = saved.map.links.length
+        ? `${saved.map.links.length} evidence links for your claim.`
+        : "No related papers were found for your claim.";
+      setStatus(what + (model ? "" : " Keyword-only mode: matches are labelled Related, not judged."));
+    } catch {
+      if (!controller.signal.aborted) setProblem("The collection could not be checked. Try again.");
+    } finally {
+      if (opSeq.current === seq) setBusy(false);
+    }
+  }
+
+  function setReview(link: MapLink, choice: Review) {
+    if (!map) return;
+    const updated: ClaimMap = { ...map, reviews: { ...map.reviews, [link.key]: choice } };
+    const saved = saveClaimMap(updated, { kind: "review", key: link.key, choice });
+    if (saved.problem) setProblem(saved.problem);
+    setMap(saved.map);
+    setStatus(choice === "agree" ? "You agree with this link." : "You disagree with this link.");
+  }
+
+  function removeLink(link: MapLink) {
+    if (!map) return;
+    const updated: ClaimMap = {
+      ...map,
+      links: map.links.filter((candidate) => candidate.key !== link.key),
+      removed: map.removed.includes(link.key) ? map.removed : [...map.removed, link.key],
+    };
+    const saved = saveClaimMap(updated, { kind: "remove", key: link.key });
+    if (saved.problem) setProblem(saved.problem);
+    setMap(saved.map);
+    setStatus("Link removed. Find evidence will not add it back.");
+  }
+
+  const length = claim.trim().length;
+  const tooLongClaim = length > MAX_CLAIM_CHARACTERS;
+  const canUse = length > 0 && !tooLongClaim;
+
+  return (
+    <div className="claim-map" data-testid="claim-map-panel">
+      <label htmlFor="claim-input">Your claim</label>
+      <textarea
+        id="claim-input"
+        data-testid="claim-input"
+        rows={3}
+        value={claim}
+        onChange={(event) => changeClaim(event.target.value)}
+        aria-describedby="claim-counter"
+        aria-invalid={tooLongClaim || undefined}
+      />
+      <p id="claim-counter" className="muted small" data-testid="claim-counter">
+        {length} / {MAX_CLAIM_CHARACTERS} characters
+      </p>
+      {error ? (
+        <p role="alert" className="problem" data-testid="claim-error">
+          {error}
+        </p>
+      ) : null}
+
+      <div className="actions">
+        <button type="button" data-testid="claim-save-button" onClick={saveDraft} disabled={!canUse || busy}>
+          Save draft
+        </button>
+        <button type="button" data-testid="claim-clear-button" onClick={clearDraft} disabled={busy}>
+          Clear draft
+        </button>
+        <button
+          type="button"
+          className="primary"
+          data-testid="claim-build-button"
+          onClick={() => void build()}
+          disabled={!canUse || busy}
+        >
+          {map ? "Find evidence" : "Build evidence map"}
+        </button>
+      </div>
+
+      {busy ? <p role="status" data-testid="claim-busy">{status}</p> : null}
+      {!busy && status ? <p role="status" data-testid="claim-status">{status}</p> : null}
+      {notice ? (
+        <p role="status" className="muted small" data-testid="draft-notice">
+          {notice}
+        </p>
+      ) : null}
+      {problem ? (
+        <p role="alert" className="problem" data-testid="claim-problem">
+          {problem}
+        </p>
+      ) : null}
+
+      <section aria-labelledby="saved-drafts-heading" className="saved-drafts">
+        <h3 id="saved-drafts-heading">Saved drafts</h3>
+        {saved.length === 0 ? (
+          <p className="muted small" data-testid="drafts-empty">
+            No saved drafts yet. Save the claim above to keep it for later.
+          </p>
+        ) : (
+          <ul data-testid="saved-drafts">
+            {saved.map((draft) => (
+              <li key={draft.id} data-testid="saved-draft">
+                <p className="draft-text">{draft.text}</p>
+                <div className="review-actions">
+                  <button type="button" data-testid="draft-use-button" onClick={() => reuseDraft(draft)} disabled={busy}>
+                    Use this draft
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="draft-delete-button"
+                    aria-label={`Delete the saved draft ${draft.text}`}
+                    onClick={() => removeDraft(draft.id)}
+                    disabled={busy}
+                  >
+                    Delete draft
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      {map ? (
+        <div data-testid="claim-map-evidence">
+          {hiddenCount !== null && hiddenCount > 0 ? (
+            <p role="status" data-testid="claim-map-hidden">
+              {hiddenCount} {hiddenCount === 1 ? "link was" : "links were"} hidden: the model&apos;s quote was not found word for
+              word in the saved paper text, so that judgment is not shown.
+            </p>
+          ) : null}
+          {map.links.length === 0 ? (
+            <p className="muted small" data-testid="claim-map-empty">
+              No evidence linked for your claim yet. Find evidence can look again.
+            </p>
+          ) : (
+            <ul className="evidence-results">
+              {map.links.map((link) => {
+                const choice = map.reviews[link.key];
+                return (
+                  <li key={link.key} data-testid="claim-map-link" data-source={link.paperId}>
+                    <p>
+                      <span className="badge" data-testid={link.kind === "judged" ? "link-relation" : "link-keyword"}>
+                        {link.kind === "judged" ? link.relation : RELATED_LABEL}
+                      </span>{" "}
+                      <strong>{link.title}</strong>
+                    </p>
+                    {link.kind === "judged" ? (
+                      <>
+                        <blockquote data-testid="link-quote">{link.quote}</blockquote>
+                        <p className="muted small">Model reason: {link.reason}</p>
+                      </>
+                    ) : (
+                      <p className="muted small">{link.passage}</p>
+                    )}
+                    <p className="review-state" data-testid="review-state">
+                      {choice === "agree" ? "You agree with this link." : choice === "disagree" ? "You disagree with this link." : ""}
+                    </p>
+                    <div className="review-actions">
+                      <button
+                        type="button"
+                        aria-pressed={choice === "agree"}
+                        aria-label={`Agree with the link to ${link.title}`}
+                        onClick={() => setReview(link, "agree")}
+                      >
+                        Agree
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={choice === "disagree"}
+                        aria-label={`Disagree with the link to ${link.title}`}
+                        onClick={() => setReview(link, "disagree")}
+                      >
+                        Disagree
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Remove the link to ${link.title}`}
+                        onClick={() => removeLink(link)}
+                      >
+                        Remove link
+                      </button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      ) : null}
+    </div>
+  );
+}

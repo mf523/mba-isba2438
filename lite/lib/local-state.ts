@@ -27,6 +27,11 @@ export type LiteStateV1 = {
   papers: unknown[];
   /** Later slices fill these; the shell only establishes their shape. */
   maps: unknown[];
+  /**
+   * Unused: the claim drafts live in their own versioned key
+   * (lib/drafts/store.ts), so damaged drafts can be reset without touching
+   * the papers and the maps. Kept so stored version-1 data stays valid.
+   */
   drafts: unknown[];
   settings: Record<string, unknown>;
 };
