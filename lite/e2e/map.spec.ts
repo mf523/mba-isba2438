@@ -1,6 +1,7 @@
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import { MODEL_ASSETS } from "../lib/model/assets.mjs";
 import { STATE_KEY } from "../lib/local-state";
+import { claimId } from "../lib/collection/claims";
 import { sectionedPdf } from "../test-support/pdfs";
 
 // Browser tests for building and reviewing a map from one paper (Linear LRR-5).
@@ -384,6 +385,177 @@ test("a link removed while a delayed re-check runs stays removed after it comple
   await after.getByRole("button", { name: "Find evidence" }).click();
   await expect(after.getByTestId("map-busy")).toBeHidden();
   await expect(after.locator('[data-testid="map-link"][data-source="src"]')).toHaveCount(2);
+});
+
+test("two tabs editing the same map keep each other's review choices after a reload", async ({ context, page }) => {
+  const judgment = { kind: "judged", relation: "Supports", quote: sourceText, reason: "The report documents retention in restored marshes." } as const;
+  await fakeGpu(context, true);
+  await fakeModelWorker(context, judgment);
+  await serveModelAssets(context);
+  await page.goto(".");
+  await seedPapers(page, [
+    { id: rootId, title: rootTitle, text: rootText },
+    { id: "src", title: sourceTitle, text: sourceText },
+  ]);
+  await page.reload();
+  await enableModel(page);
+
+  const region = mapRegion(page);
+  await buildMap(page, region);
+  // Baseline: tab A agrees with the first link, so the saved map carries it.
+  await region.getByTestId("map-link").first().getByRole("button", { name: /^Agree with the link/ }).click();
+  await expect(region.getByTestId("map-link").first().getByText("You agree with this link.")).toBeVisible();
+
+  // A second tab opens the same saved map; its view is a snapshot from now on.
+  const other = await context.newPage();
+  await other.goto(".");
+  const otherRegion = mapRegion(other);
+  await otherRegion.getByLabel("Start from a paper").selectOption(rootTitle);
+  await expect(otherRegion.getByTestId("map-evidence")).toBeVisible();
+  await expect(otherRegion.getByTestId("map-link").first()).toContainText("You agree with this link.");
+
+  // Tab A changes its review of link 1 from Agree to Disagree.
+  await region.getByTestId("map-link").first().getByRole("button", { name: /^Disagree with the link/ }).click();
+  await expect(region.getByTestId("map-link").first().getByText("You disagree with this link.")).toBeVisible();
+
+  // Tab B, whose snapshot still records link 1 as agreed, agrees with link 2.
+  // Only that one action may reach the saved map.
+  await otherRegion.getByTestId("map-link").nth(1).getByRole("button", { name: /^Agree with the link/ }).click();
+
+  // After a reload, both choices come back as stored: link 1 was changed in
+  // tab A, and B's stale snapshot did not overwrite it.
+  await page.reload();
+  await expect(page.getByText("The local model is ready.")).toBeVisible();
+  const after = mapRegion(page);
+  await after.getByLabel("Start from a paper").selectOption(rootTitle);
+  await expect(after.getByTestId("map-evidence")).toBeVisible();
+  await expect(after.getByTestId("map-link").first()).toContainText("You disagree with this link.");
+  await expect(after.getByTestId("map-link").nth(1)).toContainText("You agree with this link.");
+});
+
+test("two tabs editing the same map keep a removal made in the other tab", async ({ context, page }) => {
+  const judgment = { kind: "judged", relation: "Supports", quote: sourceText, reason: "The report documents retention in restored marshes." } as const;
+  await fakeGpu(context, true);
+  await fakeModelWorker(context, judgment);
+  await serveModelAssets(context);
+  await page.goto(".");
+  await seedPapers(page, [
+    { id: rootId, title: rootTitle, text: rootText },
+    { id: "src", title: sourceTitle, text: sourceText },
+  ]);
+  await page.reload();
+  await enableModel(page);
+
+  const region = mapRegion(page);
+  await buildMap(page, region);
+
+  // A second tab opens the same saved map before the removal.
+  const other = await context.newPage();
+  await other.goto(".");
+  const otherRegion = mapRegion(other);
+  await otherRegion.getByLabel("Start from a paper").selectOption(rootTitle);
+  await expect(otherRegion.getByTestId("map-evidence")).toBeVisible();
+  await expect(otherRegion.getByTestId("map-link")).toHaveCount(3);
+
+  // Tab A removes the first link.
+  await region.getByTestId("map-link").first().getByRole("button", { name: /^Remove the link/ }).click();
+  await expect(region.getByTestId("map-link")).toHaveCount(2);
+
+  // Tab B, whose own view still lists all three links, agrees with the second.
+  await otherRegion.getByTestId("map-link").nth(1).getByRole("button", { name: /^Agree with the link/ }).click();
+
+  // After a reload the removed link is still gone and the agreement is kept:
+  // B's stale snapshot did not bring the removed link back.
+  await other.reload();
+  await expect(other.getByText("The local model is ready.")).toBeVisible();
+  const after = mapRegion(other);
+  await after.getByLabel("Start from a paper").selectOption(rootTitle);
+  await expect(after.getByTestId("map-evidence")).toBeVisible();
+  await expect(after.getByTestId("map-link")).toHaveCount(2);
+  await expect(after.getByTestId("map-link").first()).toContainText("You agree with this link.");
+});
+
+test("two tabs editing maps from different roots keep both maps' edits", async ({ context, page }) => {
+  const judgment = { kind: "judged", relation: "Supports", quote: sourceText, reason: "The report documents retention in restored marshes." } as const;
+  await fakeGpu(context, true);
+  await fakeModelWorker(context, judgment);
+  await serveModelAssets(context);
+  await page.goto(".");
+  await seedPapers(page, [
+    { id: rootId, title: rootTitle, text: rootText },
+    { id: "src", title: sourceTitle, text: sectionedSourceText },
+  ]);
+  await page.reload();
+  await enableModel(page);
+
+  const region = mapRegion(page);
+  await buildMap(page, region);
+
+  // The second tab builds its own map from the other paper as the root.
+  const other = await context.newPage();
+  await other.goto(".");
+  const otherRegion = mapRegion(other);
+  await otherRegion.getByLabel("Start from a paper").selectOption(sourceTitle);
+  await otherRegion.getByRole("button", { name: "Build evidence map" }).click();
+  await expect(otherRegion.getByTestId("map-evidence")).toBeVisible();
+
+  // Tab A agrees with a link of its map; tab B agrees with a link of its own.
+  await region.getByTestId("map-link").first().getByRole("button", { name: /^Agree with the link/ }).click();
+  await expect(region.getByTestId("map-link").first().getByText("You agree with this link.")).toBeVisible();
+  const otherLinks = otherRegion.getByTestId("map-link");
+  await expect(otherLinks).not.toHaveCount(0);
+  await otherLinks.first().getByRole("button", { name: /^Disagree with the link/ }).click();
+  await expect(otherLinks.first().getByText("You disagree with this link.")).toBeVisible();
+
+  // After a reload both maps show their own review choice.
+  await page.reload();
+  const after = mapRegion(page);
+  await after.getByLabel("Start from a paper").selectOption(rootTitle);
+  await expect(after.getByTestId("map-evidence")).toBeVisible();
+  await expect(after.getByTestId("map-link").first()).toContainText("You agree with this link.");
+  await other.reload();
+  const afterOther = mapRegion(other);
+  await afterOther.getByLabel("Start from a paper").selectOption(sourceTitle);
+  await expect(afterOther.getByTestId("map-evidence")).toBeVisible();
+  await expect(afterOther.getByTestId("map-link").first()).toContainText("You disagree with this link.");
+});
+
+test("a review choice returns with its link when the claim is mapped again", async ({ context, page }) => {
+  const judgment = { kind: "judged", relation: "Supports", quote: sourceText, reason: "The report documents retention in restored marshes." } as const;
+  await fakeGpu(context, true);
+  await fakeModelWorker(context, judgment);
+  await serveModelAssets(context);
+  await page.goto(".");
+  await seedPapers(page, [
+    { id: rootId, title: rootTitle, text: rootText },
+    { id: "src", title: sourceTitle, text: sourceText },
+  ]);
+  await page.reload();
+  await enableModel(page);
+
+  const region = mapRegion(page);
+  await buildMap(page, region);
+  // Agree with the link of the first claim.
+  const firstLink = region.locator(`[data-testid="map-link"][data-claim="${claimId(claims[0])}"]`);
+  await expect(firstLink).toHaveCount(1);
+  await firstLink.getByRole("button", { name: /^Agree with the link/ }).click();
+  await expect(firstLink).toContainText("You agree with this link.");
+
+  // Deselect the claim, so its link is absent in the next re-check round.
+  const checkboxes = region.getByRole("checkbox");
+  await checkboxes.nth(0).uncheck();
+  await region.getByRole("button", { name: "Find evidence" }).click();
+  await expect(region.getByTestId("map-busy")).toBeHidden();
+  await expect(firstLink).toHaveCount(0);
+
+  // Reselect the claim and re-check: the link comes back, and the review
+  // choice returns with it — without a reload.
+  await checkboxes.nth(0).check();
+  await region.getByRole("button", { name: "Find evidence" }).click();
+  await expect(region.getByTestId("map-busy")).toBeHidden();
+  await expect(firstLink).toHaveCount(1);
+  await expect(firstLink).toContainText("You agree with this link.");
+  await expect(firstLink.getByRole("button", { name: /^Agree with the link/ })).toHaveAttribute("aria-pressed", "true");
 });
 
 test("switching roots while a delayed re-check runs aborts it and restores the controls", async ({ context, page }) => {

@@ -6,8 +6,8 @@
  * Storage that is damaged or unwritable is never guessed at and never erased:
  * reads return what is valid, writes report a problem the page can show.
  */
-import { browserStorage, loadState, saveState } from "../local-state";
-import { isPaperMap, MAX_FAILURES, type PaperMap } from "./map";
+import { browserStorage, loadState, saveState, type StateStorage } from "../local-state";
+import { isPaperMap, MAX_FAILURES, type MapFailure, type PaperMap, type Review } from "./map";
 
 export type MapsRead = { maps: PaperMap[]; available: boolean };
 
@@ -23,44 +23,94 @@ export function readMaps(): MapsRead {
 }
 
 /**
- * Saves one map by applying the edit to the maps currently in storage, so a
- * tab whose view is stale cannot erase another map or its review choices.
- * Review choices made in another tab are preserved (a key edited here keeps
- * this tab's newest choice) and removals never resurrect.
- * Returns a problem message when nothing could be kept.
+ * The one change a tab makes to a map. Only the action taken is applied to the
+ * map currently in storage, so a tab whose map view is stale cannot overwrite
+ * another tab's review or bring a link the other tab removed back. A re-check
+ * or saved-map verification rebuilds the links wholesale; that is "replace".
  */
-export function saveMap(updated: PaperMap): string | null {
-  const storage = browserStorage();
+export type MapEdit =
+  | { kind: "selection"; claimIds: string[] }
+  | { kind: "review"; key: string; choice: Review }
+  | { kind: "remove"; key: string }
+  | { kind: "replace" };
+
+export type MapSave = { map: PaperMap; problem: string | null };
+
+/**
+ * Saves one edit of a map: the edit is applied to the maps currently in
+ * storage, not to the editing tab's snapshot. Review choices made in another
+ * tab are preserved and removals never resurrect. Returns the map as it is now
+ * in storage, and a problem message when nothing could be kept.
+ * `storage` is the page's localStorage; tests pass their own.
+ */
+export function saveMap(
+  updated: PaperMap,
+  edit: MapEdit,
+  storage: StateStorage | null | undefined = browserStorage(),
+): MapSave {
   if (!storage) {
-    return "This browser has no local storage available, so map choices were not kept.";
+    return { map: updated, problem: "This browser has no local storage available, so map choices were not kept." };
   }
   const load = loadState(storage);
   if (load.status !== "new" && load.status !== "loaded" && load.status !== "migrated") {
-    return `Your saved Lite data could not be opened, so map choices were not kept in this browser. ${load.reason}`;
+    return {
+      map: updated,
+      problem: `Your saved Lite data could not be opened, so map choices were not kept in this browser. ${load.reason}`,
+    };
   }
   const current = load.state.maps.filter(isPaperMap);
   const same = current.find((candidate) => candidate.rootPaperId === updated.rootPaperId);
+  const merged = same ? applyEdit(same, updated, edit) : updated;
   const next = current
     .filter((candidate) => candidate.rootPaperId !== updated.rootPaperId)
-    .concat(mergeMaps(updated, same));
+    .concat(merged);
   const saved = saveState(storage, { ...load.state, maps: next });
-  if (!saved.ok) return saved.reason;
-  return null;
+  if (!saved.ok) return { map: merged, problem: saved.reason };
+  return { map: merged, problem: null };
 }
 
-/** The edit wins for the keys this tab edited; unrelated choices from another tab survive. */
-function mergeMaps(updated: PaperMap, current: PaperMap | undefined): PaperMap {
-  if (!current) return updated;
-  const failures = [...current.failures];
-  for (const failure of updated.failures) {
-    if (!failures.some(({ key, reason }) => key === failure.key && reason === failure.reason)) failures.push(failure);
+/** Applies one action to the current saved map; unrelated stored state is left as it is. */
+function applyEdit(current: PaperMap, updated: PaperMap, edit: MapEdit): PaperMap {
+  const failures = mergeFailures(current.failures, updated.failures);
+  switch (edit.kind) {
+    case "selection":
+      // Only the claim selection changed; links, reviews and removals keep
+      // what storage holds.
+      return { ...current, claimIds: edit.claimIds, failures };
+    case "review":
+      return { ...current, reviews: { ...current.reviews, [edit.key]: edit.choice }, failures };
+    case "remove":
+      return {
+        ...current,
+        links: current.links.filter((link) => link.key !== edit.key),
+        removed: current.removed.includes(edit.key) ? current.removed : [...current.removed, edit.key],
+        failures,
+      };
+    case "replace":
+      // A re-check or saved-map verification rebuilt the links. A link the
+      // user removed stays removed, in the saved links too, and review
+      // choices in storage win: they are at least as fresh as the
+      // checker's snapshot.
+      return {
+        ...current,
+        claims: updated.claims,
+        claimIds: updated.claimIds,
+        links: updated.links.filter((link) => !current.removed.includes(link.key)),
+        reviews: { ...updated.reviews, ...current.reviews },
+        removed: [...new Set([...current.removed, ...updated.removed])],
+        failures,
+        builtAt: updated.builtAt,
+      };
   }
-  return {
-    ...updated,
-    reviews: { ...current.reviews, ...updated.reviews },
-    removed: [...new Set([...current.removed, ...updated.removed])],
-    failures: failures.length > MAX_FAILURES ? failures.slice(failures.length - MAX_FAILURES) : failures,
-  };
+}
+
+/** Stored suppression records accumulate across tabs, deduplicated and capped. */
+function mergeFailures(current: MapFailure[], updated: MapFailure[]): MapFailure[] {
+  const merged = [...current];
+  for (const failure of updated) {
+    if (!merged.some(({ key, reason }) => key === failure.key && reason === failure.reason)) merged.push(failure);
+  }
+  return merged.length > MAX_FAILURES ? merged.slice(merged.length - MAX_FAILURES) : merged;
 }
 
 export const NEW_MAP_ID = () =>

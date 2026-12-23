@@ -33,6 +33,49 @@ describe("claim extraction", () => {
     expect(claims.some((text) => text.startsWith("Restored"))).toBe(true);
   });
 
+  it("does not take a body sentence that begins with the word Abstract for the heading", () => {
+    const body = [
+      "Marsh carbon monitoring",
+      "Materials and Methods",
+      "Abstract representations of soil samples were recorded for all plots.",
+      "Sampling covered twelve restored plots over the whole study window.",
+      "Results and discussion",
+      "Retention differed between restored and natural marshes across the coast.",
+    ].join("\n");
+    // The body text has no identifiable abstract or introduction, so it offers
+    // no claims — the sentence starting with "Abstract" is prose.
+    expect(extractClaims(body)).toEqual([]);
+  });
+
+  it("keeps the sentence of a short inline abstract", () => {
+    const short = [
+      "Wetland restoration study",
+      "Abstract: Wetlands retain carbon after restoration.",
+      "1. Introduction",
+      "Restored marshes hold more carbon below ground than drained fields.",
+    ].join("\n");
+    const claims = extractClaims(short).map((claim) => claim.text);
+    expect(claims).toContain("Wetlands retain carbon after restoration.");
+    expect(claims).toContain("Restored marshes hold more carbon below ground than drained fields.");
+  });
+
+  it("stops at an unnumbered section heading with terminal punctuation", () => {
+    const punctuated = [
+      "Soil carbon in coastal wetlands",
+      "",
+      "Abstract",
+      "Coastal wetlands retain large amounts of carbon in their soils for many centuries of deposition.",
+      "",
+      "1. Introduction",
+      "Restored wetlands are proposed as a natural climate solution across whole coastlines.",
+      "Empirical evaluation.",
+      "The evaluation showed retention increasing over twelve monitored years in total.",
+    ].join("\n");
+    const claims = extractClaims(punctuated).map((claim) => claim.text);
+    expect(claims).toContain("Restored wetlands are proposed as a natural climate solution across whole coastlines.");
+    expect(claims).not.toContain("The evaluation showed retention increasing over twelve monitored years in total.");
+  });
+
   it("keeps the text of an inline abstract that starts on its heading line", () => {
     const inline = [
       "Wetland carbon storage survey",

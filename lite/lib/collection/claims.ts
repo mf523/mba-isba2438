@@ -20,10 +20,14 @@ export const MAX_CLAIM_CHARACTERS = 400;
 
 const MAX_REGION_CHARACTERS = 3_000;
 
-/** How far past the heading word a line may still run and count as a heading line. */
-const MAX_HEADING_TAIL = 60;
-
-const ABSTRACT_LINE = /^\s*(?:a\s*b\s*s\s*t\s*r\s*a\s*c\s*t|abstract)\b\s*[:.;\-–—]?\s*(.*)$/i;
+/**
+ * A line that only names the section ("Abstract", "Abstract."). Text after the
+ * word no longer matches: a body sentence that merely begins with the word
+ * "Abstract" is prose, not the section heading.
+ */
+const ABSTRACT_HEADING_LINE = /^\s*(?:a\s*b\s*s\s*t\s*r\s*a\s*c\s*t|abstract)\s*[:.;\-–—]?\s*$/i;
+/** The abstract set on its heading line: an explicit separator, then the text ("Abstract: …"). */
+const ABSTRACT_INLINE_LINE = /^\s*(?:a\s*b\s*s\s*t\s*r\s*a\s*c\s*t|abstract)\b\s*[:.;\-–—]\s*(.*)$/i;
 const INTRODUCTION_LINE = /^\s*(?:(?:\d+(?:\.\d+)*|[ivxlc]+)[.(\d]*\s*)?introduction\b.{0,60}\s*$/i;
 /** A heading that ends the region being read: the next numbered section, or a trailing front-matter heading. */
 const NEXT_SECTION_LINE =
@@ -87,18 +91,16 @@ function isClaim(sentence: string): boolean {
 /** Where a section starts: the heading line, plus its inline text when the abstract starts there. */
 type SectionStart = { line: number; inline: string };
 
-function findSection(all: string[], heading: RegExp, sectionTextOnLine: boolean): SectionStart | null {
+function findSection(all: string[], heading: RegExp, inline: RegExp | null): SectionStart | null {
   for (let i = 0; i < all.length; i++) {
-    const match = all[i].match(heading);
-    if (!match) continue;
-    if (sectionTextOnLine) {
-      const rest = (match[1] ?? "").trim();
-      // A short remainder is heading decoration ("Abstract." or "Abstract keywords");
-      // a long remainder with a sentence end is the abstract itself being set
-      // on the heading line ("Abstract: Coastal wetlands retain …").
-      if (rest.length > MAX_HEADING_TAIL && /[.!?]/.test(rest)) return { line: i, inline: rest };
-    }
-    return { line: i, inline: "" };
+    const line = all[i] ?? "";
+    // An explicit separator is required before inline abstract text
+    // ("Abstract: …"), and any text after the separator is kept — including a
+    // short one-sentence abstract. A heading without text ("Abstract") just
+    // starts the section; decoration with extra words matches neither.
+    const onLine = inline ? inline.exec(line)?.[1]?.trim() : null;
+    if (onLine) return { line: i, inline: onLine };
+    if (heading.test(line)) return { line: i, inline: "" };
   }
   return null;
 }
@@ -114,9 +116,26 @@ function after(all: string[], startLine: number, end: (line: string) => boolean,
   return region;
 }
 
-/** The next numbered or unnumbered section heading ends a region being read. */
+/**
+ * The next numbered or unnumbered section heading ends a region being read. The
+ * heading may carry terminal punctuation ("Empirical evaluation."): a line that
+ * is capitalised and shorter than a complete claim sentence reads as a
+ * punctuated heading, while a longer line that ends at a sentence boundary is
+ * prose and stays in the region.
+ */
 function endsWithHeading(line: string): boolean {
-  return NEXT_SECTION_LINE.test(line) || isHeadingLine(line.trim());
+  const trimmed = line.trim();
+  return NEXT_SECTION_LINE.test(trimmed) || isHeadingLine(trimmed) || isPunctuatedHeading(trimmed);
+}
+
+/** A short capitalised line with terminal punctuation is a heading, not a complete sentence. */
+function isPunctuatedHeading(line: string): boolean {
+  return (
+    line.length >= 1 &&
+    line.length < MIN_CLAIM_CHARACTERS &&
+    /^[A-Z0-9]/.test(line) &&
+    /[.!?]["')\]]?$/.test(line)
+  );
 }
 
 /**
@@ -128,8 +147,8 @@ function endsWithHeading(line: string): boolean {
 export function extractClaims(text: string): Claim[] {
   if (!text || text.length < MIN_CLAIM_CHARACTERS) return [];
   const all = text.split("\n");
-  const abstract = findSection(all, ABSTRACT_LINE, true);
-  const introduction = findSection(all, INTRODUCTION_LINE, false);
+  const abstract = findSection(all, ABSTRACT_HEADING_LINE, ABSTRACT_INLINE_LINE);
+  const introduction = findSection(all, INTRODUCTION_LINE, null);
   if (!abstract && !introduction) return [];
 
   let sentences: string[];

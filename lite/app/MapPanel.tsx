@@ -7,7 +7,7 @@ import type { Claim } from "../lib/collection/records";
 import type { LocalJudge } from "../lib/model/client";
 import { RELATED_LABEL, type SearchPaper } from "../lib/model/discovery";
 import { PRESELECTED_CLAIMS, recheckMap, verifySavedMap, type MapLink, type PaperMap, type Review } from "../lib/map/map";
-import { NEW_MAP_ID, readMaps, saveMap } from "../lib/map/store";
+import { NEW_MAP_ID, readMaps, saveMap, type MapEdit } from "../lib/map/store";
 
 /**
  * Build a map from one processed paper (Linear LRR-5): select its claims from
@@ -20,10 +20,10 @@ import { NEW_MAP_ID, readMaps, saveMap } from "../lib/map/store";
  *   paper that becomes ready can start a map without a reload.
  * - A saved map is verified (its judged quotes against the current stored
  *   text) before it is shown again; review choices survive that check.
- * - Every saved edit is applied to the maps currently in storage, so a stale
- *   tab cannot erase another map; review choices edited in another tab are
- *   kept, and review choices and removals made while a re-check runs are
- *   reconciled with the re-check result.
+ * - Each edit (a review, a removal, a selection change) is applied to the
+ *   current saved map, so a stale tab cannot erase another map or undo the
+ *   edits another tab made on the same map; re-checks are reconciled with the
+ *   reviews and removals kept in storage.
  */
 
 type Status = string;
@@ -154,7 +154,10 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
         showMap(verified.map);
         if (verified.hidden > 0) {
           setHiddenCount(verified.hidden);
-          replaceSaved(verified.map);
+          saveEdit({ kind: "replace" }, verified.map);
+        } else {
+          setProblem("");
+          setStatus("");
         }
       } catch {
         if (opSeq.current === seq) {
@@ -184,15 +187,20 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
       const withEvidence = map.claimIds.filter((id) => map.links.some((link) => link.claimId === id));
       const updated: PaperMap = { ...map, claimIds: [...new Set([...next, ...withEvidence])] };
       showMap(updated);
-      replaceSaved(updated);
+      saveEdit({ kind: "selection", claimIds: updated.claimIds }, updated);
     }
   }
 
-  function replaceSaved(updated: PaperMap) {
-    const failure = saveMap(updated);
-    setProblem(failure ?? "");
+  /** Saves one edit and returns the map as it now is in storage. */
+  function saveEdit(edit: MapEdit, updated: PaperMap): PaperMap {
+    // The edit is applied to the current saved map, not to this tab's
+    // snapshot: a tab whose view is stale cannot overwrite another tab's
+    // review or bring a link the other tab removed back.
+    const stored = saveMap(updated, edit);
+    setProblem(stored.problem ?? "");
     const refreshed = readMaps();
     if (refreshed.available) setSavedMaps(refreshed.maps);
+    return stored.map;
   }
 
   async function buildOrRecheck() {
@@ -239,8 +247,9 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
       if (controller.signal.aborted) return;
 
       // Reconcile edits made while the re-check ran for this map: a link
-      // removed in the meantime stays removed, and a review recorded in the
-      // meantime wins. Nothing else in the result changes.
+      // removed in the meantime stays removed, and review choices are kept
+      // by key — also for links that are absent this round, because their
+      // claim is deselected right now. Nothing else changes.
       const rootInView = rootRef.current === root.id;
       const current = mapRef.current;
       const reconcilable = !!current && current.rootPaperId === target.rootPaperId;
@@ -248,34 +257,30 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
       if (reconcilable && current) {
         const removedDuringRun = current.removed.filter((key) => !target.removed.includes(key));
         const links = rechecked.links.filter((link) => !removedDuringRun.includes(link.key));
-        const reviews: Record<string, Review> = {};
-        for (const link of links) {
-          const choice = current.reviews[link.key] ?? rechecked.reviews[link.key];
-          if (choice) reviews[link.key] = choice;
-        }
         result = {
           ...rechecked,
           links,
-          reviews,
+          reviews: { ...rechecked.reviews, ...current.reviews },
           removed: [...new Set([...rechecked.removed, ...removedDuringRun])],
         };
       }
 
       const addedFailures = result.failures.filter((failure) => !before.has(`${failure.key}:${failure.reason}`)).length;
       // The re-check always updates the saved map for its root; the panel only
-      // takes the result when the user is still looking at that root.
-      replaceSaved(result);
+      // takes the result when the user is still looking at that root. What the
+      // panel shows is the map as it is now in storage: its links carry the
+      // removals, and its review choices come from the freshest tab.
+      const stored = saveEdit({ kind: "replace" }, result);
       if (!rootInView) {
         setStatus("");
         return;
       }
-      showMap(result);
-      setClaims(result.claims);
-      setSelected(new Set(result.claimIds));
+      showMap(stored);
+      setClaims(stored.claims);
+      setSelected(new Set(stored.claimIds));
       setHiddenCount(addedFailures);
-      setHiddenCount(addedFailures);
-      const what = result.links.length
-        ? `${result.links.length} evidence links for ${result.claimIds.length} ${result.claimIds.length === 1 ? "claim" : "claims"}.`
+      const what = stored.links.length
+        ? `${stored.links.length} evidence links for ${stored.claimIds.length} ${stored.claimIds.length === 1 ? "claim" : "claims"}.`
         : "No related papers were found for the selected claims.";
       setStatus(what + (model ? "" : " Keyword-only mode: matches are labelled Related, not judged."));
     } catch (error) {
@@ -291,7 +296,7 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
     if (!map) return;
     const updated: PaperMap = { ...map, reviews: { ...map.reviews, [link.key]: choice } };
     showMap(updated);
-    replaceSaved(updated);
+    saveEdit({ kind: "review", key: link.key, choice }, updated);
     setStatus(choice === "agree" ? "You agree with this link." : "You disagree with this link.");
   }
 
@@ -303,7 +308,7 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
       removed: map.removed.includes(link.key) ? map.removed : [...map.removed, link.key],
     };
     showMap(updated);
-    replaceSaved(updated);
+    saveEdit({ kind: "remove", key: link.key }, updated);
     setStatus("Link removed. Find evidence will not add it back.");
   }
 
@@ -393,7 +398,7 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
       ) : null}
       {map ? (
         <div data-testid="map-evidence">
-          {hiddenCount && hiddenCount > 0 ? (
+          {hiddenCount !== null && hiddenCount > 0 ? (
             <p role="status" data-testid="map-hidden">
               {hiddenCount} {hiddenCount === 1 ? "link was" : "links were"} hidden: the model&apos;s quote was not found word for
               word in the saved paper text, so that judgment is not shown.
