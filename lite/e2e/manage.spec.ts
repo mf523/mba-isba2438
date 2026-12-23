@@ -1036,6 +1036,95 @@ test("a choice made on a judgment that another tab has replaced is not saved, an
   }
 });
 
+test("a choice does not reach a judgment that another tab made after this tab could not save its check", async ({ context, page }) => {
+  test.setTimeout(120_000);
+  await fakeModel(context);
+  await page.goto(".");
+  await enableModel(page);
+  await addFiles(page);
+  await expectReady(page, 3);
+  await buildMap(page);
+  await buildClaimMap(page);
+  const other = await context.newPage();
+  await other.goto(".");
+
+  const kinds = [
+    { panel: paperMap, link: "map-link", status: "map-status", busy: "map-busy", problem: "map-problem", name: ROOT },
+    { panel: claimMap, link: "claim-map-link", status: "claim-status", busy: "claim-busy", problem: "claim-problem", name: OWN_CLAIM },
+  ];
+  for (const { panel, link, status, busy, problem, name } of kinds) {
+    const to = (tab: Page, title: string) => panel(tab).getByTestId(link).filter({ has: tab.getByText(title, { exact: true }) });
+    const relation = (tab: Page) => to(tab, REPORT).first().getByTestId("link-relation");
+    const state = (tab: Page, title: string) => to(tab, title).first().getByTestId("review-state");
+    const agree = (title: string) => to(other, title).first().getByRole("button", { name: /^Agree/ }).click();
+    const findEvidence = async (tab: Page, as: string) => {
+      await judgeAs(tab, as);
+      await panel(tab).getByRole("button", { name: "Find evidence" }).click();
+      await expect(relation(tab)).toHaveText(as);
+      await expect(panel(tab).getByTestId(busy)).toBeHidden();
+      await expect(panel(tab).getByTestId(status)).toContainText("evidence links for");
+    };
+    const open = async () => {
+      await expect(other.getByText("The local model is ready.")).toBeVisible();
+      await maps(other).getByRole("button", { name: `Open: ${name}` }).click();
+      await expect(relation(other)).toBeVisible();
+    };
+    await open();
+    await expect(relation(other)).toHaveText("Supports");
+
+    // A check that could not be saved, and a choice on another link of it that waits for the next one.
+    await allowSaving(other, false);
+    await findEvidence(other, "Extends");
+    await expect(panel(other).getByTestId(problem)).toBeVisible();
+    await agree(REVIEW);
+    await allowSaving(other, true);
+    await findEvidence(page, "Contradicts");
+    const before = await storedState(page);
+    await agree(REPORT);
+    await expect(panel(other).getByTestId(status)).toContainText("changed in another tab, so your choice was not saved");
+    await expect(relation(other)).toHaveText("Contradicts");
+    await expect(state(other, REPORT)).toHaveText("");
+    await expect(state(other, REVIEW)).toHaveText("You agree with this link.");
+    expect(await storedState(page)).toBe(before);
+    // The next check that is saved has the choice that still counts, and not the refused one.
+    const expectSaved = async (choice: string) => {
+      await expect(state(other, REPORT)).toHaveText("");
+      await expect(state(other, REVIEW)).toHaveText(choice);
+      await other.reload();
+      await open();
+      await expect(state(other, REPORT)).toHaveText("");
+      await expect(state(other, REVIEW)).toHaveText(choice);
+    };
+    await findEvidence(other, "Contradicts");
+    await expect(panel(other).getByTestId(problem)).toHaveCount(0);
+    await expectSaved("You agree with this link.");
+
+    // The choice was made first, and waits while the other tab replaces the judgment.
+    await allowSaving(other, false);
+    await agree(REPORT);
+    await expect(state(other, REPORT)).toHaveText("You agree with this link.");
+    await to(other, REVIEW).first().getByRole("button", { name: /^Disagree/ }).click();
+    await allowSaving(other, true);
+    await findEvidence(page, "Background");
+    await findEvidence(other, "Background");
+    await expect(panel(other).getByTestId(status)).toContainText("A choice that could not be saved before was left out");
+    await expectSaved("You disagree with this link.");
+
+    // On a judgment that nobody replaced, the choice waits and is saved.
+    await allowSaving(other, false);
+    await findEvidence(other, "Supports");
+    await agree(REPORT);
+    await allowSaving(other, true);
+    await findEvidence(other, "Supports");
+    await expect(panel(other).getByTestId(status)).not.toContainText("left out");
+    await expect(state(other, REPORT)).toHaveText("You agree with this link.");
+    await other.reload();
+    await open();
+    await expect(relation(other)).toHaveText("Supports");
+    await expect(state(other, REPORT)).toHaveText("You agree with this link.");
+  }
+});
+
 test("a choice on a replaced judgment stops the check that is running in its tab, and says so", async ({ context, page }) => {
   await fakeModel(context, 700);
   await page.goto(".");

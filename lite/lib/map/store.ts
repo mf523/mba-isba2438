@@ -10,7 +10,7 @@ import { announce } from "../changes";
 import type { Claim } from "../collection/records";
 import { browserStorage, loadState, saveState, type StateStorage } from "../local-state";
 import { isClaimMap } from "./claim-map";
-import { splitKey, withoutClaim, type SavedMap } from "./content";
+import { isFromPaper, splitKey, withoutClaim, type SavedMap } from "./content";
 import { isPaperMap, mergeFailures, sameJudgment, type MapFailure, type MapLink, type PaperMap, type Review } from "./map";
 
 export type MapsRead = { maps: PaperMap[]; available: boolean };
@@ -40,15 +40,25 @@ export function readMaps(): MapsRead {
  * A re-check or saved-map verification rebuilds the links wholesale; that is
  * "replace". It takes time, so it names the saved map it began with (`base`,
  * null when there was none): what another tab changed since then is kept, a
- * removed claim above all. A review or a removal names the link the user saw
- * (`seen`), because another tab may have put another judgment under its key.
+ * removed claim above all. `waiting` are the choices that the browser refused
+ * to save before: the ones that still count are saved with the result.
  */
 export type MapEdit =
   | { kind: "selection"; claimId: string; selected: boolean }
-  | { kind: "review"; key: string; choice: Review; seen?: MapLink }
-  | { kind: "remove"; key: string; seen?: MapLink }
+  | LinkEdit
   | { kind: "remove-claim"; claimId: string }
-  | { kind: "replace"; base?: PaperMap | null };
+  | { kind: "replace"; base?: PaperMap | null; waiting?: readonly LinkEdit[] };
+
+/**
+ * A review or a removal. It names the link the user saw (`seen`), because
+ * another tab may have put another judgment under its key. When it could not be
+ * saved, `was` is what the saved map had under the key at that moment.
+ */
+export type LinkEdit = ({ kind: "review"; key: string; choice: Review } | { kind: "remove"; key: string }) & {
+  seen?: MapLink;
+  was?: SavedUnderKey;
+};
+export type SavedUnderKey = { link: MapLink | null; review: Review | null };
 
 /**
  * Why a review or a removal was not saved, when the saved map does not have the
@@ -83,6 +93,81 @@ export function refusalOf(
   return edit.kind === "review" || !saved.removed.includes(edit.key!) ? { gone: true } : null;
 }
 
+/** What a saved map has under a link's key. */
+export function savedUnder(saved: SavedMap | null | undefined, key: string): SavedUnderKey {
+  return { link: saved?.links.find((link) => link.key === key) ?? null, review: saved?.reviews[key] ?? null };
+}
+
+const sameLink = (a: MapLink | null, b: MapLink | null) => (a && b ? sameJudgment(a, b) : a === b);
+const hasClaimOf = (map: SavedMap, key: string) => !isFromPaper(map) || map.claimIds.includes(splitKey(key)?.claimId ?? "");
+
+/**
+ * True when another tab took a link off the saved map or replaced its judgment
+ * since the map was saved as `before` (null when there was none).
+ */
+export function changedSince(before: SavedMap | null, saved: SavedMap, key: string): boolean {
+  return (
+    !sameLink(savedUnder(before, key).link, savedUnder(saved, key).link) ||
+    (saved.removed.includes(key) && !before?.removed.includes(key)) ||
+    (!!before && hasClaimOf(before, key) && !hasClaimOf(saved, key))
+  );
+}
+
+/**
+ * Whether a choice that could not be saved still counts on `map`, which is the
+ * saved map or what a check made of it. A review counts only on the judgment
+ * the user saw, and not when another tab has saved a review of the link since.
+ * A removal also counts while the saved map has the same under its key as when
+ * the user removed the link: it is about the paper, not about its judgment.
+ */
+function stillCounts(map: SavedMap, saved: SavedMap | null, edit: LinkEdit): boolean {
+  if (!hasClaimOf(map, edit.key)) return false;
+  const { link } = savedUnder(map, edit.key);
+  const onSeen = !!link && (!edit.seen || sameJudgment(edit.seen, link));
+  if (!saved) return onSeen || edit.kind === "remove";
+  const now = savedUnder(saved, edit.key);
+  if (edit.kind === "review") return onSeen && (!edit.was || now.review === edit.was.review || now.review === edit.choice);
+  return onSeen || saved.removed.includes(edit.key) || (!!edit.was && sameLink(now.link, edit.was.link));
+}
+
+/** The result of a check with the choices that waited for it, as far as they still count. */
+export function withWaiting<M extends SavedMap>(
+  checked: M,
+  saved: SavedMap | null,
+  waiting: readonly LinkEdit[] | undefined,
+  apply: (map: M, edits: readonly LinkEdit[]) => M,
+): M {
+  return apply(checked, (waiting ?? []).filter((edit) => stillCounts(checked, saved, edit)));
+}
+
+/** The choices that a check left out, because their link is not what the user saw any more. */
+export function leftOutOf(map: SavedMap, waiting: readonly LinkEdit[]): LinkEdit[] {
+  return waiting.filter((edit) => (edit.kind === "review" ? map.reviews[edit.key] !== edit.choice : !map.removed.includes(edit.key)));
+}
+
+/** Said after such a check. */
+export function leftOutNote(count: number): string {
+  if (!count) return "";
+  return count === 1
+    ? " A choice that could not be saved before was left out, because its link has changed since. Read the link as it is now, and choose again."
+    : ` ${count} choices that could not be saved before were left out, because their links have changed since. Read the links as they are now, and choose again.`;
+}
+
+/** The choices among some edits: the ones that are about one link. */
+export function linkEdits(edits: readonly MapEdit[]): LinkEdit[] {
+  return edits.filter((edit): edit is LinkEdit => "key" in edit);
+}
+
+/** A map on a page without choices that wait to be saved: a check adds them to its result, if they still count. */
+export function withoutWaiting<M extends SavedMap>(map: M, waiting: readonly LinkEdit[]): M {
+  const waits = (kind: LinkEdit["kind"], key: string) => waiting.some((edit) => edit.kind === kind && edit.key === key);
+  return {
+    ...map,
+    reviews: Object.fromEntries(Object.entries(map.reviews).filter(([key]) => !waits("review", key))),
+    removed: map.removed.filter((key) => !waits("remove", key)),
+  };
+}
+
 /**
  * Saves one edit of a map: the edit is applied to the maps currently in
  * storage, not to the editing tab's snapshot. Review choices made in another
@@ -95,24 +180,26 @@ export function saveMap(
   edit: MapEdit,
   storage: StateStorage | null | undefined = browserStorage(),
 ): MapSave {
+  const waiting = edit.kind === "replace" ? edit.waiting : undefined;
+  const notSaved = () => withWaiting(updated, null, waiting, withEdits);
   if (!storage) {
-    return { map: updated, problem: "This browser has no local storage available, so map choices were not kept." };
+    return { map: notSaved(), problem: "This browser has no local storage available, so map choices were not kept." };
   }
   const load = loadState(storage);
   if (load.status !== "new" && load.status !== "loaded" && load.status !== "migrated") {
     return {
-      map: updated,
+      map: notSaved(),
       problem: `Your saved Lite data could not be opened, so map choices were not kept in this browser. ${load.reason}`,
     };
   }
   const current = load.state.maps.filter(isPaperMap);
   const same = current.find((candidate) => candidate.rootPaperId === updated.rootPaperId);
   if (edit.kind === "replace" && edit.base && same?.id !== edit.base.id) {
-    return { map: updated, problem: "This map was deleted or replaced while it was being checked, so the result was not saved." };
+    return { map: notSaved(), problem: "This map was deleted or replaced while it was being checked, so the result was not saved." };
   }
   const refusal = same && refusalOf(same, edit);
   if (refusal) return { map: same, problem: null, ...refusal };
-  const merged = same ? applyEdit(same, updated, edit) : updated;
+  const merged = withWaiting(same ? applyEdit(same, updated, edit) : updated, same ?? null, waiting, withEdits);
   // The maps built from the user's own claim are kept as they are.
   const claimMaps = load.state.maps.filter(isClaimMap);
   const next: unknown[] = [
@@ -260,14 +347,19 @@ export function editsFor(saved: PaperMap, claimIds: readonly string[], edits: re
 
 /**
  * The edits that could not be saved and still mean something on the saved map,
- * when it is read again: a choice only on the link the user made it on.
+ * when it is read again: a choice only on the link the user made it on. A
+ * choice on a link that only a check in this tab found, and that was never on
+ * the saved map, waits for the next check.
  */
 export function editsOn<Edit extends MapEdit>(saved: SavedMap, edits: readonly Edit[]): Edit[] {
-  return edits.filter((edit) => {
-    if (!("key" in edit)) return true;
-    const link = saved.links.find((candidate) => candidate.key === edit.key);
-    return !!link && (!edit.seen || sameJudgment(edit.seen, link));
-  });
+  const waits = (edit: LinkEdit) =>
+    !!edit.was && !edit.was.link && !savedUnder(saved, edit.key).link && !saved.removed.includes(edit.key) && hasClaimOf(saved, edit.key);
+  return edits.filter((edit) => !("key" in edit) || stillCounts(saved, saved, edit) || waits(edit));
+}
+
+/** The removals that a check starts with, so that it does not look at those links again. Reviews wait for its result. */
+export function removalsFor(saved: SavedMap, waiting: readonly LinkEdit[]): LinkEdit[] {
+  return waiting.filter((edit) => edit.kind === "remove" && stillCounts(saved, saved, edit));
 }
 
 /** A map with edits that could not be saved. Selections are left to `claimsToCheck`. */

@@ -7,7 +7,18 @@ import { asSaved, showsOtherJudgments } from "../../lite/lib/map/content";
 import { claimOf, type ClaimMap } from "../../lite/lib/map/claim-map";
 import { saveClaimMap } from "../../lite/lib/map/claim-store";
 import { sha256 } from "../../lite/lib/sha256";
-import { claimsToCheck, editsFor, editsOn, saveMap, withEdits, withPendingEdit, type MapEdit } from "../../lite/lib/map/store";
+import {
+  changedSince,
+  claimsToCheck,
+  editsFor,
+  editsOn,
+  leftOutOf,
+  saveMap,
+  withEdits,
+  withPendingEdit,
+  type LinkEdit,
+  type MapEdit,
+} from "../../lite/lib/map/store";
 import type { LiteState } from "../../lite/lib/local-state";
 
 /**
@@ -499,6 +510,82 @@ describe("Lite map stores: a choice counts only for the judgment the user saw", 
     expect(editsOn(makeMap("root", { links: [seen, second] }), edits)).toEqual(edits);
     expect(editsOn(makeMap("root", { links: [other, second] }), edits)).toEqual(edits.slice(1));
     expect(editsOn(makeMap("root", { links: [seen] }), edits)).toEqual([edits[0], edits[2]]);
+  });
+
+  describe("a choice that waits for the next check", () => {
+    const review: LinkEdit = { kind: "review", key: seen.key, choice: "agree", seen, was: { link: seen, review: null } };
+    const removal: LinkEdit = { kind: "remove", key: seen.key, seen, was: { link: seen, review: null } };
+    /** What a check that found `found` saves over `saved`, for both kinds of map: the review and the removal of the link. */
+    const checked = (saved: MapLink | null, found: MapLink, edit: LinkEdit, reviews: Record<string, "agree" | "disagree"> = {}) => {
+      const ownKey = `${own.id}|src`;
+      const mine = Object.fromEntries(Object.values(reviews).map((choice) => [ownKey, choice]));
+      const paper = fakeStorage(saved ? [{ ...paperMapWith(saved), reviews }] : []);
+      const claim = fakeStorage(saved ? [{ ...claimMapWith(saved), reviews: mine }] : []);
+      const ownEdit: LinkEdit = { ...edit, key: ownKey, seen: ownLink(edit.seen!), was: edit.was && { ...edit.was, link: edit.was.link && ownLink(edit.was.link) } };
+      const results = [
+        { map: saveMap(paperMapWith(found), { kind: "replace", waiting: [edit] }, paper).map, key: edit.key, left: edit },
+        { map: saveClaimMap(claimMapWith(found), { kind: "replace", waiting: [ownEdit] }, claim).map, key: ownKey, left: ownEdit },
+      ].map(({ map, key, left }) => ({ review: map.reviews[key], removed: map.removed.includes(key), links: map.links.length, leftOut: leftOutOf(map, [left]).length }));
+      expect(everyMap(paper)).toMatchObject([{ reviews: results[0].review ? { [edit.key]: results[0].review } : {} }]);
+      expect(results[1]).toEqual(results[0]);
+      return results[0];
+    };
+
+    it("is saved with the result when the link says what the user saw, also over an older choice", () => {
+      expect(checked(seen, seen, review)).toEqual({ review: "agree", removed: false, links: 1, leftOut: 0 });
+      expect(checked(seen, seen, { ...review, was: { link: seen, review: "disagree" } }, { [KEY0]: "disagree" })).toMatchObject({ review: "agree", leftOut: 0 });
+      expect(checked(seen, seen, removal)).toEqual({ review: undefined, removed: true, links: 0, leftOut: 0 });
+      // A link that only the check found that could not be saved.
+      expect(checked(null, seen, { ...review, was: { link: null, review: null } })).toMatchObject({ review: "agree", leftOut: 0 });
+    });
+
+    it("is left out when the link has another judgment now, whoever replaced it", () => {
+      expect(checked(other, other, review)).toEqual({ review: undefined, removed: false, links: 1, leftOut: 1 });
+      expect(checked(other, other, removal)).toEqual({ review: undefined, removed: false, links: 1, leftOut: 1 });
+      expect(checked(seen, other, review)).toMatchObject({ review: undefined, leftOut: 1 });
+      expect(checked(null, other, review)).toMatchObject({ review: undefined, leftOut: 1 });
+      // The saved map had this judgment all along; the one the user saw was never saved.
+      const was = { link: other, review: null };
+      expect(checked(other, other, { ...review, was })).toMatchObject({ review: undefined, leftOut: 1 });
+      expect(checked(other, other, { ...removal, was })).toMatchObject({ removed: true, links: 0, leftOut: 0 });
+    });
+
+    it("does not overrule a choice that another tab saved since", () => {
+      expect(checked(seen, seen, review, { [KEY0]: "disagree" })).toMatchObject({ review: "disagree", leftOut: 1 });
+      expect(checked(seen, seen, review, { [KEY0]: "agree" })).toMatchObject({ review: "agree", leftOut: 0 });
+    });
+
+    it("is left out when its claim was taken off while the check ran", () => {
+      const base = paperMapWith(seen);
+      const storage = fakeStorage([base]);
+      saveMap(base, { kind: "remove-claim", claimId: C0 }, storage);
+      const { map } = saveMap(base, { kind: "replace", base, waiting: [review, removal] }, storage);
+      expect(map).toMatchObject({ links: [], reviews: {}, removed: [] });
+    });
+
+    it("is kept when the result cannot be saved either", () => {
+      const { map, problem } = saveMap(paperMapWith(seen), { kind: "replace", waiting: [review] }, null);
+      expect(problem).not.toBeNull();
+      expect(map.reviews).toEqual({ [KEY0]: "agree" });
+    });
+
+    it("stays when the saved map is read again, if its link was never on it", () => {
+      const only: LinkEdit = { ...review, was: { link: null, review: null } };
+      expect(editsOn({ ...paperMapWith(seen), links: [] }, [only])).toEqual([only]);
+      expect(editsOn({ ...paperMapWith(seen), links: [], removed: [KEY0] }, [only])).toEqual([]);
+      expect(editsOn({ ...paperMapWith(seen), links: [] }, [review])).toEqual([]);
+      expect(editsOn(paperMapWith(other), [only, review])).toEqual([]);
+    });
+
+    it("tells what happened on the saved map from what was never saved", () => {
+      const before = paperMapWith(seen);
+      expect(changedSince(before, before, KEY0)).toBe(false);
+      expect(changedSince(before, paperMapWith(other), KEY0)).toBe(true);
+      expect(changedSince(null, paperMapWith(other), KEY0)).toBe(true);
+      expect(changedSince(null, { ...before, links: [] }, KEY0)).toBe(false);
+      expect(changedSince({ ...before, links: [] }, { ...before, links: [], removed: [KEY0] }, KEY0)).toBe(true);
+      expect(changedSince({ ...before, links: [] }, { ...before, links: [], claimIds: [] }, KEY0)).toBe(true);
+    });
   });
 
   it("hashes a text as SHA-256 does", () => {

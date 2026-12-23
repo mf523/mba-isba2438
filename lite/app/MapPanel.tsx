@@ -11,16 +11,23 @@ import { asSaved, isFromPaper, mapTitle, missingPapers, showsOtherJudgments, wit
 import { findPapersOfMaps, removePaperFromMaps } from "../lib/map/manage";
 import { PRESELECTED_CLAIMS, recheckMap, verifySavedMap, type MapLink, type PaperMap, type Review } from "../lib/map/map";
 import {
+  changedSince,
   CHECK_STOPPED,
   claimsToCheck,
   editsFor,
   editsOn,
+  leftOutNote,
+  leftOutOf,
   LINK_CHANGED,
   LINK_GONE,
+  linkEdits,
   NEW_MAP_ID,
   readMaps,
+  removalsFor,
+  savedUnder,
   saveMap,
   withEdits,
+  withoutWaiting,
   withPendingEdit,
   type MapEdit,
   type MapSave,
@@ -110,9 +117,9 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
   // untick that waits for the next check, a tick made before there was a saved map. Anything else this
   // tab shows may be out of date, so a check takes only these from it.
   const pendingEdits = useRef<MapEdit[]>([]);
-  // True while the map on the screen is a check's result that the browser refused to save: it can have
-  // links that the saved map never had.
-  const unsaved = useRef(false);
+  // Set while the map on the screen is a check's result that the browser refused to save: it can have
+  // links and judgments that the saved map never had. `saved` is the saved map that check began with.
+  const unsaved = useRef<{ saved: PaperMap | null } | null>(null);
   const panel = useRef<HTMLDivElement>(null);
   const saved = useSavedMaps();
 
@@ -210,7 +217,7 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
     setRootId(nextId);
     rootRef.current = nextId;
     pendingEdits.current = [];
-    unsaved.current = false;
+    unsaved.current = null;
     if (!nextId) {
       setProblem("");
       showMap(null);
@@ -321,15 +328,26 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
     // snapshot: a tab whose view is stale cannot overwrite another tab's
     // review or bring a link the other tab removed back.
     const stored = saveMap(updated, edit);
-    const refused = stored.gone || stored.changed;
     setProblem(stored.problem ?? "");
-    if (refused && !unsaved.current) return stored;
-    if (edit.kind === "replace") unsaved.current = !!stored.problem;
+    if (edit.kind === "replace") {
+      unsaved.current = stored.problem ? { saved: edit.base ?? null } : null;
+      const leftOut = leftOutOf(stored.map, edit.waiting ?? []);
+      pendingEdits.current = withPendingEdit(pendingEdits.current, edit, !stored.problem).filter((other) => !("key" in other) || !leftOut.includes(other));
+      return stored;
+    }
+    const refused = stored.gone || stored.changed;
+    // What the user chose on is this tab's own check, which was not saved, and nothing happened to the
+    // link on the saved map since: the choice waits for the next check. Else another tab changed the link.
+    const onlyHere = refused && "key" in edit && !!unsaved.current && !changedSince(unsaved.current.saved, stored.map, edit.key);
+    if (refused && !onlyHere) return stored;
     // A map that was not in storage at all is saved as it is on the screen.
-    else if (!stored.problem && stored.map === updated) unsaved.current = false;
+    if (!stored.problem && stored.map === updated) unsaved.current = null;
     const inSavedMap =
       !stored.problem && !refused && (edit.kind !== "selection" || stored.map.claimIds.includes(edit.claimId) === edit.selected);
-    pendingEdits.current = withPendingEdit(pendingEdits.current, edit, inSavedMap);
+    const { maps, available } = readMaps();
+    const saved = maps.find((candidate) => candidate.rootPaperId === updated.rootPaperId);
+    const pending = "key" in edit && available ? { ...edit, was: savedUnder(saved, edit.key) } : edit;
+    pendingEdits.current = withPendingEdit(pendingEdits.current, pending, inSavedMap);
     if (!refused) return stored;
     setProblem("This map could not be saved, so your choice is kept only on this page. Use Find evidence to save the map again.");
     return { map: updated, problem: null };
@@ -346,7 +364,8 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
       showMap(updated);
       return true;
     }
-    if (stored.changed || showsOtherJudgments(updated, stored.map)) {
+    // Also when this page has something the saved map has not: the saved map is what the user chooses on now.
+    if (stored.changed || unsaved.current || pendingEdits.current.length || showsOtherJudgments(updated, stored.map)) {
       const note = stored.changed ? LINK_CHANGED : LINK_GONE;
       chooseRoot(updated.rootPaperId, {
         note: running.current === "build" ? `${note} ${CHECK_STOPPED}` : note,
@@ -400,7 +419,16 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
       const claimIds = savedNow
         ? claimsToCheck(savedNow, { claims: ownClaims ?? savedNow.claims, selected, edits: editsBefore })
         : [...selected];
-      const base: PaperMap = (savedNow && withEdits(savedNow, editsFor(savedNow, claimIds, editsBefore))) ?? mapRef.current ?? {
+      // A review that waits to be saved is not on the base: the save below adds it to the result, if its
+      // link still says there what the user saw.
+      const reviewsBefore = linkEdits(editsBefore).filter(({ kind }) => kind === "review");
+      const savedBase = () => {
+        if (!savedNow) return null;
+        const edits = editsFor(savedNow, claimIds, editsBefore);
+        const removals = removalsFor({ ...savedNow, claimIds }, linkEdits(edits));
+        return withEdits(savedNow, edits.filter((edit) => !("key" in edit) || removals.includes(edit)));
+      };
+      const base: PaperMap = savedBase() ?? (mapRef.current && withoutWaiting(mapRef.current, reviewsBefore)) ?? {
         schemaVersion: 1,
         id: NEW_MAP_ID(),
         rootPaperId: root.id,
@@ -420,7 +448,7 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
         claimIds,
       };
 
-      const before = new Set(target.failures.map((failure) => `${failure.key}:${failure.reason}`));
+      const failuresBefore = new Set(target.failures.map((failure) => `${failure.key}:${failure.reason}`));
       const rechecked = await recheckMap(target, {
         papers: fresh,
         textOf: (paperId) => Promise.resolve(textById.get(paperId) ?? null),
@@ -443,17 +471,18 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
 
       // Edits made while the re-check ran are in the saved map, and the save
       // below keeps them, whichever tab made them. The ones the browser
-      // refused to save are added here, so a link removed in the meantime
-      // stays removed and a review choice is kept.
+      // refused to save go with the result: a link removed in the meantime
+      // stays removed, and a review choice is kept on the judgment it was made on.
       const rootInView = rootRef.current === root.id;
-      const result = withEdits(checked, pendingEdits.current.filter((edit) => !editsBefore.includes(edit)));
+      const waiting = linkEdits(pendingEdits.current);
+      const result = withEdits(checked, pendingEdits.current.filter((edit) => !("key" in edit) && !editsBefore.includes(edit)));
 
-      const addedFailures = result.failures.filter((failure) => !before.has(`${failure.key}:${failure.reason}`)).length;
+      const addedFailures = result.failures.filter((failure) => !failuresBefore.has(`${failure.key}:${failure.reason}`)).length;
       // The re-check always updates the saved map for its root; the panel only
       // takes the result when the user is still looking at that root. What the
       // panel shows is the map as it is now in storage: its links carry the
       // removals, and its review choices come from the freshest tab.
-      const stored = saveEdit({ kind: "replace", base: savedNow }, result).map;
+      const stored = saveEdit({ kind: "replace", base: savedNow, waiting }, result).map;
       if (!rootInView) {
         setStatus("");
         return;
@@ -471,6 +500,7 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
       setStatus(
         what +
           (leftOut ? ` ${leftOut} ${leftOut === 1 ? "claim was" : "claims were"} left out: taken off this map in another tab.` : "") +
+          leftOutNote(leftOutOf(stored, waiting).length) +
           (model ? "" : " Keyword-only mode: matches are labelled Related, not judged."),
       );
     } catch (error) {
