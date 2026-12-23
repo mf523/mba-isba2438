@@ -88,20 +88,35 @@ export function fileTexts(texts: readonly string[]): FileTexts {
 }
 
 /**
- * False when some word of the paper is nowhere in the file, so the file cannot
- * hold the whole paper. This rules out a paper of ordinary length within its
- * first sentences.
+ * False when the file clearly does not hold the whole paper. Words that are in
+ * no run of the file can only be covered by a shorter piece, which is all that
+ * is missing of their phrase: so `RUN` letters of them in one phrase are too
+ * many, and each has to be somewhere in the file. This rules out a paper of
+ * ordinary length within its first sentences.
  */
 export function mayHoldWhole(paper: PaperText, file: FileTexts): boolean {
   const headings = new Set(paper.headings);
+  const phraseStarts = new Set(paper.phrases.map(({ start }) => start));
+  let short = 0;
   return paper.words.every((word) => {
-    if (headings.has(word)) return true;
-    for (let at = Math.max(0, word.start - RUN + 1); at < word.end && at + RUN <= paper.letters.length; at++) {
-      if (file.runs.has(paper.letters.slice(at, at + RUN))) return true;
+    if (phraseStarts.has(word.start)) short = 0;
+    if (headings.has(word) || isInRun(paper.letters, word, file.runs)) {
+      short = 0;
+      return true;
     }
+    short += word.end - word.start;
+    if (short >= RUN) return false;
     const letters = paper.letters.slice(word.start, word.end);
     return file.texts.some((text) => text.letters.includes(letters));
   });
+}
+
+/** True when a run holds some letter of the word. */
+function isInRun(letters: string, word: Span, runs: ReadonlySet<string>): boolean {
+  for (let at = Math.max(0, word.start - RUN + 1); at < word.end && at + RUN <= letters.length; at++) {
+    if (runs.has(letters.slice(at, at + RUN))) return true;
+  }
+  return false;
 }
 
 /** Every run of at least `RUN` letters that a paper and a text share, each as long as it goes. */

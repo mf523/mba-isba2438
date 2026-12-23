@@ -1,9 +1,13 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { claimId } from "../../lite/lib/collection/claims";
 import type { Claim } from "../../lite/lib/collection/records";
-import { isPaperMap, type MapJudgedLink, type MapLink, type MapKeywordLink, type PaperMap } from "../../lite/lib/map/map";
-import { asSaved } from "../../lite/lib/map/content";
-import { claimsToCheck, editsFor, saveMap, withEdits, withPendingEdit, type MapEdit } from "../../lite/lib/map/store";
+import { isPaperMap, sameJudgment, type MapJudgedLink, type MapLink, type MapKeywordLink, type PaperMap } from "../../lite/lib/map/map";
+import { asSaved, showsOtherJudgments } from "../../lite/lib/map/content";
+import { claimOf, type ClaimMap } from "../../lite/lib/map/claim-map";
+import { saveClaimMap } from "../../lite/lib/map/claim-store";
+import { sha256 } from "../../lite/lib/sha256";
+import { claimsToCheck, editsFor, editsOn, saveMap, withEdits, withPendingEdit, type MapEdit } from "../../lite/lib/map/store";
 import type { LiteState } from "../../lite/lib/local-state";
 
 /**
@@ -64,7 +68,7 @@ function makeMap(rootPaperId: string, overrides: Partial<PaperMap> = {}): PaperM
   };
 }
 
-function fakeStorage(initialMaps: PaperMap[] = []) {
+function fakeStorage(initialMaps: (PaperMap | ClaimMap)[] = []) {
   const state: LiteState = {
     createdAt: NOW,
     papers: [],
@@ -405,5 +409,102 @@ describe("Lite map store: what another tab did while a check ran", () => {
     expect(edits).toHaveLength(2);
     add({ kind: "replace" }, true);
     expect(edits).toEqual([]);
+  });
+});
+
+describe("Lite map stores: a choice counts only for the judgment the user saw", () => {
+  const seen = judgedLink(C0, "src");
+  const other: MapJudgedLink = { ...seen, relation: "Contradicts", quote: "another sentence.", reason: "It differs." };
+  const own = claimOf("My own claim about marsh carbon.");
+  const ownLink = (from: MapLink): MapLink => ({ ...from, claimId: own.id, key: `${own.id}|src` });
+  const claimMapWith = (link: MapLink): ClaimMap =>
+    ({ schemaVersion: 1, id: "own", claimId: own.id, claimText: own.text, links: [ownLink(link)], reviews: {}, removed: [], failures: [], builtAt: NOW });
+  const paperMapWith = (link: MapLink) => makeMap("root", { links: [link] });
+
+  /** Everything in `maps`, of either kind. */
+  const everyMap = (storage: ReturnType<typeof fakeStorage>) => (JSON.parse(storage.map.get("claimatlas-lite:state")!) as { state: { maps: unknown[] } }).state.maps;
+
+  /** The two clicks of a tab that shows `shown`, on a saved map that has `saved` in its place. */
+  function clicks(shown: MapLink, saved: MapLink) {
+    return (["review", "remove"] as const).flatMap((kind) => {
+      const edit = (link: MapLink) => (kind === "review" ? { kind, key: link.key, choice: "agree" as const, seen: link } : { kind, key: link.key, seen: link });
+      const forPaper = fakeStorage([paperMapWith(saved)]);
+      const forClaim = fakeStorage([claimMapWith(saved)]);
+      return [
+        { before: [paperMapWith(saved)], result: saveMap(paperMapWith(shown), edit(shown), forPaper), after: everyMap(forPaper) },
+        { before: [claimMapWith(saved)], result: saveClaimMap(claimMapWith(shown), edit(ownLink(shown)), forClaim), after: everyMap(forClaim) },
+      ];
+    });
+  }
+  const accepts = (shown: MapLink, saved: MapLink) =>
+    clicks(shown, saved).map(({ before, result, after }) => {
+      expect(result.problem).toBeNull();
+      expect(result.gone).toBeUndefined();
+      const same = JSON.stringify(after) === JSON.stringify(before);
+      expect(!!result.changed).toBe(same);
+      return !result.changed;
+    });
+  const all = (value: boolean) => Array(4).fill(value);
+
+  it("refuses it when another tab's check replaced the judgment, and saves nothing", () => {
+    for (const change of [other, { ...seen, relation: "Extends" }, { ...seen, quote: "another." }, { ...seen, reason: "Another." }, { ...keywordLink(C0, "src") }] as MapLink[]) {
+      expect(accepts(seen, change)).toEqual(all(false));
+      expect(accepts(change, seen)).toEqual(all(false));
+    }
+    expect(accepts(keywordLink(C0, "src"), { ...keywordLink(C0, "src"), passage: "another passage." })).toEqual(all(false));
+  });
+
+  it("accepts it when another tab found the same judgment again, whatever else changed", () => {
+    expect(accepts(seen, { ...seen, title: "A new title", fromFile: true })).toEqual(all(true));
+    expect(accepts(keywordLink(C0, "src"), { ...keywordLink(C0, "src"), fromFile: true })).toEqual(all(true));
+  });
+
+  it("takes a withheld quote and the quote it stands for as the same", () => {
+    const withheld = (quote: string): MapJudgedLink => ({ ...seen, quote: "", withheld: { quote: { start: 4, length: quote.length, hash: sha256(quote) } } });
+    expect(accepts(withheld(seen.quote), seen)).toEqual(all(true));
+    expect(accepts(seen, withheld(seen.quote))).toEqual(all(true));
+    expect(accepts(withheld(seen.quote), withheld(seen.quote))).toEqual(all(true));
+    // As long, but not the same.
+    const twin = seen.quote.replace("a", "b");
+    expect(accepts(withheld(twin), seen)).toEqual(all(false));
+    expect(accepts(seen, withheld(twin))).toEqual(all(false));
+    expect(sameJudgment(withheld(twin), withheld(seen.quote))).toBe(false);
+  });
+
+  it("refuses it on a claim that another tab removed and mapped again with another judgment", () => {
+    const base = paperMapWith(seen);
+    for (const edit of [{ kind: "review", key: KEY0, choice: "agree", seen }, { kind: "remove", key: KEY0, seen }] as MapEdit[]) {
+      const storage = fakeStorage([base]);
+      const { map: without } = saveMap(base, { kind: "remove-claim", claimId: C0 }, storage);
+      saveMap({ ...without, claimIds: base.claimIds, links: [other] }, { kind: "replace", base: without }, storage);
+      saveMap(base, { kind: "selection", claimId: C0, selected: true }, storage);
+      const before = storedMaps(storage);
+      expect(before).toMatchObject([{ links: [{ quote: other.quote }], reviews: {} }]);
+      const { changed, map } = saveMap(base, edit, storage);
+      expect(changed).toBe(true);
+      expect(showsOtherJudgments(base, map)).toBe(true);
+      expect(storedMaps(storage)).toEqual(before);
+    }
+    expect(showsOtherJudgments(base, { ...base, links: [seen] })).toBe(false);
+    expect(showsOtherJudgments(base, { ...base, links: [] })).toBe(false);
+  });
+
+  it("keeps the choices the browser refused to save when the saved map is read again, but only on the links they were made on", () => {
+    const second = judgedLink(C1, "src");
+    const edits: MapEdit[] = [
+      { kind: "review", key: seen.key, choice: "agree", seen },
+      { kind: "remove", key: second.key, seen: second },
+      { kind: "selection", claimId: C1, selected: false },
+    ];
+    expect(editsOn(makeMap("root", { links: [seen, second] }), edits)).toEqual(edits);
+    expect(editsOn(makeMap("root", { links: [other, second] }), edits)).toEqual(edits.slice(1));
+    expect(editsOn(makeMap("root", { links: [seen] }), edits)).toEqual([edits[0], edits[2]]);
+  });
+
+  it("hashes a text as SHA-256 does", () => {
+    for (const length of [0, 1, 3, 55, 56, 63, 64, 65, 119, 120, 1_000, 70_000]) {
+      const text = Array.from({ length }, (_, i) => "aé–漢😀z\n"[i % 7]).join("");
+      expect(sha256(text)).toBe(createHash("sha256").update(new TextEncoder().encode(text)).digest("hex"));
+    }
   });
 });

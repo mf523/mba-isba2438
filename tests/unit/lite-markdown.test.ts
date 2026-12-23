@@ -175,11 +175,9 @@ describe("keyword matches in the Markdown export", () => {
     const withheld = { quote: { start: 0, length: 5, hash: "0".repeat(64) } };
     const text = mapMarkdown({ ...map, links: [
       link("c1", "p1", { kind: "judged", relation: "Supports", quote: "", reason: "Why.", withheld, fromFile: true }),
-      link("c1", "p2", { kind: "judged", relation: "Supports", quote: "A quote.", reason: "", withheld: { reason: true }, fromFile: true }),
       link("c1", "p3", { kind: "related", passage: "", fromFile: true }),
     ] }, []);
     expect(text).toMatch(/Paper p1\n {2}_Exact quote withheld from the map file: .*original PDF\._\n {2}Why\.\n/);
-    expect(text).toMatch(/Paper p2\n {2}> A quote\.\n {2}_The model's reason was withheld from the map file/);
     expect(text).toMatch(/Paper p3\n {2}_Matching text withheld from the map file: .*_\n {2}Related paper only/);
   });
 });

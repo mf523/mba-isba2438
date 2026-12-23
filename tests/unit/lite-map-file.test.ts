@@ -7,6 +7,7 @@ import {
   encodeMapFile,
   type FilePaper,
   fileNameFor,
+  MapFileRefused,
   MAX_EXCERPT_CHARACTERS,
   type DecodedMapFile,
 } from "../../lite/lib/map/map-file";
@@ -230,13 +231,9 @@ describe("a file never holds the whole text of a paper", () => {
     expect(await encodeMapFile({ ...claimMap(), claimId: own.id, claimText: own.text, links: [link], reviews: {} }, papersWith(TEXT), NOW)).toMatchObject({ withheld: 1 });
   });
 
-  it("withholds a reason only when it holds the whole text by itself, and says so after opening", async () => {
-    const { contents, links } = await save([quoting("c1", second, { reason: `The source says: ${TEXT.replace("\n", "  ")}` })]);
-    expect(links[0]).toMatchObject({ quote: second, reason: "", withheld: { reason: true } });
-    expect(contents).not.toContain(third);
-    const [link] = opened(decodeMapFile(contents)).links;
-    expect(link).toMatchObject({ quote: second, withheld: { reason: true } });
-    expect((await verifyMapLinks([link], [], textOf({ src: TEXT }))).links).toEqual([link]);
+  it("never withholds a reason: a reason that holds the whole text by itself refuses the file", async () => {
+    const reason = `The source says: ${TEXT.replace("\n", "  ")}`;
+    await expect(save([quoting("c1", second, { reason })])).rejects.toMatchObject({ blocked: [{ title: "Carbon report", fields: ["reason"] }] });
   });
 
   it("counts what is quoted from another copy of the paper", async () => {
@@ -254,18 +251,113 @@ describe("a file never holds the whole text of a paper", () => {
     expect(opened(decodeMapFile(contents)).links).toHaveLength(2);
   });
 
-  it("withholds nothing for a paper that says no more than its title or the claims, but for its evidence", async () => {
-    expect(await save([quoting("c1", "report")], "Carbon report")).toMatchObject({ withheld: 0, links: [{ quote: "report" }] });
-    expect(await save([quoting("c1", "Carbon report")], "Carbon report")).toMatchObject({ withheld: 1 });
-    // The paper the map starts from: its claims belong in the file, and no evidence comes from it.
+  it("refuses the file for a paper that says no more than its title or the claims", async () => {
+    for (const quote of ["report", "Carbon report"]) {
+      await expect(save([quoting("c1", quote)], "Carbon report")).rejects.toMatchObject({ blocked: [{ title: "Carbon report", fields: ["title"] }] });
+    }
+    // The paper the map starts from, whose claims belong in the file.
     const root = "Coastal soil survey. Abstract. Wetlands keep their carbon. Restored marshes store carbon. An offered claim.";
-    expect(await save([quoting("c1", second, { reason: "The abstract reports it." })], TEXT, {}, { root })).toMatchObject({ withheld: 0 });
+    await expect(save([quoting("c1", second, { reason: "The abstract reports it." })], TEXT, {}, { root })).rejects.toMatchObject({ blocked: [{ title: "Coastal soil survey", fields: ["title", "claim"] }] });
   });
 
   it("withholds nothing from a paper of ordinary length", async () => {
     const quote = "q".repeat(1_000);
     const text = `${"An ordinary sentence of the paper. ".repeat(300)}It ends here. ${quote}`;
     expect(await save([quoting("c1", quote), quoting("c2", text.slice(0, 1_000))], text)).toMatchObject({ withheld: 0, links: [{ quote }, {}] });
+  });
+});
+
+describe("what counts as the whole text of a paper", () => {
+  const long = "Restored marshes store carbon over many years after rewetting, and drained fields lose it again within a single dry season.";
+  const papersWith = (texts: Record<string, string>) => PAPERS.map((paper) => ({ ...paper, text: texts[paper.id] ?? "Another text, about something else." }));
+  const link = (claimId: string, quote: string, reason = "It reports a loss.") => ({ ...judged, key: `${claimId}|src`, claimId, quote, reason }) as MapLink;
+  type Result = { quotes: string[]; withheld: number; contents: string } | { refused: string; blocked: unknown };
+  const save = async (text: string, links: MapLink[], extra: Partial<PaperMap> = {}, texts: Record<string, string> = {}): Promise<Result> => {
+    const map = paperMap({ claimIds: ["c1", "c2", "c3"], links, ...extra });
+    const before = structuredClone(map);
+    try {
+      const { contents, withheld } = await encodeMapFile(map, papersWith({ src: text, ...texts }), NOW);
+      return { contents, withheld, quotes: (JSON.parse(contents) as { map: { links: { quote: string }[] } }).map.links.map(({ quote }) => quote) };
+    } catch (error) {
+      if (!(error instanceof MapFileRefused)) throw error;
+      return { refused: error.message, blocked: error.blocked };
+    } finally {
+      expect(map).toEqual(before);
+    }
+  };
+  const titled = (title: string, paperId = "src") => (candidate: MapLink) => (candidate.paperId === paperId ? { ...candidate, title } : candidate);
+
+  // The numbers are the ones of the decision on LRR-7 (MYPA-139).
+  it("1, 2: short sentences inside longer reasons count, in one reason or two, in any order", async () => {
+    const source = `${long}\nAdults only. No children.`;
+    const two = await save(source, [link("c1", long, "It limits the sample to adults. Adults only."), link("c2", long.slice(0, 60), "The sample is described so: no children.")]);
+    expect(two).toMatchObject({ withheld: 1, quotes: ["", long.slice(0, 60)] });
+    expect(await save(source, [link("c1", long, "The sample had no children, and it was adults only.")])).toMatchObject({ withheld: 1, quotes: [""] });
+  });
+
+  it("3, 4, 11: a sentence that is not in the file, or only in other words or scattered, is missing", async () => {
+    expect(await save(`${long}\nAdults only. No children.`, [link("c1", long, "The sample was adults only.")])).toMatchObject({ withheld: 0, quotes: [long] });
+    expect(await save(`${long} No.`, [link("c1", long, "Nothing else is noted.")])).toMatchObject({ withheld: 0, quotes: [long] });
+    expect(await save(`${long} No.`, [link("c1", long, "Is it lost? No, it stays.")])).toMatchObject({ withheld: 1, quotes: [""] });
+    expect(await save(`${long} Adults saw no children.`, [link("c1", long, "Adults reported that they saw them, but no such children.")])).toMatchObject({ withheld: 0, quotes: [long] });
+  });
+
+  it("5, 6: a sentence that the paper has twice must be in the file twice", async () => {
+    const twice = `${long} ${long}`;
+    const reason = "It says that restored marshes store carbon over many years, which bears on the claim, and it goes on to say at some length why that is so and where it was seen.";
+    expect(await save(twice, [link("c1", long, reason)])).toMatchObject({ withheld: 0, quotes: [long] });
+    expect(await save(twice, [titled(`Study: ${long}`)(link("c1", long))])).toMatchObject({ withheld: 1, quotes: [""] });
+    // The title of a paper is in the file once for every link to it. That says it once.
+    const links = [link("c1", "Restored marshes store carbon"), link("c2", "within a single dry season")].map(titled(`Study: ${long}`));
+    expect(await save(twice, links)).toMatchObject({ withheld: 0 });
+  });
+
+  it("7, 8, 10: refuses the file when its title, claims or reasons are the whole text, and says which", async () => {
+    const title = await save(long, [titled(long)(link("c1", "Restored marshes store carbon"))]);
+    expect(title).toMatchObject({ blocked: [{ title: long, fields: ["title"] }] });
+    expect(title).toMatchObject({ refused: expect.stringMatching(/^This map cannot be saved to a file\. With the paper titles, the file would repeat the whole text of “Restored marshes .*…”\..*no map file can keep everything this map needs without repeating that paper\. Nothing was downloaded, and your map here is unchanged\.$/) });
+    const claims = [{ id: "c1", text: long }];
+    const start = (root: string) => save("A source.", [link("c1", "A")], { claims, claimIds: ["c1"], reviews: {}, removed: [], failures: [] }, { root });
+    for (const root of [`Coastal soil survey\nAbstract\n${long}`, `Coastal soil survey\nABSTRACT: ${long}`, `Coastal soil survey\nA B S T R A C T\n${long}`, `Coastal soil survey\n1. Introduction\n${long}`]) {
+      expect(await start(root)).toMatchObject({ blocked: [{ title: "Coastal soil survey", fields: ["title", "claim"] }], refused: expect.stringContaining("With the paper titles and the claims, the file would repeat the whole text of “Coastal soil survey”.") });
+    }
+    // 9: a line of the paper that the file does not have.
+    expect(await start(`Coastal soil survey\nAda Moss and Bo Reed\nAbstract\n${long}`)).toMatchObject({ withheld: 0 });
+    expect(await save(long, [link("c1", "Restored marshes store carbon", `It says: ${long}`)])).toMatchObject({ blocked: [{ fields: ["reason"] }] });
+    // The map's own name is in every file too.
+    expect(await save(long, [link("c1", "Restored marshes store carbon")], { title: long })).toMatchObject({ blocked: [{ fields: ["name"] }] });
+  });
+
+  it("counts a quote that could not be put back later as one that every file must have", async () => {
+    // Its own paper is not here; the paper that is here has the same text.
+    const elsewhere = { ...link("c1", long), key: "c1|gone", paperId: "gone", fromFile: true } as MapLink;
+    const papers = papersWith({ src: long }).filter(({ id }) => id !== "gone");
+    const map = paperMap({ links: [elsewhere, link("c2", "Restored marshes store carbon")], removed: [] });
+    await expect(encodeMapFile(map, papers, NOW)).rejects.toMatchObject({ blocked: [{ title: "Carbon report", fields: ["quote"] }] });
+  });
+
+  it("does not take the rest of a word that was cut off for a missing part, but does take a missing word for one", async () => {
+    const at = long.indexOf("years");
+    expect(await save(long, [link("c1", long.slice(0, at + 2)), link("c2", long.slice(at + 4))])).toMatchObject({ withheld: 1 });
+    expect(await save(long, [link("c1", long.slice(0, at)), link("c2", long.slice(at + 5))])).toMatchObject({ withheld: 0 });
+    expect(await save(long, [link("c1", long.slice(0, at)), link("c2", long.slice(at + 5), "It took years.")])).toMatchObject({ withheld: 1 });
+  });
+
+  it("takes a heading for one only where it stands alone", async () => {
+    expect(await save(`An abstract idea. ${long}`, [link("c1", long, "It is an idea.")])).toMatchObject({ withheld: 0 });
+  });
+
+  it("is quick for papers of ordinary length, also when a map quotes them a lot", async () => {
+    let random = 7;
+    const next = (n: number) => (random = (random * 48_271) % 2_147_483_647) % n;
+    const words = Array.from({ length: 3_000 }, () => Array.from({ length: 1 + next(4) }, () => "bdfglmnprst"[next(11)] + "aeiou"[next(5)]).join(""));
+    const paper = () => Array.from({ length: 9_000 }, (_, i) => words[next(words.length)] + (i % 14 === 13 ? "." : "")).join(" ");
+    const claims = Array.from({ length: 12 }, (_, i) => ({ id: `k${i}`, text: `Claim number ${i} about marsh carbon.` }));
+    const papers = Array.from({ length: 12 }, (_, i) => ({ id: `p${i}`, title: `Paper ${i}`, fingerprint: null, text: paper() }));
+    const links = claims.flatMap(({ id }, c) => papers.map((source, i) => ({ ...judged, key: `${id}|${source.id}`, claimId: id, paperId: source.id, title: source.title, quote: source.text.slice((c + i) * 900, (c + i) * 900 + 800) }) as MapLink));
+    const started = performance.now();
+    expect(await encodeMapFile(paperMap({ claims, claimIds: claims.map(({ id }) => id), links, reviews: {}, removed: [], failures: [] }), papers, NOW)).toMatchObject({ withheld: 0 });
+    expect(performance.now() - started).toBeLessThan(5_000);
   });
 });
 
