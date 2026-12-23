@@ -25,11 +25,14 @@ export function readMaps(): MapsRead {
 /**
  * The one change a tab makes to a map. Only the action taken is applied to the
  * map currently in storage, so a tab whose map view is stale cannot overwrite
- * another tab's review or bring a link the other tab removed back. A re-check
- * or saved-map verification rebuilds the links wholesale; that is "replace".
+ * another tab's review or bring a link the other tab removed back. A checkbox
+ * click names only the claim that changed — its id and whether it is now
+ * ticked — so a stale tab's whole list cannot clear claims it does not know.
+ * A re-check or saved-map verification rebuilds the links wholesale; that is
+ * "replace".
  */
 export type MapEdit =
-  | { kind: "selection"; claimIds: string[] }
+  | { kind: "selection"; claimId: string; selected: boolean }
   | { kind: "review"; key: string; choice: Review }
   | { kind: "remove"; key: string }
   | { kind: "replace" };
@@ -74,23 +77,23 @@ function applyEdit(current: PaperMap, updated: PaperMap, edit: MapEdit): PaperMa
   const failures = mergeFailures(current.failures, updated.failures);
   switch (edit.kind) {
     case "selection": {
-      // Only the claim selection changed; links, reviews and removals keep
-      // what storage holds. The selection is kept against the claim list the
-      // saved map holds, because that list is what the saved links name: two
-      // tabs can build from different readings of the same paper, and a
-      // stale tab's ids may name none of the stored claims. Ids that name a
-      // stored claim are kept as chosen; ids the saved links need stay
-      // selected (they would otherwise be orphaned by their own map on
-      // reload); ids that name nothing are dropped, and an id that names a
-      // stored claim is kept even without a link of its own.
-      const claims = new Set(current.claims.map((claim) => claim.id));
-      const claimIds: string[] = [];
-      const keep = (id: string) => {
-        if (claims.has(id) && !claimIds.includes(id)) claimIds.push(id);
-      };
-      for (const id of edit.claimIds) keep(id);
-      for (const link of current.links) keep(link.claimId);
-      return { ...current, claimIds, failures };
+      // Only the ticked claim changed; links, reviews, removals and every
+      // other selected claim keep what storage holds, so a stale tab cannot
+      // clear a claim it does not know. The claim must be one the saved map
+      // holds — two tabs can build from different readings of the same
+      // paper, and a stale tab's ids may name none of the stored claims;
+      // a checkbox for such a claim changes nothing. A claim a saved link
+      // needs stays selected (it would otherwise be orphaned by its own
+      // map on reload): an untick cannot take hold before the next
+      // re-check rebuilds the links from the selection.
+      if (!current.claims.some((claim) => claim.id === edit.claimId)) return { ...current, failures };
+      const linked = current.links.some((link) => link.claimId === edit.claimId);
+      if (edit.selected) {
+        if (current.claimIds.includes(edit.claimId)) return { ...current, failures };
+        return { ...current, claimIds: [...current.claimIds, edit.claimId], failures };
+      }
+      if (linked) return { ...current, failures };
+      return { ...current, claimIds: current.claimIds.filter((id) => id !== edit.claimId), failures };
     }
     case "review":
       return { ...current, reviews: { ...current.reviews, [edit.key]: edit.choice }, failures };

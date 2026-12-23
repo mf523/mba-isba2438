@@ -198,18 +198,27 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
   }
 
   function toggleClaim(claimId: string) {
+    const nowSelected = !selected.has(claimId);
     const next = new Set(selected);
-    if (next.has(claimId)) next.delete(claimId);
-    else next.add(claimId);
+    if (nowSelected) next.add(claimId);
+    else next.delete(claimId);
     setSelected(next);
-    // On a saved map the selection is part of it, so it survives a reload too.
-    // Claims that still have linked evidence stay selected until the next
-    // re-check rebuilds the links from the current selection.
+    // On a saved map the selection is part of it, so it survives a reload
+    // too. The edit names only the claim the user ticked, so this tab
+    // cannot clear another tab's claims. A claim that still has linked
+    // evidence stays selected until the next re-check rebuilds the links
+    // from the current selection — in storage (the store keeps a claim a
+    // saved link needs) and in this tab's view.
     if (map) {
-      const withEvidence = map.claimIds.filter((id) => map.links.some((link) => link.claimId === id));
-      const updated: PaperMap = { ...map, claimIds: [...new Set([...next, ...withEvidence])] };
+      const stillNeeded = !nowSelected && map.links.some((link) => link.claimId === claimId);
+      const claimIds = stillNeeded
+        ? map.claimIds
+        : nowSelected
+          ? [...new Set([...map.claimIds, claimId])]
+          : map.claimIds.filter((id) => id !== claimId);
+      const updated: PaperMap = { ...map, claimIds };
       showMap(updated);
-      saveEdit({ kind: "selection", claimIds: updated.claimIds }, updated);
+      saveEdit({ kind: "selection", claimId, selected: nowSelected }, updated);
     }
   }
 

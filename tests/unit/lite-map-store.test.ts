@@ -151,46 +151,85 @@ describe("Lite map store: edits apply to the current saved map", () => {
     expect(saved.map.links.map(({ key }) => key)).toEqual([`${C1}|src2`]);
   });
 
-  it("a selection edit changes only the mapped claims", () => {
-    // The panel saves the ids it computed: the still-selected claims first,
-    // then every id its own links still need (that is how `toggleClaim`
-    // builds them), so claim 0, unticked but linked, stays mapped.
+  it("a checkbox edit changes only the ticked claim; a claim a link needs stays selected", () => {
+    // The saved map holds claims 0 and 1, both linking to "src". Tab B, whose
+    // view is stale, unticks claim 0: because a saved link still needs it, the
+    // saved selection keeps it (it would otherwise be orphaned by its own map
+    // on reload), while claim 1, the reviews and the links are untouched.
     const current = makeMap("root", { reviews: { [KEY0]: "agree" } });
     const storage = fakeStorage([current]);
-    const selected = [claimId("Another claim about rewetting marshes."), C0];
-    const updated = makeMap("root", { claimIds: selected });
-    const saved = saveMap(updated, { kind: "selection", claimIds: selected }, storage);
+    const saved = saveMap(makeMap("root", { reviews: { [KEY0]: "agree" } }), { kind: "selection", claimId: C0, selected: false }, storage);
     expect(saved.problem).toBeNull();
     const stored = storedMaps(storage);
-    expect(stored[0].claimIds).toEqual(selected);
+    expect(stored[0].claimIds).toEqual([C0, C1]);
     expect(stored[0].reviews[KEY0]).toBe("agree");
     expect(stored[0].links).toHaveLength(2);
   });
 
-  it("a stale tab's selection edit reconciles with the saved claim list and keeps the ids its links need", () => {
+  it("a checkbox edit to a claim the saved map does not hold leaves the saved selection as it is", () => {
     // Two tabs built from different claim readings of the same paper: the
     // saved map holds tab A's claims and links, and the stale tab B only
-    // knows the ids of its own list. Its selection edit cannot name the
-    // saved claims — those unknown ids are dropped — and the ids the saved
-    // links need stay selected, so the map reopens with its claims, its
+    // knows the ids of its own list. Its checkbox edit cannot name the saved
+    // claims, so it changes nothing: the saved map keeps its claims, its
     // selection and its links, instead of links without a selection.
     const current = makeMap("root", { reviews: { [KEY0]: "agree" } });
     const storage = fakeStorage([current]);
     const staleId = claimId("A claim the stale tab offered that storage never held.");
-    const chosen = [staleId, C1];
     const stale = makeMap("root", {
       claims: [claim("A claim the stale tab offered that storage never held."), claim("Another claim about rewetting marshes.")],
-      claimIds: chosen,
+      claimIds: [staleId, C1],
     });
-    const saved = saveMap(stale, { kind: "selection", claimIds: chosen }, storage);
+    const saved = saveMap(stale, { kind: "selection", claimId: staleId, selected: false }, storage);
     expect(saved.problem).toBeNull();
     const stored = storedMaps(storage);
-    // The saved claim list stays; the unknown id is gone and the linked ids
-    // are kept (C1 was chosen, C0 its link needs).
-    expect(stored[0].claims.map((claim) => claim.id)).toEqual([C0, C1]);
-    expect(stored[0].claimIds).toEqual([C1, C0]);
+    // The saved claim list and selection stay exactly as they were; the link
+    // that needs C0 keeps it selected there.
+    expect(stored[0].claims.map((savedClaim) => savedClaim.id)).toEqual([C0, C1]);
+    expect(stored[0].claimIds).toEqual([C0, C1]);
     expect(stored[0].reviews[KEY0]).toBe("agree");
     expect(stored[0].links).toHaveLength(2);
+  });
+
+  it("an untick of an unlinked claim clears only that claim (the review's two-tab case)", () => {
+    // Tab A built from three selected claims, two of which have links; its
+    // third claim has none yet. Tab B, with an older disjoint list for the
+    // same root, unticks one of its own boxes. Only that one tick is applied,
+    // so A's third claim stays selected and its next Find evidence can link
+    // the newly matching source to it.
+    const waiting = claimId("A third claim waiting for its first link.");
+    const current = makeMap("root", {
+      claims: [...makeMap("root").claims, claim("A third claim waiting for its first link.")],
+      claimIds: [C0, C1, waiting],
+    });
+    const storage = fakeStorage([current]);
+    const staleId = claimId("A claim only the stale tab knows about.");
+    const stale = makeMap("root", {
+      claims: [claim("A claim only the stale tab knows about."), claim("Another claim about rewetting marshes.")],
+      claimIds: [staleId, C1],
+    });
+    const saved = saveMap(stale, { kind: "selection", claimId: staleId, selected: false }, storage);
+    expect(saved.problem).toBeNull();
+    const stored = storedMaps(storage);
+    expect(stored[0].claims.map((savedClaim) => savedClaim.id)).toEqual([C0, C1, waiting]);
+    expect(stored[0].claimIds).toEqual([C0, C1, waiting]);
+    // A known, unlinked claim can still be unticked by the later tab.
+    const afterKnownUntick = saveMap(stale, { kind: "selection", claimId: waiting, selected: false }, storage);
+    expect(afterKnownUntick.problem).toBeNull();
+    expect(storedMaps(storage)[0].claimIds).toEqual([C0, C1]);
+  });
+
+  it("a checkbox edit keeps another tab's tick in the same claim list (the same-list case)", () => {
+    // Tab A ticks claim 0 after tab B was opened; tab B then unticks claim 1
+    // from the same list. Each edit names only its own claim, so claim 0
+    // stays selected when storage also holds B's untick.
+    const current = makeMap("root", { claimIds: [C1], links: [] });
+    const storage = fakeStorage([current]);
+    const saved = saveMap(makeMap("root", { claimIds: [C1], links: [] }), { kind: "selection", claimId: C0, selected: true }, storage);
+    expect(saved.problem).toBeNull();
+    expect(storedMaps(storage)[0].claimIds).toEqual([C1, C0]);
+    const afterUntick = saveMap(makeMap("root", { claimIds: [C1], links: [] }), { kind: "selection", claimId: C1, selected: false }, storage);
+    expect(afterUntick.problem).toBeNull();
+    expect(storedMaps(storage)[0].claimIds).toEqual([C0]);
   });
 
   it("an edit to one root's map leaves another root's map untouched", () => {
