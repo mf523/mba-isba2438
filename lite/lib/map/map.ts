@@ -46,7 +46,19 @@ export type MapJudgedLink = {
   reason: string;
   /** See `MapKeywordLink.fromFile`. */
   fromFile?: true;
+  /** What the map file this link came with does not hold; the text itself is then empty. */
+  withheld?: Withheld;
 };
+
+/**
+ * What a map file leaves out of a judged link, because with it the file would
+ * hold the whole text of the paper. The quote is described by its place in the
+ * paper's text and its SHA-256 hash, so exactly that quote can be put back once
+ * the paper is in the collection. The model's reason is not part of the paper
+ * and cannot be put back; it is left out only when no quote is left to withhold.
+ */
+export type Withheld = { quote?: QuotePlace; reason?: true };
+export type QuotePlace = { start: number; length: number; hash: string };
 
 export type MapKeywordLink = {
   kind: "related";
@@ -56,7 +68,8 @@ export type MapKeywordLink = {
   title: string;
   passage: string;
   /**
-   * The link came with a map file (lib/map/map-file.ts). Its paper may not be
+   * The link came with a map file (lib/map/map-file.ts), where an empty passage
+   * means that the matching text was withheld. Its paper may not be
    * in this collection: the quote is then kept as the file holds it, and the
    * page says that it was not checked here. Once the paper is in the
    * collection, the quote is checked against its text like any other.
@@ -139,12 +152,27 @@ function judgedLink(claim: Claim, link: { paperId: string; title: string; relati
   };
 }
 
+/** The SHA-256 hash of a text. */
+export async function textHash(text: string): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
+  return Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/** The link with the quote its map file withheld, or null when that quote is not at its place in the text. */
+async function withQuoteRestored(link: MapJudgedLink, place: QuotePlace, text: string): Promise<MapJudgedLink | null> {
+  const quote = text.slice(place.start, place.start + place.length);
+  if (!quote.trim() || (await textHash(quote)) !== place.hash) return null;
+  const { withheld, ...rest } = link;
+  return { ...rest, quote, ...(withheld?.reason ? { withheld: { reason: true } } : {}) };
+}
+
 /**
  * Verifies a judged link against the stored extracted text of its source.
  * Returns the link when the quote is word for word in the text; otherwise it
  * is dropped and a diagnosable failure is recorded. The judgment itself is
  * never exposed through the failure. A link from a map file whose paper is not
- * in this collection is kept: there is no text here to check it against.
+ * in this collection is kept: there is no text here to check it against. A
+ * quote that the file withheld is put back from the text, once there is one.
  */
 async function verifyJudged(
   link: MapJudgedLink,
@@ -162,11 +190,10 @@ async function verifyJudged(
     failures.push({ key: link.key, claimId: link.claimId, paperId: link.paperId, reason: "source-missing" });
     return null;
   }
-  if (!text.includes(link.quote)) {
-    failures.push({ key: link.key, claimId: link.claimId, paperId: link.paperId, reason: "quote-not-found" });
-    return null;
-  }
-  return link;
+  const place = link.withheld?.quote;
+  const verified = place ? await withQuoteRestored(link, place, text) : text.includes(link.quote) ? link : null;
+  if (!verified) failures.push({ key: link.key, claimId: link.claimId, paperId: link.paperId, reason: "quote-not-found" });
+  return verified;
 }
 
 /**
@@ -234,7 +261,7 @@ export async function buildClaimEvidence(
     // judgment is not downgraded to a fresh keyword match, and it still has to
     // verify against the stored text this time.
     if (old && !entry.judged) {
-      links.push((await verifyJudged(old, failures, textOf)) ? old : entry.link);
+      links.push((await verifyJudged(old, failures, textOf)) ?? entry.link);
     } else {
       links.push(entry.link);
     }
@@ -359,21 +386,24 @@ export async function recheckMap(map: PaperMap, args: {
 /**
  * Verifies the links of a map against the stored text of their sources: a
  * judged link whose quote cannot be found is suppressed with its diagnosable
- * failure, and keyword links are kept untouched.
+ * failure, and keyword links are kept untouched. `restored` counts the quotes
+ * that a map file had withheld and that are back.
  */
 export async function verifyMapLinks(
   links: readonly MapLink[],
   failures: readonly MapFailure[],
   textOf: TextSource,
-): Promise<{ links: MapLink[]; failures: MapFailure[]; hidden: number }> {
+): Promise<{ links: MapLink[]; failures: MapFailure[]; hidden: number; restored: number }> {
   const found: MapFailure[] = [];
   const kept: MapLink[] = [];
   let hidden = 0;
+  let restored = 0;
   for (const link of links) {
     if (link.kind === "judged") {
       const verified = await verifyJudged(link, found, textOf);
       if (verified) kept.push(verified);
       else hidden++;
+      if (verified && verified !== link) restored++;
     } else {
       kept.push(link);
     }
@@ -388,6 +418,7 @@ export async function verifyMapLinks(
     links: kept,
     failures: merged.length > MAX_FAILURES ? merged.slice(merged.length - MAX_FAILURES) : merged,
     hidden,
+    restored,
   };
 }
 
@@ -400,11 +431,12 @@ export async function verifyMapLinks(
 export async function verifySavedMap(
   map: PaperMap,
   textOf: TextSource,
-): Promise<{ map: PaperMap; hidden: number }> {
+): Promise<{ map: PaperMap; hidden: number; restored: number }> {
   const result = await verifyMapLinks(map.links, map.failures, textOf);
   return {
     map: { ...map, links: result.links, failures: result.failures },
     hidden: result.hidden,
+    restored: result.restored,
   };
 }
 
@@ -468,7 +500,18 @@ export function isPaperMap(value: unknown): value is PaperMap {
   );
 }
 
-function isMapLink(value: unknown): value is MapLink {
+function isWithheld(value: unknown): value is Withheld {
+  if (!value || typeof value !== "object") return false;
+  const { quote, reason } = value as { quote?: Partial<QuotePlace> | null; reason?: unknown };
+  return (
+    (reason === undefined || reason === true) &&
+    (quote === undefined ||
+      (!!quote && Number.isSafeInteger(quote.start) && quote.start! >= 0 && Number.isSafeInteger(quote.length) && quote.length! > 0 &&
+        typeof quote.hash === "string" && /^[0-9a-f]{64}$/.test(quote.hash)))
+  );
+}
+
+export function isMapLink(value: unknown): value is MapLink {
   if (!value || typeof value !== "object") return false;
   const link = value as Record<string, unknown>;
   if (typeof link.key !== "string" || typeof link.claimId !== "string" || typeof link.paperId !== "string"
@@ -477,7 +520,8 @@ function isMapLink(value: unknown): value is MapLink {
     return (
       RELATIONS.includes(link.relation as string) &&
       typeof link.quote === "string" &&
-      typeof link.reason === "string"
+      typeof link.reason === "string" &&
+      (link.withheld === undefined || isWithheld(link.withheld))
     );
   }
   return link.kind === "related" && typeof link.passage === "string";

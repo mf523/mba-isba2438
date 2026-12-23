@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { claimId } from "../../lite/lib/collection/claims";
 import type { Claim } from "../../lite/lib/collection/records";
 import { isPaperMap, type MapJudgedLink, type MapLink, type MapKeywordLink, type PaperMap } from "../../lite/lib/map/map";
-import { claimsToCheck, saveMap, withEdits, withPendingEdit, type MapEdit } from "../../lite/lib/map/store";
+import { asSaved } from "../../lite/lib/map/content";
+import { claimsToCheck, editsFor, saveMap, withEdits, withPendingEdit, type MapEdit } from "../../lite/lib/map/store";
 import type { LiteState } from "../../lite/lib/local-state";
 
 /**
@@ -302,13 +303,53 @@ describe("Lite map store: what another tab did while a check ran", () => {
   });
 
   it("review choices and removals it made are kept", () => {
-    const storage = fakeStorage([base]);
+    // The other tab's own check has found the same new link already.
+    const storage = fakeStorage([{ ...base, links: result.links }]);
     saveMap(base, { kind: "review", key: KEY0, choice: "disagree" }, storage);
     saveMap(base, { kind: "remove", key: `${C1}|new` }, storage);
     const { map } = saveMap(result, { kind: "replace", base }, storage);
     expect(map.reviews[KEY0]).toBe("disagree");
     expect(map.links.map(({ key }) => key)).not.toContain(`${C1}|new`);
     expect(map.claimIds).toEqual([C0, C1]);
+  });
+
+  it("a choice about a claim or a link it removed is refused, and does not wait for the link to be found again", () => {
+    const storage = fakeStorage([base]);
+    saveMap(base, { kind: "remove-claim", claimId: C0 }, storage);
+    const before = storedMaps(storage);
+    for (const edit of [{ kind: "review", key: KEY0, choice: "agree" }, { kind: "remove", key: KEY0 }] as MapEdit[]) {
+      const saved = saveMap(base, edit, storage);
+      expect(saved).toMatchObject({ gone: true, problem: null, map: { claimIds: [C1] } });
+      expect(asSaved(base, saved.map)).toMatchObject({ claimIds: [C1], links: [{ key: KEY1 }], reviews: { [KEY1]: "agree" }, removed: [`${C1}|gone`] });
+      expect(storedMaps(storage)).toEqual(before);
+    }
+    // Ticked again but not looked for yet: the link is still not there.
+    saveMap(base, { kind: "selection", claimId: C0, selected: true }, storage);
+    expect(saveMap(base, { kind: "review", key: KEY0, choice: "agree" }, storage).gone).toBe(true);
+    // Found again, it has no choice on it, and takes one.
+    const [now] = storedMaps(storage) as PaperMap[];
+    const { map } = saveMap({ ...now, links: base.links }, { kind: "replace", base: now }, storage);
+    expect(map.links.map(({ key }) => key)).toContain(KEY0);
+    expect(map.reviews[KEY0]).toBeUndefined();
+    expect(saveMap(base, { kind: "review", key: KEY0, choice: "disagree" }, storage).map.reviews[KEY0]).toBe("disagree");
+    // A link that was removed on its own.
+    saveMap(base, { kind: "remove", key: KEY1 }, storage);
+    expect(saveMap(base, { kind: "review", key: KEY1, choice: "disagree" }, storage)).toMatchObject({ gone: true, map: { reviews: { [KEY1]: "agree" } } });
+    expect(saveMap(base, { kind: "remove", key: KEY1 }, storage).gone).toBeUndefined();
+  });
+
+  it("a choice the browser refused to save does not come back for a claim or a link it removed", () => {
+    const edits: MapEdit[] = [{ kind: "review", key: KEY0, choice: "agree" }, { kind: "remove", key: `${C0}|src2` }, { kind: "review", key: KEY1, choice: "disagree" }, { kind: "selection", claimId: C2, selected: true }];
+    // It was removed before the check began.
+    expect(editsFor({ ...base, claimIds: [C1] }, [C1, C2], edits)).toEqual(edits.slice(2));
+    expect(editsFor({ ...base, removed: [KEY1] }, [C0, C1, C2], edits)).toEqual([edits[0], edits[1], edits[3]]);
+    // It was removed while the check ran.
+    const plain = { ...base, reviews: {}, removed: [] };
+    const storage = fakeStorage([plain]);
+    saveMap(plain, { kind: "remove-claim", claimId: C0 }, storage);
+    const { map } = saveMap(withEdits({ ...result, reviews: {}, removed: [] }, edits), { kind: "replace", base: plain }, storage);
+    expect(map.reviews).toEqual({ [KEY1]: "disagree" });
+    expect(map.removed).toEqual([]);
   });
 
   it("another reading of the paper that it saved does not empty the selection", () => {

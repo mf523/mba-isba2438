@@ -11,7 +11,7 @@ import type { Claim } from "../collection/records";
 import { browserStorage, loadState, saveState, type StateStorage } from "../local-state";
 import { isClaimMap } from "./claim-map";
 import { splitKey, withoutClaim } from "./content";
-import { isPaperMap, mergeFailures, type MapFailure, type PaperMap, type Review } from "./map";
+import { isPaperMap, mergeFailures, type MapFailure, type MapLink, type PaperMap, type Review } from "./map";
 
 export type MapsRead = { maps: PaperMap[]; available: boolean };
 
@@ -49,7 +49,24 @@ export type MapEdit =
   | { kind: "remove-claim"; claimId: string }
   | { kind: "replace"; base?: PaperMap | null };
 
-export type MapSave = { map: PaperMap; problem: string | null };
+/** `gone`: the saved map does not have the link the edit is about, so nothing was changed. */
+export type MapSave = { map: PaperMap; problem: string | null; gone?: true };
+
+/** Said instead of saving a review or a removal, when another tab has taken the link off the map. */
+export const LINK_GONE =
+  "This link is not on your saved map any more: it, or its claim, was taken off in another tab. Your choice was not saved.";
+
+/**
+ * True for a review or a removal of a link that is not on the saved map: it, or
+ * its claim, was taken off in another tab that this tab has not followed. The
+ * choice must not wait there for a link that is found afresh later. Removing a
+ * link that is removed already is what the user asked for.
+ */
+export function isAboutGoneLink(saved: { links: readonly MapLink[]; removed: readonly string[] }, edit: { kind: string; key?: string }): boolean {
+  if (edit.kind !== "review" && edit.kind !== "remove") return false;
+  if (saved.links.some((link) => link.key === edit.key)) return false;
+  return edit.kind === "review" || !saved.removed.includes(edit.key!);
+}
 
 /**
  * Saves one edit of a map: the edit is applied to the maps currently in
@@ -78,6 +95,7 @@ export function saveMap(
   if (edit.kind === "replace" && edit.base && same?.id !== edit.base.id) {
     return { map: updated, problem: "This map was deleted or replaced while it was being checked, so the result was not saved." };
   }
+  if (same && isAboutGoneLink(same, edit)) return { map: same, problem: null, gone: true };
   const merged = same ? applyEdit(same, updated, edit) : updated;
   // The maps built from the user's own claim are kept as they are.
   const claimMaps = load.state.maps.filter(isClaimMap);
@@ -161,7 +179,8 @@ function withChangesSince(base: PaperMap, current: PaperMap, result: PaperMap): 
   const added = current.claimIds.filter(
     (id) => isOffered(base, id) && !base.claimIds.includes(id) && isOffered(result, id) && !claimIds.includes(id),
   );
-  const isGone = (key: string) => key in base.reviews && !(key in current.reviews);
+  const isTakenOut = (key: string) => takenOut.has(splitKey(key)?.claimId ?? "");
+  const isGone = (key: string) => isTakenOut(key) || (key in base.reviews && !(key in current.reviews));
   const sameFailure = (a: MapFailure) => (b: MapFailure) => a.key === b.key && a.reason === b.reason;
   return {
     ...result,
@@ -171,7 +190,7 @@ function withChangesSince(base: PaperMap, current: PaperMap, result: PaperMap): 
       ...current.links.filter((link) => added.includes(link.claimId)),
     ],
     reviews: Object.fromEntries(Object.entries(result.reviews).filter(([key]) => !isGone(key))),
-    removed: result.removed.filter((key) => !base.removed.includes(key) || current.removed.includes(key)),
+    removed: result.removed.filter((key) => !isTakenOut(key) && (!base.removed.includes(key) || current.removed.includes(key))),
     failures: result.failures.filter(
       (failure) =>
         !takenOut.has(failure.claimId) &&
@@ -212,6 +231,15 @@ export function withPendingEdit(edits: readonly MapEdit[], edit: MapEdit, inSave
   };
   const kept = edits.filter((other) => !overruled(other));
   return inSavedMap || edit.kind === "replace" ? kept : [...kept, edit];
+}
+
+/**
+ * The edits that still mean something for a check of `claimIds`: a choice the
+ * browser refused to save is dropped when another tab has taken its link or its
+ * claim off the saved map since.
+ */
+export function editsFor(saved: PaperMap, claimIds: readonly string[], edits: readonly MapEdit[]): MapEdit[] {
+  return edits.filter((edit) => !("key" in edit) || (claimIds.includes(splitKey(edit.key)?.claimId ?? "") && !saved.removed.includes(edit.key)));
 }
 
 /** A map with edits that could not be saved. Selections are left to `claimsToCheck`. */

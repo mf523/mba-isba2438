@@ -7,17 +7,19 @@
  * everywhere in Lite; there is no strength score or arXiv number, which Lite
  * does not have; and every line of a quote with line breaks is marked as part
  * of the quote. A keyword match quotes the same sentence of the paper as the
- * full edition. When the paper of a map from a file is not in the collection,
- * there is only the excerpt that the file holds.
+ * full edition, and none when no sentence has a word of the claim. When the
+ * paper of a map from a file is not in the collection, there is only the
+ * excerpt that the file holds. What the file withheld is named as such.
  */
 import { RELATED_LABEL } from "../model/discovery";
 import { isFromPaper, mapTitle, type SavedMap } from "./content";
 import { excerptOf, matchingSentence } from "./excerpt";
 import type { MapKeywordLink, MapLink, Review } from "./map";
+import { MATCH_WITHHELD, QUOTE_WITHHELD, REASON_WITHHELD } from "./withheld";
 
 /** The full edition's note on a link that was found by keyword only (src/lib/evidence.ts). */
 const NOT_JUDGED_NOTE = "Related paper only. Support or contradiction has not been established.";
-/** The longest part of a passage that is exported when no sentence of the paper can be. */
+/** The longest part of a passage that is exported when the paper is not here. */
 const MATCH_CHARACTERS = 500;
 
 const REVIEW_STATE: Record<Review, string> = { agree: "VERIFIED", disagree: "REJECTED" };
@@ -32,8 +34,15 @@ function quoted(text: string): string[] {
 }
 
 function matchText(link: MapKeywordLink, claim: string, paperText: string | undefined): string {
-  const source = paperText ?? (link.fromFile ? "" : link.passage);
-  return matchingSentence(claim, source) || excerptOf(link, claim, MATCH_CHARACTERS);
+  if (paperText !== undefined) return matchingSentence(claim, paperText);
+  return (link.fromFile ? "" : matchingSentence(claim, link.passage)) || excerptOf(link, claim, MATCH_CHARACTERS);
+}
+
+/** The quote of a link, or a line that says why there is none. */
+function quoteLines(link: MapLink, claim: string, paperText: string | undefined): string[] {
+  if (link.kind === "judged") return link.withheld?.quote ? [`  _${QUOTE_WITHHELD}_`] : quoted(link.quote);
+  if (link.fromFile && !link.passage && paperText === undefined) return [`  _${MATCH_WITHHELD}_`];
+  return quoted(matchText(link, claim, paperText));
 }
 
 function linkLines(link: MapLink, claim: string, review: Review | undefined, paperText: string | undefined): string[] {
@@ -41,8 +50,8 @@ function linkLines(link: MapLink, claim: string, review: Review | undefined, pap
   const state = review ? REVIEW_STATE[review] : "UNREVIEWED";
   return [
     `- **${relation}** — [${state}] ${oneLine(link.title) || "Untitled"}`,
-    ...quoted(link.kind === "judged" ? link.quote : matchText(link, claim, paperText)),
-    `  ${link.kind === "judged" ? oneLine(link.reason) : NOT_JUDGED_NOTE}`,
+    ...quoteLines(link, claim, paperText),
+    `  ${link.kind !== "judged" ? NOT_JUDGED_NOTE : link.withheld?.reason ? `_${REASON_WITHHELD}_` : oneLine(link.reason)}`,
   ];
 }
 

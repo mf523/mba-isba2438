@@ -6,9 +6,10 @@
  * and reasons, the review choices, the removals, and for every paper its title
  * and the hash of its PDF's contents. What it never holds: a paper's text. A
  * keyword match, which has no quote, carries a short excerpt instead of the
- * passage kept in the browser. All that a file quotes from one paper is at most
- * half of its text (`textAllowance`): a quote is written word for word or not
- * at all, and the caller tells the user how many links were left out.
+ * passage kept in the browser. Every link is in the file. When its texts would
+ * add up to the whole text of a paper, as with a one-paragraph abstract that is
+ * quoted in full, a quote is withheld: the link says so, and carries the place
+ * and the hash of the quote, which put it back where the paper is present.
  *
  * The file is versioned. An older version is brought up to date one step at a
  * time (`MAP_FILE_MIGRATIONS`); a newer one, or a file that is not a sound map,
@@ -20,13 +21,17 @@ import { isContentFingerprint, type Claim } from "../collection/records";
 import { CLAIM_MAP_SCHEMA_VERSION, claimOf, isClaimMap } from "./claim-map";
 import { isFromPaper, mapTitle, MAX_TITLE_CHARACTERS, neededPapers, splitKey, type SavedMap } from "./content";
 import { excerptOf } from "./excerpt";
+import { addHeldTexts, comparable, heldTexts, holdsWhole } from "./whole-text";
 import {
+  isMapLink,
   isPaperMap,
   MAP_SCHEMA_VERSION,
   MAX_FAILURES,
   NEW_MAP_ID,
   reviewKey,
+  textHash,
   type MapFailure,
+  type MapJudgedLink,
   type MapLink,
   type MapSource,
 } from "./map";
@@ -54,79 +59,87 @@ export type FilePaper = {
   id: string;
   title: string;
   fingerprint?: string | null;
-  /** Its extracted text. It is never written; it limits how much of it the quotes may add up to. */
+  /** Its extracted text. It is never written; it shows whether the file would hold all of it. */
   text?: string;
 };
 
-/** `leftOut`: judged links that are not in the file, because it would hold too much of their paper with their quotes. */
-export type EncodedMapFile = { contents: string; leftOut: number };
+/** `withheld`: how many links are in the file without their quote, reason or excerpt, because with it the file would hold a paper's whole text. */
+export type EncodedMapFile = { contents: string; withheld: number };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-const withoutSpaces = (text: string) => text.replace(/\s+/g, "");
+type FileLink = Pick<MapLink, "kind" | "claimId" | "paperId" | "title"> &
+  ({ passage: string } | Pick<MapJudgedLink, "relation" | "quote" | "reason" | "withheld">);
 
 /**
- * How much of one paper's text a file may still hold. Everything a file quotes
- * from the paper counts together, each part of the text once, so that several
- * quotes cannot add up to a short paper either.
+ * The links as a file holds them. Every link is there. `texts` are the texts of
+ * the papers that evidence comes from, and `given` is what the file says anyway: names, titles and claims.
+ *
+ * Only when all of it would add up to the whole text of a paper is something
+ * withheld, and then no more than it takes: what fits is put in one by one, the
+ * models' reasons first, then the quotes, the short ones first, and last the
+ * excerpts of keyword matches. A quote is put in word for word or not at all.
  */
-function textAllowance(text: string) {
-  const whole = withoutSpaces(text);
-  const taken = new Uint8Array(text.length);
-  let left = Math.floor(text.trim().length / 2);
-  return {
-    left: () => left,
-    /** Counts a part that is to be written. False, and nothing is counted, when it is too much. */
-    take(part: string): boolean {
-      const start = text.indexOf(part);
-      // Not a part of the paper; it may still have all of it inside.
-      if (start < 0) return !withoutSpaces(part).includes(whole);
-      const end = start + part.length;
-      const fresh = part.length - taken.subarray(start, end).reduce((sum, one) => sum + one, 0);
-      if (fresh > left) return false;
-      taken.fill(1, start, end);
-      left -= fresh;
-      return true;
-    },
+async function linksForFile(
+  links: readonly MapLink[],
+  claimText: ReadonlyMap<string, string>,
+  texts: ReadonlyMap<string, string>,
+  given: readonly string[],
+): Promise<{ links: FileLink[]; withheld: number }> {
+  const written = links.map((link): FileLink => {
+    const { kind, claimId, paperId, title } = link;
+    return {
+      kind, claimId, paperId, title,
+      ...(link.kind === "judged"
+        ? { relation: link.relation, quote: link.quote, reason: link.reason, ...(link.withheld ? { withheld: link.withheld } : {}) }
+        : { passage: excerptOf(link, claimText.get(claimId) ?? "", MAX_EXCERPT_CHARACTERS) }),
+    };
+  });
+  const everything = heldTexts([...given, ...written.flatMap((link) => ("passage" in link ? [link.passage] : [link.reason, link.quote]))]);
+  const nothing = heldTexts([]);
+  const names = heldTexts(given);
+  const atRisk = [...texts.values()].map(comparable).filter((whole) => holdsWhole(whole, [everything]))
+    // The names, titles and claims of a map are always in its file. When they already say all that a
+    // tiny paper says, withholding cannot change that, so only the evidence is counted.
+    .map((whole) => ({ whole, given: holdsWhole(whole, [names]) ? nothing : names }));
+  if (!atRisk.length) return { links: written, withheld: 0 };
+
+  const kept = heldTexts([]);
+  const fits = (text: string): boolean => {
+    const more = heldTexts([text]);
+    if (atRisk.some((paper) => holdsWhole(paper.whole, [paper.given, kept, more]))) return false;
+    addHeldTexts(kept, more);
+    return true;
   };
-}
+  const judged = written.flatMap((link) => ("passage" in link ? [] : [link]));
+  // A quote that is not in a text here cannot be put back later, so it is never withheld.
+  const placeOf = (link: { paperId: string; quote: string }) => (link.quote ? (texts.get(link.paperId)?.indexOf(link.quote) ?? -1) : -1);
+  for (const link of judged) if (placeOf(link) < 0) addHeldTexts(kept, heldTexts([link.quote]));
 
-/** An excerpt shorter than this says nothing, so none is written. */
-const MIN_EXCERPT_CHARACTERS = 20;
-
-/** The links as a file holds them, in the map's order, and how many judged links it cannot hold. */
-function linksForFile(links: readonly MapLink[], claimText: ReadonlyMap<string, string>, papers: readonly FilePaper[]) {
-  const allowances = new Map(papers.flatMap((paper) => (paper.text?.trim() ? [[paper.id, textAllowance(paper.text)] as const] : [])));
-  const written = new Map<MapLink, object>();
-  const base = ({ kind, claimId, paperId, title }: MapLink) => ({ kind, claimId, paperId, title });
-  let leftOut = 0;
-  // The quotes come first: an excerpt can be shortened, a quote cannot.
-  for (const link of links) {
-    if (link.kind !== "judged") continue;
-    const allowance = allowances.get(link.paperId);
-    if (allowance && !(allowance.take(link.reason) && allowance.take(link.quote))) leftOut++;
-    else written.set(link, { ...base(link), relation: link.relation, quote: link.quote, reason: link.reason });
+  const cut = new Set<FileLink>();
+  for (const link of judged) {
+    if (fits(link.reason)) continue;
+    Object.assign(link, { reason: "", withheld: { ...link.withheld, reason: true } });
+    cut.add(link);
   }
-  for (const link of links) {
-    if (link.kind === "judged") continue;
-    const allowance = allowances.get(link.paperId);
-    const excerpt = (limit: number) => excerptOf(link, claimText.get(link.claimId) ?? "", limit);
-    const fits = (part: string) => !allowance || allowance.take(part.replace(/^…|…$/g, ""));
-    let passage = excerpt(MAX_EXCERPT_CHARACTERS);
-    if (!fits(passage)) {
-      const limit = Math.min(MAX_EXCERPT_CHARACTERS, allowance!.left());
-      passage = limit < MIN_EXCERPT_CHARACTERS ? "" : excerpt(limit);
-      if (passage && !fits(passage)) passage = "";
-    }
-    written.set(link, { ...base(link), passage });
+  for (const link of judged.filter((candidate) => placeOf(candidate) >= 0).sort((a, b) => a.quote.length - b.quote.length)) {
+    if (fits(link.quote)) continue;
+    const quote = { start: placeOf(link), length: link.quote.length, hash: await textHash(link.quote) };
+    Object.assign(link, { quote: "", withheld: { ...link.withheld, quote } });
+    cut.add(link);
   }
-  return { links: links.flatMap((link) => written.get(link) ?? []), leftOut };
+  for (const link of written) {
+    if (!("passage" in link) || fits(link.passage)) continue;
+    link.passage = "";
+    cut.add(link);
+  }
+  return { links: written, withheld: cut.size };
 }
 
 /** The contents of a map file. The caller checks the map's quotes first (`verifyMapLinks`), and gives the papers with their texts. */
-export function encodeMapFile(map: SavedMap, papers: readonly FilePaper[], now: Date = new Date()): EncodedMapFile {
+export async function encodeMapFile(map: SavedMap, papers: readonly FilePaper[], now: Date = new Date()): Promise<EncodedMapFile> {
   const claims: Claim[] = isFromPaper(map) ? map.claims.map(({ id, text }) => ({ id, text })) : [{ id: map.claimId, text: map.claimText }];
   const claimText = new Map(claims.map((claim) => [claim.id, claim.text]));
   // A reference to a claim that this map does not hold (left by a tab with an
@@ -136,11 +149,6 @@ export function encodeMapFile(map: SavedMap, papers: readonly FilePaper[], now: 
     return !!ids && claimText.has(ids.claimId);
   };
   const claimIds = isFromPaper(map) ? map.claimIds.filter((id) => claimText.has(id)) : [map.claimId];
-  const { links, leftOut } = linksForFile(
-    map.links.filter((link) => claimIds.includes(link.claimId) && !map.removed.includes(link.key)),
-    claimText,
-    papers,
-  );
   const reviews = Object.fromEntries(Object.entries(map.reviews).filter(([key]) => known(key)));
   const removed = map.removed.filter(known);
   const failures = map.failures.filter((failure) => claimText.has(failure.claimId))
@@ -164,6 +172,17 @@ export function encodeMapFile(map: SavedMap, papers: readonly FilePaper[], now: 
     };
   });
 
+  const { links, withheld } = await linksForFile(
+    map.links.filter((link) => claimIds.includes(link.claimId) && !map.removed.includes(link.key)),
+    claimText,
+    // Not the paper the map starts from: evidence never quotes it, and its title and claims belong in the file.
+    new Map(sources.filter(({ id }) => !isFromPaper(map) || id !== map.rootPaperId).flatMap(({ id }) => {
+      const text = papers.find((paper) => paper.id === id)?.text;
+      return text ? [[id, text] as const] : [];
+    })),
+    [map.title ?? "", ...claimText.values(), ...sources.map((source) => source.title)],
+  );
+
   const contents = JSON.stringify(
     {
       format: MAP_FILE_FORMAT,
@@ -186,7 +205,7 @@ export function encodeMapFile(map: SavedMap, papers: readonly FilePaper[], now: 
     null,
     2,
   );
-  return { contents, leftOut };
+  return { contents, withheld };
 }
 
 const damaged = (what: string): DecodedMapFile => ({
@@ -312,11 +331,20 @@ function readMap(file: RawFile): SavedMap | string {
       fromFile: true,
     };
     if (links.some(({ key }) => key === base.key)) return "a link is listed twice";
-    if (link.kind === "judged" && (typeof link.quote !== "string" || !link.quote.trim())) return "a judged link has no quote";
-    // The kind, the relation and the texts are checked with the whole map below.
-    links.push((link.kind === "judged"
-      ? { kind: "judged", ...base, relation: link.relation, quote: link.quote, reason: link.reason }
-      : { kind: link.kind, ...base, passage: link.passage }) as MapLink);
+    if (link.kind !== "judged") {
+      // The kind and the texts are checked with the whole map below.
+      links.push({ kind: link.kind, ...base, passage: link.passage } as MapLink);
+      continue;
+    }
+    const judged = { kind: "judged", ...base, relation: link.relation, quote: link.quote, reason: link.reason, withheld: link.withheld };
+    if (!isMapLink(judged) || judged.kind !== "judged") return "a link, a quote or a review choice is not valid";
+    const { withheld, ...rest } = judged;
+    if (withheld?.quote ? rest.quote : !rest.quote.trim()) return "a judged link has no quote";
+    const place = withheld?.quote && { start: withheld.quote.start, length: withheld.quote.length, hash: withheld.quote.hash };
+    links.push({
+      ...rest,
+      ...(withheld ? { withheld: { ...(place ? { quote: place } : {}), ...(withheld.reason ? { reason: true } : {}) } } : {}),
+    });
   }
   if (!isRecord(map.reviews) || !Object.keys(map.reviews).every(isKnownKey)) return "the review choices are not valid";
   if (!Array.isArray(map.removed) || !map.removed.every(isKnownKey)) return "the removed links are not valid";

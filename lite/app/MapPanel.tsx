@@ -7,11 +7,12 @@ import { readPaperIds, readSearchPapers } from "../lib/collection/search-papers"
 import type { Claim } from "../lib/collection/records";
 import type { LocalJudge } from "../lib/model/client";
 import { RELATED_LABEL, type SearchPaper } from "../lib/model/discovery";
-import { isFromPaper, mapTitle, missingPapers, withoutClaim, withoutPaper } from "../lib/map/content";
+import { asSaved, isFromPaper, mapTitle, missingPapers, withoutClaim, withoutPaper } from "../lib/map/content";
 import { findPapersOfMaps, removePaperFromMaps } from "../lib/map/manage";
 import { PRESELECTED_CLAIMS, recheckMap, verifySavedMap, type MapLink, type PaperMap, type Review } from "../lib/map/map";
-import { claimsToCheck, NEW_MAP_ID, readMaps, saveMap, withEdits, withPendingEdit, type MapEdit } from "../lib/map/store";
-import MissingPapers, { NotCheckedNote } from "./MissingPapers";
+import { claimsToCheck, editsFor, LINK_GONE, NEW_MAP_ID, readMaps, saveMap, withEdits, withPendingEdit, type MapEdit, type MapSave } from "../lib/map/store";
+import LinkEvidence from "./LinkEvidence";
+import MissingPapers from "./MissingPapers";
 import { useSavedMaps } from "./useSavedMaps";
 
 /**
@@ -95,6 +96,9 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
   // untick that waits for the next check, a tick made before there was a saved map. Anything else this
   // tab shows may be out of date, so a check takes only these from it.
   const pendingEdits = useRef<MapEdit[]>([]);
+  // True while the map on the screen is a check's result that the browser refused to save: it can have
+  // links that the saved map never had.
+  const unsaved = useRef(false);
   const panel = useRef<HTMLDivElement>(null);
   const saved = useSavedMaps();
 
@@ -187,6 +191,7 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
     setRootId(nextId);
     rootRef.current = nextId;
     pendingEdits.current = [];
+    unsaved.current = false;
     if (!nextId) {
       setProblem("");
       showMap(null);
@@ -226,15 +231,15 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
         const textOf = (paperId: string) => Promise.resolve(found.find((candidate) => candidate.id === paperId)?.text ?? null);
         const verified = await verifySavedMap(stored, textOf);
         if (opSeq.current !== seq) return;
-        if (verified.hidden > 0) {
+        setStatus("");
+        if (verified.hidden > 0 || verified.restored > 0) {
           setHiddenCount(verified.hidden);
-          const kept = saveEdit({ kind: "replace", base: stored }, verified.map);
+          const kept = saveEdit({ kind: "replace", base: stored }, verified.map).map;
           showMap(kept);
           setSelected(new Set(kept.claimIds));
         } else {
           showMap(verified.map);
           setProblem("");
-          setStatus("");
         }
       } catch {
         if (opSeq.current === seq) {
@@ -285,16 +290,35 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
   }
 
   /** Saves one edit and returns the map as it now is in storage. */
-  function saveEdit(edit: MapEdit, updated: PaperMap): PaperMap {
+  function saveEdit(edit: MapEdit, updated: PaperMap): MapSave {
     // The edit is applied to the current saved map, not to this tab's
     // snapshot: a tab whose view is stale cannot overwrite another tab's
     // review or bring a link the other tab removed back.
     const stored = saveMap(updated, edit);
     setProblem(stored.problem ?? "");
+    if (stored.gone && !unsaved.current) return stored;
+    if (edit.kind === "replace") unsaved.current = !!stored.problem;
+    // A map that was not in storage at all is saved as it is on the screen.
+    else if (!stored.problem && stored.map === updated) unsaved.current = false;
     const inSavedMap =
-      !stored.problem && (edit.kind !== "selection" || stored.map.claimIds.includes(edit.claimId) === edit.selected);
+      !stored.problem && !stored.gone && (edit.kind !== "selection" || stored.map.claimIds.includes(edit.claimId) === edit.selected);
     pendingEdits.current = withPendingEdit(pendingEdits.current, edit, inSavedMap);
-    return stored.map;
+    if (!stored.gone) return stored;
+    setProblem("This map could not be saved, so your choice is kept only on this page. Use Find evidence to save the map again.");
+    return { map: updated, problem: null };
+  }
+
+  /** Saves a review or a removal. False when another tab has taken the link off the map: the page then stops showing it. */
+  function saveLinkEdit(edit: MapEdit, updated: PaperMap): boolean {
+    const stored = saveEdit(edit, updated);
+    if (!stored.gone) {
+      showMap(updated);
+      return true;
+    }
+    showMap(asSaved(updated, stored.map));
+    setSelected((current) => new Set([...current].filter((id) => !updated.claimIds.includes(id) || stored.map.claimIds.includes(id))));
+    setStatus(LINK_GONE);
+    return false;
   }
 
   async function buildOrRecheck() {
@@ -334,7 +358,10 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
       const editsBefore = pendingEdits.current;
       const savedNow = selectSavedMap(root.id);
       const ownClaims = claims.length ? claims : undefined;
-      const base: PaperMap = (savedNow && withEdits(savedNow, editsBefore)) ?? mapRef.current ?? {
+      const claimIds = savedNow
+        ? claimsToCheck(savedNow, { claims: ownClaims ?? savedNow.claims, selected, edits: editsBefore })
+        : [...selected];
+      const base: PaperMap = (savedNow && withEdits(savedNow, editsFor(savedNow, claimIds, editsBefore))) ?? mapRef.current ?? {
         schemaVersion: 1,
         id: NEW_MAP_ID(),
         rootPaperId: root.id,
@@ -351,7 +378,7 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
       const target: PaperMap = {
         ...base,
         claims: offered,
-        claimIds: savedNow ? claimsToCheck(savedNow, { claims: offered, selected, edits: editsBefore }) : [...selected],
+        claimIds,
       };
 
       const before = new Set(target.failures.map((failure) => `${failure.key}:${failure.reason}`));
@@ -387,7 +414,7 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
       // takes the result when the user is still looking at that root. What the
       // panel shows is the map as it is now in storage: its links carry the
       // removals, and its review choices come from the freshest tab.
-      const stored = saveEdit({ kind: "replace", base: savedNow }, result);
+      const stored = saveEdit({ kind: "replace", base: savedNow }, result).map;
       if (!rootInView) {
         setStatus("");
         return;
@@ -422,8 +449,7 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
   function setReview(link: MapLink, choice: Review) {
     if (!map) return;
     const updated: PaperMap = { ...map, reviews: { ...map.reviews, [link.key]: choice } };
-    showMap(updated);
-    saveEdit({ kind: "review", key: link.key, choice }, updated);
+    if (!saveLinkEdit({ kind: "review", key: link.key, choice }, updated)) return;
     setStatus(choice === "agree" ? "You agree with this link." : "You disagree with this link.");
   }
 
@@ -434,8 +460,7 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
       links: map.links.filter((candidate) => candidate.key !== link.key),
       removed: map.removed.includes(link.key) ? map.removed : [...map.removed, link.key],
     };
-    showMap(updated);
-    saveEdit({ kind: "remove", key: link.key }, updated);
+    if (!saveLinkEdit({ kind: "remove", key: link.key }, updated)) return;
     setStatus("Link removed. Find evidence will not add it back.");
   }
 
@@ -638,15 +663,7 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
                             </span>{" "}
                             <strong>{link.title}</strong>
                           </p>
-                          {link.kind === "judged" ? (
-                            <>
-                              <blockquote data-testid="link-quote">{link.quote}</blockquote>
-                              <p className="muted small">Model reason: {link.reason}</p>
-                            </>
-                          ) : (
-                            <p className="muted small">{link.passage}</p>
-                          )}
-                          {missing.some((paper) => paper.id === link.paperId) ? <NotCheckedNote /> : null}
+                          <LinkEvidence link={link} paperMissing={missing.some((paper) => paper.id === link.paperId)} />
                           <p className="review-state" data-testid="review-state">
                             {choice === "agree" ? "You agree with this link." : choice === "disagree" ? "You disagree with this link." : ""}
                           </p>

@@ -15,6 +15,7 @@ import { announce } from "../changes";
 import { browserStorage, loadState, saveState, type StateStorage } from "../local-state";
 import { isClaimMap, type ClaimMap } from "./claim-map";
 import { isPaperMap, mergeFailures, type Review } from "./map";
+import { isAboutGoneLink } from "./store";
 
 export type ClaimMapsRead = { maps: ClaimMap[]; available: boolean };
 
@@ -44,7 +45,8 @@ export type ClaimMapEdit =
   | { kind: "remove"; key: string }
   | { kind: "replace" };
 
-export type ClaimMapSave = { map: ClaimMap; problem: string | null };
+/** `gone`: the saved map does not have the link the edit is about, so nothing was changed. */
+export type ClaimMapSave = { map: ClaimMap; problem: string | null; gone?: true };
 
 /**
  * Saves one edit of a claim map: the edit is applied to the claim maps
@@ -70,6 +72,7 @@ export function saveClaimMap(
   }
   const current = load.state.maps.filter(isClaimMap);
   const same = current.find((candidate) => candidate.claimId === updated.claimId);
+  if (same && isAboutGoneLink(same, edit)) return { map: same, problem: null, gone: true };
   const merged = same ? applyEdit(same, updated, edit) : updated;
   // The maps built from a paper are kept as they are.
   const paperMaps = load.state.maps.filter(isPaperMap);

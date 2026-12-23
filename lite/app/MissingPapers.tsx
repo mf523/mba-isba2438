@@ -37,12 +37,3 @@ export default function MissingPapers({
     </div>
   );
 }
-
-/** Marks a quote that could not be checked, because its paper is not here. */
-export function NotCheckedNote() {
-  return (
-    <p className="muted small" data-testid="link-not-checked">
-      From a map file. This paper is not in your collection, so the quote is not checked here.
-    </p>
-  );
-}

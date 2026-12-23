@@ -98,6 +98,18 @@ export function withoutClaim(map: PaperMap, claimId: string): PaperMap {
   };
 }
 
+/** A map as a page shows it, without the claims, links and choices that the saved map does not have any more. */
+export function asSaved<T extends SavedMap>(shown: T, saved: SavedMap): T {
+  const keys = new Set(saved.links.map((link) => link.key));
+  return {
+    ...shown,
+    ...(isFromPaper(shown) && isFromPaper(saved) ? { claimIds: shown.claimIds.filter((id) => saved.claimIds.includes(id)) } : {}),
+    links: shown.links.filter((link) => keys.has(link.key)),
+    reviews: saved.reviews,
+    removed: saved.removed,
+  };
+}
+
 /** The map with other paper ids: a paper of a map file has another id in this collection. */
 export function withPaperIds<T extends SavedMap>(map: T, idFor: (paperId: string) => string): T {
   const keyFor = (key: string) => {

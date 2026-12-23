@@ -22,6 +22,7 @@ import type { Claim } from "../collection/records";
 import type { SearchPaper } from "../model/discovery";
 import {
   hasValidExtras,
+  isMapLink,
   NEW_MAP_ID,
   recheckClaims,
   verifyMapLinks,
@@ -163,11 +164,12 @@ export function mergeClaimEdits(result: ClaimMap, current: ClaimMap): ClaimMap {
 export async function verifyClaimMap(
   map: ClaimMap,
   textOf: TextSource,
-): Promise<{ map: ClaimMap; hidden: number }> {
+): Promise<{ map: ClaimMap; hidden: number; restored: number }> {
   const result = await verifyMapLinks(map.links, map.failures, textOf);
   return {
     map: { ...map, links: result.links, failures: result.failures },
     hidden: result.hidden,
+    restored: result.restored,
   };
 }
 
@@ -200,19 +202,4 @@ export function isClaimMap(value: unknown): value is ClaimMap {
         ["quote-not-found", "source-missing"].includes((failure as MapFailure).reason),
     )
   );
-}
-
-function isMapLink(value: unknown): value is MapLink {
-  if (!value || typeof value !== "object") return false;
-  const link = value as Record<string, unknown>;
-  if (typeof link.key !== "string" || typeof link.claimId !== "string" || typeof link.paperId !== "string"
-    || typeof link.title !== "string") return false;
-  if (link.kind === "judged") {
-    return (
-      ["Supports", "Contradicts", "Extends", "Background"].includes(link.relation as string) &&
-      typeof link.quote === "string" &&
-      typeof link.reason === "string"
-    );
-  }
-  return link.kind === "related" && typeof link.passage === "string";
 }

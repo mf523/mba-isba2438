@@ -253,8 +253,9 @@ describe("the claim map store", () => {
 
   it("applies a review to the claim map in storage, not to a stale snapshot", () => {
     const storage = fakeStorage();
-    const claim = emptyClaimMap(claimOf(CLAIM), NOW.toISOString());
-    const key = reviewKey(claim.claimId, "src");
+    const empty = emptyClaimMap(claimOf(CLAIM), NOW.toISOString());
+    const key = reviewKey(empty.claimId, "src");
+    const claim: ClaimMap = { ...empty, links: [{ kind: "related", key, claimId: empty.claimId, paperId: "src", title: "A source", passage: "A passage." }] };
     saveClaimMap({ ...claim, reviews: { [key]: "disagree" } }, { kind: "replace" }, storage);
     // Another tab agrees; the choice in storage wins.
     const stale: ClaimMap = { ...claim, reviews: { [key]: "agree" } };
@@ -262,6 +263,21 @@ describe("the claim map store", () => {
     expect(saved.problem).toBeNull();
     expect(saved.map.reviews[key]).toBe("agree");
     expect(readClaimMaps(storage).maps[0].reviews[key]).toBe("agree");
+  });
+
+  it("refuses a review or a removal of a link that another tab took off the map", () => {
+    const storage = fakeStorage();
+    const empty = emptyClaimMap(claimOf(CLAIM), NOW.toISOString());
+    const key = reviewKey(empty.claimId, "src");
+    const stale: ClaimMap = { ...empty, links: [{ kind: "related", key, claimId: empty.claimId, paperId: "src", title: "A source", passage: "A passage." }] };
+    saveClaimMap(stale, { kind: "replace" }, storage);
+    saveClaimMap(stale, { kind: "remove", key }, storage);
+    const before = storedMaps(storage);
+    expect(saveClaimMap(stale, { kind: "review", key, choice: "agree" }, storage)).toMatchObject({ gone: true, problem: null });
+    expect(saveClaimMap(stale, { kind: "remove", key: reviewKey(empty.claimId, "never") }, storage).gone).toBe(true);
+    expect(storedMaps(storage)).toEqual(before);
+    // Removing it once more is what is saved already.
+    expect(saveClaimMap(stale, { kind: "remove", key }, storage)).toMatchObject({ problem: null, map: { links: [], removed: [key] } });
   });
 
   it("takes a removed link out of the saved claim map and does not bring it back", () => {

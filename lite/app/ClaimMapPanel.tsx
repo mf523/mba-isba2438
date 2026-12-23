@@ -15,10 +15,12 @@ import {
 import type { LocalJudge } from "../lib/model/client";
 import { RELATED_LABEL } from "../lib/model/discovery";
 import { buildClaimMap, claimOf, mergeClaimEdits, verifyClaimMap, type ClaimMap } from "../lib/map/claim-map";
-import { readClaimMaps, saveClaimMap } from "../lib/map/claim-store";
-import { isFromPaper, missingPapers, withoutPaper } from "../lib/map/content";
+import { readClaimMaps, saveClaimMap, type ClaimMapEdit } from "../lib/map/claim-store";
+import { asSaved, isFromPaper, missingPapers, withoutPaper } from "../lib/map/content";
 import type { MapLink, Review } from "../lib/map/map";
-import MissingPapers, { NotCheckedNote } from "./MissingPapers";
+import { LINK_GONE } from "../lib/map/store";
+import LinkEvidence from "./LinkEvidence";
+import MissingPapers from "./MissingPapers";
 
 /**
  * Build a map from a claim of the user's own (Linear LRR-6, lite PRD L-5).
@@ -81,6 +83,9 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
   // while the claim in the field changes, so the claim it was built for comes
   // back when the user writes it again.
   const mapRef = useRef<ClaimMap | null>(null);
+  // True while the map on the screen is a check's result that the browser
+  // refused to save: it can have links that the saved map never had.
+  const unsaved = useRef(false);
   // The claim whose saved map is being verified. The verification is dropped
   // when the claim changes, and it is started again when that claim is
   // written once more, so its map comes back with it.
@@ -145,13 +150,14 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
       const verified = await verifyClaimMap(found, (paperId) => Promise.resolve(textById.get(paperId) ?? null));
       if (opSeq.current !== seq) return;
       let shown = verified.map;
-      if (verified.hidden > 0) {
-        // The hidden link must not come back: the verified map is saved, and
-        // what the page shows is the verified map even when the save fails.
+      if (verified.hidden > 0 || verified.restored > 0) {
+        // The hidden link must not come back, and a quote that a map file had
+        // withheld is kept once it is back: the verified map is saved, and what the page shows is the verified map even when the save fails.
         const saved = saveClaimMap(verified.map, { kind: "replace" });
         if (saved.problem) setProblem(saved.problem);
         shown = saved.map;
       }
+      unsaved.current = false;
       showMap(shown);
       setHiddenCount(verified.hidden);
     } catch {
@@ -415,6 +421,7 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
       // made. When the map could not be written, storage holds an older one,
       // so the map on the screen is the one that is kept.
       const shown = saved.problem ? reconciled : saved.map;
+      unsaved.current = !!saved.problem;
       showMap(shown);
       // The judgments that were suppressed in this round are reported, so the
       // failure is diagnosable instead of silently missing.
@@ -431,14 +438,31 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
     }
   }
 
+  /**
+   * Saves a review or a removal and shows the map with it. What the page shows
+   * is the map it verified: a link whose quote was hidden never comes back, not
+   * even when the save failed. False when another tab has taken the link off
+   * the map: nothing is saved, and the page stops showing the link.
+   */
+  function saveLinkEdit(edit: ClaimMapEdit, updated: ClaimMap): boolean {
+    const saved = saveClaimMap(updated, edit);
+    if (saved.gone && !unsaved.current) {
+      showMap(asSaved(updated, saved.map));
+      setStatus(LINK_GONE);
+      return false;
+    }
+    if (saved.gone) setProblem("This map could not be saved, so your choice is kept only on this page. Use Find evidence to save the map again.");
+    else if (saved.problem) setProblem(saved.problem);
+    // A map that was not in storage at all is saved as it is on the screen.
+    else if (saved.map === updated) unsaved.current = false;
+    showMap(updated);
+    return true;
+  }
+
   function setReview(link: MapLink, choice: Review) {
     if (!map) return;
     const updated: ClaimMap = { ...map, reviews: { ...map.reviews, [link.key]: choice } };
-    const saved = saveClaimMap(updated, { kind: "review", key: link.key, choice });
-    if (saved.problem) setProblem(saved.problem);
-    // What the page shows is the map it verified: a link whose quote was
-    // hidden never comes back, not even when the save failed.
-    showMap(updated);
+    if (!saveLinkEdit({ kind: "review", key: link.key, choice }, updated)) return;
     setStatus(choice === "agree" ? "You agree with this link." : "You disagree with this link.");
   }
 
@@ -449,10 +473,7 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
       links: map.links.filter((candidate) => candidate.key !== link.key),
       removed: map.removed.includes(link.key) ? map.removed : [...map.removed, link.key],
     };
-    const saved = saveClaimMap(updated, { kind: "remove", key: link.key });
-    if (saved.problem) setProblem(saved.problem);
-    // What the page shows is the map it verified, with the link taken out.
-    showMap(updated);
+    if (!saveLinkEdit({ kind: "remove", key: link.key }, updated)) return;
     setStatus("Link removed. Find evidence will not add it back.");
   }
 
@@ -575,15 +596,7 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
                       </span>{" "}
                       <strong>{link.title}</strong>
                     </p>
-                    {link.kind === "judged" ? (
-                      <>
-                        <blockquote data-testid="link-quote">{link.quote}</blockquote>
-                        <p className="muted small">Model reason: {link.reason}</p>
-                      </>
-                    ) : (
-                      <p className="muted small">{link.passage}</p>
-                    )}
-                    {missing.some((paper) => paper.id === link.paperId) ? <NotCheckedNote /> : null}
+                    <LinkEvidence link={link} paperMissing={missing.some((paper) => paper.id === link.paperId)} />
                     <p className="review-state" data-testid="review-state">
                       {choice === "agree" ? "You agree with this link." : choice === "disagree" ? "You disagree with this link." : ""}
                     </p>

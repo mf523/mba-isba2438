@@ -60,12 +60,13 @@ export default function MapsPanel() {
    * Writes a map to a file. The map is read from storage now, and its quotes
    * are checked as they are when a map is opened: a quote that is not in its
    * paper's text does not leave the browser either. Links that are not in the
-   * file are counted, with the reason.
+   * file, or are there without their quote, are counted, with the reason.
    */
   async function write(
     id: string,
     done: string,
-    make: (map: SavedMap, papers: SearchPaper[]) => { extension: string; type: string; contents: string; leftOut?: number },
+    make: (map: SavedMap, papers: SearchPaper[]) => Promise<{ contents: string; withheld?: number }>,
+    { extension, type }: { extension: string; type: string },
   ) {
     const map = readSavedMaps().maps.find((candidate) => candidate.id === id);
     if (!map) return report("", "This map is not saved in this browser any more.");
@@ -73,13 +74,13 @@ export default function MapsPanel() {
       const papers = await readSearchPapers();
       const texts = new Map(papers.map((paper) => [paper.id, paper.text]));
       const { links, failures, hidden } = await verifyMapLinks(map.links, map.failures, async (paperId) => texts.get(paperId) ?? null);
-      const { extension, type, contents, leftOut = 0 } = make({ ...map, links, failures }, papers);
+      const { contents, withheld = 0 } = await make({ ...map, links, failures }, papers);
       download(fileNameFor(map, extension), contents, type);
       report([
         done,
         hidden ? `${plural(hidden, "link")} left out: the quote was not found in the saved paper text.` : "",
-        leftOut
-          ? `${plural(leftOut, "link")} left out: with the quote, the file would hold more than half of the paper's text. Your map still has ${leftOut === 1 ? "it" : "them"}.`
+        withheld
+          ? `${plural(withheld, "link")} saved without ${withheld === 1 ? "its" : "their"} exact quote or matching text: with it, the file would hold the paper's whole text. A quote comes back where the original PDF is in the collection. Your map here still has everything.`
           : "",
       ].filter(Boolean).join(" "));
     } catch {
@@ -88,18 +89,16 @@ export default function MapsPanel() {
   }
 
   const exportMarkdown = (id: string) =>
-    write(id, "Markdown saved to your downloads.", (map, papers) => ({
+    write(id, "Markdown saved to your downloads.", async (map, papers) => ({ contents: mapMarkdown(map, papers) }), {
       extension: ".md",
       type: "text/markdown;charset=utf-8",
-      contents: mapMarkdown(map, papers),
-    }));
+    });
 
   const saveToFile = (id: string) =>
-    write(id, "Map file saved to your downloads.", (map, papers) => ({
+    write(id, "Map file saved to your downloads.", (map, papers) => encodeMapFile(map, papers), {
       extension: MAP_FILE_EXTENSION,
       type: "application/json",
-      ...encodeMapFile(map, papers),
-    }));
+    });
 
   function add(map: SavedMap, papers: SearchPaper[], workspace: string | null, replace: boolean) {
     const added = addOpenedMap(map, papers, { replace, workspace });

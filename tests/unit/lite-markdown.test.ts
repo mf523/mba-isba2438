@@ -119,20 +119,43 @@ describe("keyword matches in the Markdown export", () => {
     p3: `An early mention of marshes. ${"Unrelated words fill the page. ".repeat(120)}Restored marshes keep their carbon here.`,
   };
   const papers = Object.entries(texts).map(([id, text]) => ({ id, title: `Paper ${id}`, text }));
-  const native = findRelated(claim.text, papers).map((found) => link("c1", found.paperId, { kind: "related", title: found.title, passage: found.passage }));
+  const linksFor = (from: typeof papers, text = claim.text) => findRelated(text, from).map((found) => link("c1", found.paperId, { kind: "related", title: found.title, passage: found.passage }));
+  const native = linksFor(papers);
   const map: PaperMap = { ...paperMap, claims: [claim], claimIds: ["c1"], links: native, reviews: {} };
+
+  async function fullEditionText(claimText: string, found: MapLink[], from: typeof papers) {
+    const edges = await Promise.all(found.map(async (l) => evidenceForDisplay({
+      relation: "RELATED", judgedByModel: false, verifyState: "UNREVIEWED", gateExplanation: null,
+      quote: await fullEditionQuote(claimText, from.find(({ id }) => id === l.paperId)!.text),
+      evidencePaper: { title: l.title, arxivId: null },
+    })));
+    return fullEditionExport({ title: "My map", rootClaim: null, mapClaims: [{ claim: { text: claimText, strengthScore: null, edges } }] });
+  }
 
   it("are the full edition's text for a map found by keyword in this browser", async () => {
     expect(native).toHaveLength(3);
-    const edges = await Promise.all(native.map(async (l) => evidenceForDisplay({
-      relation: "RELATED", judgedByModel: false, verifyState: "UNREVIEWED", gateExplanation: null,
-      quote: await fullEditionQuote(claim.text, texts[l.paperId as keyof typeof texts]),
-      evidencePaper: { title: l.title, arxivId: null },
-    })));
     const text = mapMarkdown(map, papers);
-    expect(text).toBe(await fullEditionExport({ title: "My map", rootClaim: null, mapClaims: [{ claim: { text: claim.text, strengthScore: null, edges } }] }));
+    expect(text).toBe(await fullEditionText(claim.text, native, papers));
     expect(text).toContain("  > Restored marshes store carbon over many years after rewetting.\n");
     expect(text).toContain("  > An early mention of marshes.\n");
+  });
+
+  it("have an empty quote, as in the full edition, when no sentence of the paper matches", async () => {
+    // Lite finds the paper by its title or by a short word, which the full edition does not quote for.
+    const soil = { id: "c1", text: "Carbon storage depends on soil flux." };
+    const from = [
+      { id: "p1", title: "Carbon storage", text: "Soil flux rises after rain." },
+      { id: "p2", title: "Carbon storage in peat", text: "Nothing that matches." },
+    ];
+    const found = linksFor(from, soil.text);
+    expect(found).toHaveLength(2);
+    const text = mapMarkdown({ ...map, claims: [soil], links: found }, from);
+    expect(text).toBe(await fullEditionText(soil.text, found, from));
+    expect(text).toContain("Carbon storage\n  > \n  Related paper only.");
+    expect(text).not.toContain("Soil flux rises");
+    // The same goes for a link from a map file, once its paper is here.
+    const opened = found.map((l) => ({ ...l, passage: "…flux rises…", fromFile: true }) as MapLink);
+    expect(mapMarkdown({ ...map, claims: [soil], links: opened }, from)).toBe(text);
   });
 
   it("follow the full edition's rule for every kind of claim", async () => {
@@ -146,5 +169,17 @@ describe("keyword matches in the Markdown export", () => {
     const opened: PaperMap = { ...map, links: [link("c1", "p1", { kind: "related", passage: "…marshes store carbon over…", fromFile: true })] };
     expect(mapMarkdown(opened, [])).toContain("  > …marshes store carbon over…\n");
     expect(mapMarkdown(opened, papers)).toContain("  > Restored marshes store carbon over many years after rewetting.\n");
+  });
+
+  it("say that a text was withheld from the map file, instead of an empty quote", () => {
+    const withheld = { quote: { start: 0, length: 5, hash: "0".repeat(64) } };
+    const text = mapMarkdown({ ...map, links: [
+      link("c1", "p1", { kind: "judged", relation: "Supports", quote: "", reason: "Why.", withheld, fromFile: true }),
+      link("c1", "p2", { kind: "judged", relation: "Supports", quote: "A quote.", reason: "", withheld: { reason: true }, fromFile: true }),
+      link("c1", "p3", { kind: "related", passage: "", fromFile: true }),
+    ] }, []);
+    expect(text).toMatch(/Paper p1\n {2}_Exact quote withheld from the map file: .*original PDF\._\n {2}Why\.\n/);
+    expect(text).toMatch(/Paper p2\n {2}> A quote\.\n {2}_The model's reason was withheld from the map file/);
+    expect(text).toMatch(/Paper p3\n {2}_Matching text withheld from the map file: .*_\n {2}Related paper only/);
   });
 });
