@@ -75,11 +75,12 @@ type FileLink = Pick<MapLink, "kind" | "claimId" | "paperId" | "title"> &
 
 /**
  * The links as a file holds them. Every link is there. `texts` are the texts of
- * the papers that evidence comes from, and `given` is what the file says anyway: names, titles and claims.
+ * the papers that evidence comes from, and `given` is what the file says
+ * anyway: names, titles and claims.
  *
  * Only when all of it would add up to the whole text of a paper is something
  * withheld, and then no more than it takes: what fits is put in one by one, the
- * models' reasons first, then the quotes, the short ones first, and last the
+ * model's reasons first, then the quotes, the short ones first, and last the
  * excerpts of keyword matches. A quote is put in word for word or not at all.
  */
 async function linksForFile(

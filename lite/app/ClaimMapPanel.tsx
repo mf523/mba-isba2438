@@ -152,7 +152,8 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
       let shown = verified.map;
       if (verified.hidden > 0 || verified.restored > 0) {
         // The hidden link must not come back, and a quote that a map file had
-        // withheld is kept once it is back: the verified map is saved, and what the page shows is the verified map even when the save fails.
+        // withheld is kept once it is back: the verified map is saved, and
+        // what the page shows is the verified map even when the save fails.
         const saved = saveClaimMap(verified.map, { kind: "replace" });
         if (saved.problem) setProblem(saved.problem);
         shown = saved.map;
