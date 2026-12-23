@@ -11,7 +11,7 @@
  */
 import { announce } from "../changes";
 import { isContentFingerprint } from "../collection/records";
-import { browserStorage, loadState, saveState, type StateStorage } from "../local-state";
+import { browserStorage, loadState, saveState, type LoadResult, type StateStorage } from "../local-state";
 import { isClaimMap } from "./claim-map";
 import { isFromPaper, MAX_TITLE_CHARACTERS, refersTo, withoutPaper, withPaperIds, type SavedMap } from "./content";
 import { isPaperMap, NEW_MAP_ID } from "./map";
@@ -36,12 +36,23 @@ export function readSavedMaps(storage: MaybeStorage = browserStorage()): { maps:
   return { maps: load.state.maps.filter(isSavedMap), available: true };
 }
 
+/**
+ * Which workspace is saved now; null when there is none. Delete all my data
+ * starts a new one, so work that began before it can tell that it is late.
+ */
+export function currentWorkspace(storage: MaybeStorage = browserStorage()): string | null {
+  const load = loadState(storage, undefined, { create: false });
+  return load.status === "loaded" || load.status === "migrated" ? load.state.createdAt : null;
+}
+
+function cannotOpen(load: LoadResult): string {
+  return `Your saved maps could not be opened. ${"reason" in load ? load.reason : ""}`.trim();
+}
+
 /** Applies a change to the maps in storage. Entries that are not readable maps are left alone. */
 function changeMaps(storage: MaybeStorage, change: (maps: SavedMap[]) => SavedMap[] | { problem: string }): Problem {
   const load = loadState(storage, undefined, { create: false });
-  if (!storage || !("state" in load)) {
-    return `Your saved maps could not be opened. ${"reason" in load ? load.reason : ""}`.trim();
-  }
+  if (!storage || !("state" in load)) return cannotOpen(load);
   const before = load.state.maps.filter(isSavedMap);
   const after = change(before);
   if ("problem" in after) return after.problem;
@@ -101,25 +112,38 @@ export function removePaperFromMaps(paperId: string, storage: MaybeStorage = bro
   );
 }
 
+/** Why the maps that hold something about a paper could not be saved without it, or null. Changes nothing. */
+function cannotRemovePaper(paperId: string, storage: MaybeStorage): Problem {
+  if (!storage) return null;
+  const load = loadState(storage, undefined, { create: false });
+  if (!("state" in load)) return cannotOpen(load);
+  if (!load.state.maps.some((map) => isSavedMap(map) && refersTo(map, paperId))) return null;
+  // What is stored is written again as it is: without the paper it only gets smaller.
+  const saved = saveState(storage, load.state);
+  return saved.ok ? null : saved.reason;
+}
+
 /**
- * Deletes a paper everywhere: its links and claims in every map, then its
- * record and text. The maps come first, so a failure at any point leaves the
- * paper in the list, where the user can try again, and never a link to a paper
- * that is gone. They are cleaned once more at the end, for a check in another
- * tab that saved its links in between.
+ * Deletes a paper everywhere: its record and text, then its links and claims
+ * in every map. The two are kept in different stores that cannot change
+ * together, so the maps are changed only once the paper is really gone: when
+ * the browser refuses to delete it, no map has lost anything, and nothing has
+ * to be put back over edits made meanwhile. That the maps can be saved is
+ * checked first, so that a paper is not deleted when its links would stay.
+ * Other panels and tabs are told only when the paper was deleted.
  */
 export async function deletePaper(
   paperId: string,
   removeFromCollection: () => Promise<{ ok: true } | { ok: false; reason: string }>,
   storage: MaybeStorage = browserStorage(),
 ): Promise<Problem> {
-  const problem = removePaperFromMaps(paperId, storage);
+  const problem = cannotRemovePaper(paperId, storage);
   if (problem) return `The paper was not deleted. ${problem}`;
   const removed = await removeFromCollection();
+  if (!removed.ok) return `${removed.reason} Your maps were not changed.`;
   const left = removePaperFromMaps(paperId, storage);
   announce({ kind: "paper-deleted", paperId });
-  if (!removed.ok) return removed.reason;
-  return left && `The paper was deleted, but not every map could be updated. ${left}`;
+  return left && `The paper was deleted, but its links could not be taken out of your maps. ${left}`;
 }
 
 /**
@@ -176,13 +200,22 @@ export type OpenedMap =
   | { status: "exists"; existing: SavedMap }
   | { status: "problem"; reason: string };
 
-/** Adds a map from a file to the saved maps. An existing map of the same paper or claim is replaced only when asked. */
+/**
+ * Adds a map from a file to the saved maps. An existing map of the same paper
+ * or claim is replaced only when asked. Reading a file takes time: `workspace`
+ * is the one that was saved when the user picked it (`currentWorkspace`), and
+ * a map is never added to another, because all data was deleted in between,
+ * here or in another tab.
+ */
 export function addOpenedMap(
   opened: SavedMap,
   papers: readonly KnownPaper[],
-  { replace = false }: { replace?: boolean } = {},
+  { replace = false, workspace }: { replace?: boolean; workspace?: string | null } = {},
   storage: MaybeStorage = browserStorage(),
 ): OpenedMap {
+  if (workspace !== undefined && workspace !== currentWorkspace(storage)) {
+    return { status: "problem", reason: "Your data was deleted while the file was being opened. Open the file again to add its map." };
+  }
   const found = withPapersFound(opened, papers);
   let result: SavedMap = found;
   let existing: SavedMap[] = [];

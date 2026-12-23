@@ -222,7 +222,8 @@ test("export, save to a file, delete all data, open the file without its papers,
   expect(text).toContain("# Wetlands: my review\n\n## Literature review scaffold\n\n### Coastal wetlands retain carbon");
   expect(text).toContain(`- **SUPPORTS** — [VERIFIED] ${REPORT}\n  > ${QUOTE}\n  It reports retention.`);
   expect(text).toContain(`- **SUPPORTS** — [REJECTED] ${REPORT}`);
-  expect(text).toContain(`- **Related, not judged** — [UNREVIEWED] ${REVIEW}`);
+  // A keyword match quotes the paper's first matching sentence, whole, as the full edition does.
+  expect(text).toMatch(new RegExp(`- \\*\\*Related, not judged\\*\\* — \\[UNREVIEWED\\] ${REVIEW}\\n(  > .*\\n)*  > .*rewetting\\.\\n  Related paper only`));
 
   // Save to a file: quotes and titles, not the papers' text.
   const file = await saveFile(page, "Wetlands: my review");
@@ -528,4 +529,203 @@ test("Delete all my data also empties another tab, which writes nothing back", a
   expect(JSON.parse((await storedState(page))!).state.maps).toEqual([]);
   expect(await page.evaluate(() => Object.keys(localStorage))).toEqual([STATE_KEY]);
   expect(await storedPapers(page)).toEqual({ papers: [], paperText: [], folders: [] });
+});
+
+/** Makes the next map file take until `finishReading` to be read, as a file on a slow disk does. */
+async function holdFileReads(page: Page) {
+  await page.evaluate(() => {
+    const read = File.prototype.text;
+    const wait = new Promise<void>((resolve) => Object.assign(window, { finishReading: resolve }));
+    File.prototype.text = async function text() {
+      Object.assign(window, { readingStarted: true });
+      await wait;
+      return read.call(this);
+    };
+  });
+}
+const readingStarted = (page: Page) => page.waitForFunction(() => "readingStarted" in window);
+async function finishReading(page: Page) {
+  await page.evaluate(() => (window as unknown as { finishReading: () => void }).finishReading());
+  await page.waitForTimeout(500);
+}
+
+test("a map file that is still being read when all data is deleted is not added, here or in another tab", async ({ context, page }) => {
+  await page.goto(".");
+  await addFiles(page);
+  await expectReady(page, 3);
+  await buildMap(page);
+  const file = await saveFile(page, ROOT);
+  const other = await context.newPage();
+  await other.goto(".");
+  await expectReady(other, 3);
+
+  for (const tab of [page, other]) {
+    await holdFileReads(tab);
+    await openFile(tab, file.text);
+    await readingStarted(tab);
+  }
+  await page.getByRole("button", { name: "Delete all my data" }).click();
+  await confirm(page, "Delete all my data");
+  await expect(page.getByTestId("erase-result")).toContainText("Your data was deleted");
+  const erased = await storedState(page);
+  for (const tab of [page, other]) {
+    await expect(tab.getByTestId("maps-empty")).toBeVisible();
+    await finishReading(tab);
+    await expect(tab.getByTestId("maps-empty")).toBeVisible();
+    await expect(links(tab)).toHaveCount(0);
+  }
+  expect(await storedState(page)).toBe(erased);
+
+  // The file can be opened again, on purpose.
+  await openFile(page, file.text);
+  await expect(maps(page).getByTestId("map-title")).toHaveText([ROOT]);
+});
+
+test("a paper the browser refuses to delete keeps its maps, here and in another tab, and can be deleted later", async ({ context, page }) => {
+  await page.goto(".");
+  await addFiles(page);
+  await expectReady(page, 3);
+  await buildMap(page);
+  await linkTo(page, REPORT).first().getByRole("button", { name: /^Agree/ }).click();
+  await buildClaimMap(page);
+  const other = await context.newPage();
+  await other.goto(".");
+  await expectReady(other, 3);
+  await maps(other).getByRole("button", { name: `Open: ${ROOT}` }).click();
+  await expect(links(other)).not.toHaveCount(0);
+  const linkCount = await links(other).count();
+  const mapsBefore = JSON.parse((await storedState(page))!).state.maps;
+  const papersBefore = await storedPapers(page);
+
+  await page.evaluate(() => {
+    const original = IDBObjectStore.prototype.delete;
+    Object.assign(window, { allowDelete: () => { IDBObjectStore.prototype.delete = original; } });
+    IDBObjectStore.prototype.delete = () => { throw new DOMException("The disk is failing.", "UnknownError"); };
+  });
+  for (const title of [ROOT, REPORT]) {
+    await page.getByRole("button", { name: `Delete paper: ${title}` }).click();
+    await confirm(page, "Delete paper");
+    await expect(page.getByTestId("delete-paper-problem")).toContainText("The disk is failing. Your maps were not changed.");
+  }
+  expect(JSON.parse((await storedState(page))!).state.maps).toEqual(mapsBefore);
+  expect(await storedPapers(page)).toEqual(papersBefore);
+  await other.waitForTimeout(500);
+  for (const tab of [page, other]) {
+    await expectReady(tab, 3);
+    await expect(tab.getByTestId("paper")).toHaveCount(3);
+    await expect(links(tab)).toHaveCount(linkCount);
+    await expect(maps(tab).getByTestId("saved-map")).toHaveCount(2);
+  }
+
+  await page.evaluate(() => (window as unknown as { allowDelete: () => void }).allowDelete());
+  await page.getByRole("button", { name: `Delete paper: ${ROOT}` }).click();
+  await confirm(page, "Delete paper");
+  for (const tab of [page, other]) {
+    await expect(tab.getByTestId("paper")).toHaveCount(2);
+    await expect(maps(tab).getByTestId("map-title")).toHaveText([OWN_CLAIM]);
+  }
+  await expect(page.getByTestId("delete-paper-problem")).toHaveCount(0);
+});
+
+const REMOVED_CLAIM = "Restored marshes accumulate that carbon within a few years of rewetting.";
+
+test("a claim removed in one tab does not come back when another tab, which still shows it, looks for evidence", async ({ context, page }) => {
+  await page.goto(".");
+  await addFiles(page);
+  await expectReady(page, 3);
+  await buildMap(page);
+  const other = await context.newPage();
+  await other.goto(".");
+  await maps(other).getByRole("button", { name: `Open: ${ROOT}` }).click();
+  await expect(links(other)).not.toHaveCount(0);
+
+  await paperMap(page).getByRole("button", { name: `Remove claim: ${REMOVED_CLAIM}` }).click();
+  await expect(paperMap(other).getByRole("checkbox", { name: REMOVED_CLAIM })).toBeChecked();
+  await paperMap(other).getByRole("button", { name: "Find evidence" }).click();
+  await expect(paperMap(other).getByTestId("map-status")).toContainText("1 claim was left out: taken off this map in another tab.");
+  await expect(paperMap(other).getByRole("checkbox", { name: REMOVED_CLAIM })).not.toBeChecked();
+  await expect(paperMap(other).getByRole("button", { name: `Remove claim: ${REMOVED_CLAIM}` })).toHaveCount(0);
+  await expect(links(other)).not.toHaveCount(0);
+  await page.reload();
+  await maps(page).getByRole("button", { name: `Open: ${ROOT}` }).click();
+  await expect(links(page)).not.toHaveCount(0);
+  await expect(paperMap(page).getByRole("button", { name: `Remove claim: ${REMOVED_CLAIM}` })).toHaveCount(0);
+
+  // Ticking it on purpose maps it again.
+  await paperMap(other).getByRole("checkbox", { name: REMOVED_CLAIM }).check();
+  await paperMap(other).getByRole("button", { name: "Find evidence" }).click();
+  await expect(paperMap(other).getByTestId("map-status")).not.toContainText("left out");
+  await expect(paperMap(other).getByRole("button", { name: `Remove claim: ${REMOVED_CLAIM}` })).toBeVisible();
+});
+
+test("a claim removed in one tab while another tab is checking the map stays removed", async ({ context, page }) => {
+  await fakeModel(context, 300);
+  await page.goto(".");
+  await enableModel(page);
+  await addFiles(page);
+  await expectReady(page, 3);
+  await paperMap(page).getByLabel("Start from a paper").selectOption({ label: ROOT });
+  await paperMap(page).getByRole("button", { name: "Build evidence map" }).click();
+  await expect(links(page)).not.toHaveCount(0, { timeout: 15_000 });
+  const claimed = links(page).filter({ hasText: REPORT }).nth(1);
+  const claimId = (await claimed.getAttribute("data-claim"))!;
+  await claimed.getByRole("button", { name: /^Agree/ }).click();
+
+  const other = await context.newPage();
+  await other.goto(".");
+  await expect(other.getByText("The local model is ready.")).toBeVisible();
+  await maps(other).getByRole("button", { name: `Open: ${ROOT}` }).click();
+  await expect(links(other)).not.toHaveCount(0);
+  await paperMap(other).getByRole("button", { name: "Find evidence" }).click();
+  await expect(paperMap(other).getByTestId("map-busy")).toBeVisible();
+  await paperMap(page).getByRole("button", { name: `Remove claim: ${REMOVED_CLAIM}` }).click();
+  await expect(paperMap(other).getByTestId("map-busy")).toBeVisible();
+  await expect(paperMap(other).getByTestId("map-status")).toContainText("1 claim was left out", { timeout: 15_000 });
+  await expect(links(other)).not.toHaveCount(0);
+  await expect(paperMap(other).locator(`[data-claim="${claimId}"]`)).toHaveCount(0);
+  const [map] = JSON.parse((await storedState(page))!).state.maps;
+  expect(map.claimIds).not.toContain(claimId);
+  expect(JSON.stringify([map.links, map.reviews, map.removed])).not.toContain(claimId);
+});
+
+test("a map file never holds the whole text of a short paper, and the page says which links it left out", async ({ context, page }) => {
+  // The stand-in model quotes everything it is given, so the quote is the paper's whole text.
+  await context.addInitScript(() => {
+    Object.defineProperty(navigator, "gpu", { value: { requestAdapter: async () => ({ features: new Set(["shader-f16"]) }) } });
+    window.Worker = new Proxy(window.Worker, {
+      construct(target, args) {
+        if (args[1]?.name !== "claimatlas-lite-model") return Reflect.construct(target, args);
+        const events = new EventTarget();
+        return Object.assign(events, {
+          postMessage({ id, kind, passage }: { id: number; kind: string; passage?: string }) {
+            const data = kind === "load"
+              ? { id, kind: "ready" }
+              : { id, kind: "judgment", judgment: { kind: "judged", relation: "Supports", quote: passage, reason: "All of it." } };
+            setTimeout(() => events.dispatchEvent(new MessageEvent("message", { data })), 0);
+          },
+          terminate() {},
+        });
+      },
+    });
+  });
+  await page.goto(".");
+  await enableModel(page);
+  await addFiles(page, ["report.pdf"]);
+  await expectReady(page, 1);
+  await buildClaimMap(page);
+  const quote = (await claimMap(page).getByTestId("link-quote").textContent())!;
+  expect(quote).toContain("Follow-up studies compared those measurements");
+  await claimMap(page).getByRole("button", { name: /^Agree/ }).click();
+
+  const file = await saveFile(page, OWN_CLAIM);
+  await expect(maps(page).getByTestId("maps-status")).toContainText("1 link left out: with the quote, the file would hold more than half of the paper's text. Your map still has it.");
+  expect(file.text).not.toContain(QUOTE);
+  expect(file.text).not.toContain("Follow-up studies");
+  await expect(claimMap(page).getByTestId("link-quote")).toHaveCount(1);
+  // The file still opens, and keeps the choice for when the paper is checked again.
+  await openFile(page, file.text);
+  await confirm(page, "Replace my map");
+  await expect(claimMap(page).getByTestId("claim-map-empty")).toBeVisible();
+  await page.getByTestId("claim-build-button").click();
+  await expect(claimMap(page).getByTestId("review-state")).toHaveText("You agree with this link.");
 });

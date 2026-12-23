@@ -1,11 +1,11 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { announce } from "../lib/changes";
 import { readSearchPapers } from "../lib/collection/search-papers";
 import type { SearchPaper } from "../lib/model/discovery";
 import { isFromPaper, mapTitle, MAX_TITLE_CHARACTERS, type SavedMap } from "../lib/map/content";
-import { addOpenedMap, deleteMap, readSavedMaps, renameMap } from "../lib/map/manage";
+import { addOpenedMap, currentWorkspace, deleteMap, readSavedMaps, renameMap } from "../lib/map/manage";
 import { verifyMapLinks } from "../lib/map/map";
 import { decodeMapFile, encodeMapFile, fileNameFor, MAP_FILE_EXTENSION, MAX_MAP_FILE_BYTES } from "../lib/map/map-file";
 import { mapMarkdown } from "../lib/map/markdown";
@@ -35,6 +35,14 @@ export default function MapsPanel() {
   const [renaming, setRenaming] = useState<{ id: string; title: string } | null>(null);
   const [ask, setAsk] = useState<Confirmation | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const gone = useRef(false);
+
+  useEffect(() => {
+    gone.current = false;
+    return () => {
+      gone.current = true;
+    };
+  }, []);
 
   function report(message: string, trouble: string | null = null) {
     setStatus(trouble ? "" : message);
@@ -51,34 +59,50 @@ export default function MapsPanel() {
   /**
    * Writes a map to a file. The map is read from storage now, and its quotes
    * are checked as they are when a map is opened: a quote that is not in its
-   * paper's text does not leave the browser either.
+   * paper's text does not leave the browser either. Links that are not in the
+   * file are counted, with the reason.
    */
-  async function write(id: string, done: string, contents: (map: SavedMap, papers: SearchPaper[]) => [string, string, string]) {
+  async function write(
+    id: string,
+    done: string,
+    make: (map: SavedMap, papers: SearchPaper[]) => { extension: string; type: string; contents: string; leftOut?: number },
+  ) {
     const map = readSavedMaps().maps.find((candidate) => candidate.id === id);
     if (!map) return report("", "This map is not saved in this browser any more.");
     try {
       const papers = await readSearchPapers();
       const texts = new Map(papers.map((paper) => [paper.id, paper.text]));
       const { links, failures, hidden } = await verifyMapLinks(map.links, map.failures, async (paperId) => texts.get(paperId) ?? null);
-      download(...contents({ ...map, links, failures }, papers));
-      report(hidden ? `${done} ${plural(hidden, "link")} left out: the quote was not found in the saved paper text.` : done);
+      const { extension, type, contents, leftOut = 0 } = make({ ...map, links, failures }, papers);
+      download(fileNameFor(map, extension), contents, type);
+      report([
+        done,
+        hidden ? `${plural(hidden, "link")} left out: the quote was not found in the saved paper text.` : "",
+        leftOut
+          ? `${plural(leftOut, "link")} left out: with the quote, the file would hold more than half of the paper's text. Your map still has ${leftOut === 1 ? "it" : "them"}.`
+          : "",
+      ].filter(Boolean).join(" "));
     } catch {
       report("", "The saved papers could not be opened, so the quotes of this map could not be checked. Nothing was saved. Try again.");
     }
   }
 
   const exportMarkdown = (id: string) =>
-    write(id, "Markdown saved to your downloads.", (map) => [fileNameFor(map, ".md"), mapMarkdown(map), "text/markdown;charset=utf-8"]);
+    write(id, "Markdown saved to your downloads.", (map, papers) => ({
+      extension: ".md",
+      type: "text/markdown;charset=utf-8",
+      contents: mapMarkdown(map, papers),
+    }));
 
   const saveToFile = (id: string) =>
-    write(id, "Map file saved to your downloads.", (map, papers) => [
-      fileNameFor(map, MAP_FILE_EXTENSION),
-      encodeMapFile(map, papers),
-      "application/json",
-    ]);
+    write(id, "Map file saved to your downloads.", (map, papers) => ({
+      extension: MAP_FILE_EXTENSION,
+      type: "application/json",
+      ...encodeMapFile(map, papers),
+    }));
 
-  function add(map: SavedMap, papers: SearchPaper[], replace: boolean) {
-    const added = addOpenedMap(map, papers, { replace });
+  function add(map: SavedMap, papers: SearchPaper[], workspace: string | null, replace: boolean) {
+    const added = addOpenedMap(map, papers, { replace, workspace });
     if (added.status === "problem") return report("", `The map file was not opened. ${added.reason}`);
     if (added.status === "saved") {
       report(`Opened “${mapTitle(added.map)}”.`);
@@ -95,12 +119,14 @@ export default function MapsPanel() {
         </p>
       ),
       action: "Replace my map",
-      onConfirm: () => add(map, papers, true),
+      onConfirm: () => add(map, papers, workspace, true),
     });
   }
 
   async function openFile(file: File) {
     report("");
+    // The file belongs to what is saved now. If all data is deleted while it is read, its map is not added.
+    const workspace = currentWorkspace();
     if (file.size > MAX_MAP_FILE_BYTES) return report("", "This file is too large to be a map file. Nothing was changed.");
     let raw: string;
     try {
@@ -111,7 +137,9 @@ export default function MapsPanel() {
     const decoded = decodeMapFile(raw);
     if (!decoded.ok) return report("", `${decoded.reason} Nothing was changed.`);
     // Papers that cannot be read count as absent; the panel that shows the map says so.
-    add(decoded.map, await readSearchPapers().catch(() => []), false);
+    const papers = await readSearchPapers().catch(() => []);
+    // This panel is taken away while all data is being deleted.
+    if (!gone.current) add(decoded.map, papers, workspace, false);
   }
 
   function askDelete(map: SavedMap) {

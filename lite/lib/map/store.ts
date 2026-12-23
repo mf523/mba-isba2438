@@ -7,10 +7,11 @@
  * reads return what is valid, writes report a problem the page can show.
  */
 import { announce } from "../changes";
+import type { Claim } from "../collection/records";
 import { browserStorage, loadState, saveState, type StateStorage } from "../local-state";
 import { isClaimMap } from "./claim-map";
-import { withoutClaim } from "./content";
-import { isPaperMap, mergeFailures, type PaperMap, type Review } from "./map";
+import { splitKey, withoutClaim } from "./content";
+import { isPaperMap, mergeFailures, type MapFailure, type PaperMap, type Review } from "./map";
 
 export type MapsRead = { maps: PaperMap[]; available: boolean };
 
@@ -37,14 +38,16 @@ export function readMaps(): MapsRead {
  * click names only the claim that changed — its id and whether it is now
  * ticked — so a stale tab's whole list cannot clear claims it does not know.
  * A re-check or saved-map verification rebuilds the links wholesale; that is
- * "replace".
+ * "replace". It takes time, so it names the saved map it began with (`base`,
+ * null when there was none): what another tab changed since then is kept, a
+ * removed claim above all.
  */
 export type MapEdit =
   | { kind: "selection"; claimId: string; selected: boolean }
   | { kind: "review"; key: string; choice: Review }
   | { kind: "remove"; key: string }
   | { kind: "remove-claim"; claimId: string }
-  | { kind: "replace" };
+  | { kind: "replace"; base?: PaperMap | null };
 
 export type MapSave = { map: PaperMap; problem: string | null };
 
@@ -72,6 +75,9 @@ export function saveMap(
   }
   const current = load.state.maps.filter(isPaperMap);
   const same = current.find((candidate) => candidate.rootPaperId === updated.rootPaperId);
+  if (edit.kind === "replace" && edit.base && same?.id !== edit.base.id) {
+    return { map: updated, problem: "This map was deleted or replaced while it was being checked, so the result was not saved." };
+  }
   const merged = same ? applyEdit(same, updated, edit) : updated;
   // The maps built from the user's own claim are kept as they are.
   const claimMaps = load.state.maps.filter(isClaimMap);
@@ -120,22 +126,97 @@ function applyEdit(current: PaperMap, updated: PaperMap, edit: MapEdit): PaperMa
       };
     case "remove-claim":
       return withoutClaim({ ...current, failures }, edit.claimId);
-    case "replace":
+    case "replace": {
       // A re-check or saved-map verification rebuilt the links. A link the
       // user removed stays removed, in the saved links too, and review
       // choices in storage win: they are at least as fresh as the
       // checker's snapshot.
+      const result = edit.base ? withChangesSince(edit.base, current, updated) : updated;
       return {
         ...current,
-        claims: updated.claims,
-        claimIds: updated.claimIds,
-        links: updated.links.filter((link) => !current.removed.includes(link.key)),
-        reviews: { ...updated.reviews, ...current.reviews },
-        removed: [...new Set([...current.removed, ...updated.removed])],
-        failures,
-        builtAt: updated.builtAt,
+        claims: result.claims,
+        claimIds: result.claimIds,
+        links: result.links.filter((link) => !current.removed.includes(link.key)),
+        reviews: { ...result.reviews, ...current.reviews },
+        removed: [...new Set([...current.removed, ...result.removed])],
+        failures: mergeFailures(current.failures, result.failures),
+        builtAt: result.builtAt,
       };
+    }
   }
+}
+
+/**
+ * The result of a check with what happened to the saved map while it ran:
+ * `base` is the map as it was saved when the check began, `current` as it is
+ * saved now. A claim that was taken out in the meantime is out of the result
+ * too, one that was ticked is in it, and a review choice, removal or failure
+ * note that went with its claim does not come back. Claims are compared only
+ * where both maps know them: two tabs can hold different readings of a paper.
+ */
+function withChangesSince(base: PaperMap, current: PaperMap, result: PaperMap): PaperMap {
+  const isOffered = (map: PaperMap, id: string) => map.claims.some((claim) => claim.id === id);
+  const takenOut = new Set(base.claimIds.filter((id) => isOffered(current, id) && !current.claimIds.includes(id)));
+  const claimIds = result.claimIds.filter((id) => !takenOut.has(id));
+  const added = current.claimIds.filter(
+    (id) => isOffered(base, id) && !base.claimIds.includes(id) && isOffered(result, id) && !claimIds.includes(id),
+  );
+  const isGone = (key: string) => key in base.reviews && !(key in current.reviews);
+  const sameFailure = (a: MapFailure) => (b: MapFailure) => a.key === b.key && a.reason === b.reason;
+  return {
+    ...result,
+    claimIds: [...claimIds, ...added],
+    links: [
+      ...result.links.filter((link) => !takenOut.has(link.claimId)),
+      ...current.links.filter((link) => added.includes(link.claimId)),
+    ],
+    reviews: Object.fromEntries(Object.entries(result.reviews).filter(([key]) => !isGone(key))),
+    removed: result.removed.filter((key) => !base.removed.includes(key) || current.removed.includes(key)),
+    failures: result.failures.filter(
+      (failure) =>
+        !takenOut.has(failure.claimId) &&
+        (!base.failures.some(sameFailure(failure)) || current.failures.some(sameFailure(failure))),
+    ),
+  };
+}
+
+/**
+ * The claims a check looks for: the ones selected in the saved map now, with
+ * what the user ticked and unticked in this tab on top (`edits`, as far as the
+ * saved map does not have them yet). A claim that is ticked here only because
+ * this tab read the map before another tab removed the claim is left out. A
+ * claim the saved map does not know was never removed from it, so the tab's
+ * own tick counts.
+ */
+export function claimsToCheck(
+  saved: PaperMap,
+  view: { claims: readonly Claim[]; selected: Iterable<string>; edits: readonly MapEdit[] },
+): string[] {
+  const chosen = new Map(view.edits.flatMap((edit) => (edit.kind === "selection" ? [[edit.claimId, edit.selected] as const] : [])));
+  const offered = new Set(view.claims.map(({ id }) => id));
+  const known = new Set(saved.claims.map(({ id }) => id));
+  const kept = saved.claimIds.filter((id) => offered.has(id) && chosen.get(id) !== false);
+  const own = [...view.selected].filter((id) => !kept.includes(id) && (chosen.get(id) === true || !known.has(id)));
+  return [...kept, ...own];
+}
+
+/** Adds an edit to the ones that are not in the saved map, in place of those it overrules. */
+export function withPendingEdit(edits: readonly MapEdit[], edit: MapEdit, inSavedMap: boolean): MapEdit[] {
+  const overruled = (other: MapEdit) => {
+    if (edit.kind === "replace") return inSavedMap;
+    if (edit.kind === "remove-claim") {
+      return "claimId" in other ? other.claimId === edit.claimId : "key" in other && splitKey(other.key)?.claimId === edit.claimId;
+    }
+    if (edit.kind === "selection") return other.kind === "selection" && other.claimId === edit.claimId;
+    return other.kind === edit.kind && other.key === edit.key;
+  };
+  const kept = edits.filter((other) => !overruled(other));
+  return inSavedMap || edit.kind === "replace" ? kept : [...kept, edit];
+}
+
+/** A map with edits that could not be saved. Selections are left to `claimsToCheck`. */
+export function withEdits(map: PaperMap, edits: readonly MapEdit[]): PaperMap {
+  return edits.reduce((result, edit) => (edit.kind === "selection" || edit.kind === "replace" ? result : applyEdit(result, result, edit)), map);
 }
 
 export { NEW_MAP_ID } from "./map";

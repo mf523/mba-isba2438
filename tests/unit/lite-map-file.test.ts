@@ -5,6 +5,7 @@ import { buildClaimEvidence, verifyMapLinks, type MapLink, type PaperMap } from 
 import {
   decodeMapFile,
   encodeMapFile,
+  type FilePaper,
   fileNameFor,
   MAX_EXCERPT_CHARACTERS,
   type DecodedMapFile,
@@ -70,12 +71,14 @@ function opened(result: DecodedMapFile) {
   return result.map;
 }
 
+const encode = (map: PaperMap | ClaimMap, papers: readonly FilePaper[], now: Date) => encodeMapFile(map, papers, now).contents;
+
 type File = { [key: string]: unknown; map: Record<string, unknown>; papers: Record<string, unknown>[] };
-const parsed = (map: PaperMap | ClaimMap = paperMap()) => JSON.parse(encodeMapFile(map, PAPERS, NOW)) as File;
+const parsed = (map: PaperMap | ClaimMap = paperMap()) => JSON.parse(encode(map, PAPERS, NOW)) as File;
 
 describe("map file round trip", () => {
   it("keeps the map, claims, links, quotes, review choices and paper titles", () => {
-    const map = opened(decodeMapFile(encodeMapFile(paperMap(), PAPERS, NOW))) as PaperMap;
+    const map = opened(decodeMapFile(encode(paperMap(), PAPERS, NOW))) as PaperMap;
     const { sources, links, ...rest } = map;
     const { links: before, ...restBefore } = paperMap();
     expect(rest).toEqual(restBefore);
@@ -85,19 +88,19 @@ describe("map file round trip", () => {
   });
 
   it("keeps a map of the user's own claim, and a map without a name", () => {
-    const map = opened(decodeMapFile(encodeMapFile(claimMap(), PAPERS, NOW)));
+    const map = opened(decodeMapFile(encode(claimMap(), PAPERS, NOW)));
     expect(map).toMatchObject({ ...claimMap(), links: [{ quote: "The quote\nspans two lines.", relation: "Contradicts" }] });
     expect(map.title).toBeUndefined();
     expect(mapTitle(map)).toBe("Restored marshes store carbon.");
   });
 
   it("gives the same file when an opened map is saved again without its papers", () => {
-    const first = encodeMapFile(paperMap(), PAPERS, NOW);
-    expect(encodeMapFile(opened(decodeMapFile(first)), [], NOW)).toBe(first);
+    const first = encode(paperMap(), PAPERS, NOW);
+    expect(encode(opened(decodeMapFile(first)), [], NOW)).toBe(first);
   });
 
   it("never carries a paper's text: a keyword match becomes a short excerpt around the match", () => {
-    const raw = encodeMapFile(paperMap(), PAPERS.map((paper) => ({ ...paper, text: PASSAGE, claims: [] })), NOW);
+    const raw = encode(paperMap(), PAPERS.map((paper) => ({ ...paper, text: PASSAGE, claims: [] })), NOW);
     const file = JSON.parse(raw) as File;
     const passage = (file.map.links as { passage?: string }[])[1].passage!;
     expect(passage.length).toBeLessThanOrEqual(MAX_EXCERPT_CHARACTERS + 2);
@@ -109,7 +112,7 @@ describe("map file round trip", () => {
 
   it("never carries even a one-sentence paper as a keyword match", () => {
     const text = "Restored marshes store carbon.";
-    const raw = encodeMapFile(paperMap({ claims: [{ id: "c1", text: "Marsh" }, { id: "c2", text: "Marshes" }], links: [{ ...keyword, passage: text } as MapLink] }), PAPERS, NOW);
+    const raw = encode(paperMap({ claims: [{ id: "c1", text: "Marsh" }, { id: "c2", text: "Marshes" }], links: [{ ...keyword, passage: text } as MapLink] }), PAPERS, NOW);
     expect(raw).not.toContain(text);
   });
 
@@ -120,11 +123,75 @@ describe("map file round trip", () => {
       reviews: { "stale|src": "agree", "c1|src": "agree" },
       removed: ["stale|gone", "c1|gone"],
     });
-    const map = opened(decodeMapFile(encodeMapFile(messy, PAPERS, NOW))) as PaperMap;
+    const map = opened(decodeMapFile(encode(messy, PAPERS, NOW))) as PaperMap;
     expect(map.claimIds).toEqual(["c1", "c2"]);
     expect(map.links).toHaveLength(2);
     expect(map.reviews).toEqual({ "c1|src": "agree" });
     expect(map.removed).toEqual(["c1|gone"]);
+  });
+});
+
+describe("how much of a paper a map file holds", () => {
+  const first = "Restored marshes store carbon over many years after rewetting.";
+  const second = "Drained fields lose it again within a single dry season.";
+  const third = "Salt slows that loss in every core we took.";
+  const TEXT = `${first} ${second}\n${third}`;
+  const quoting = (claimId: string, quote: string, extra: object = {}) => ({ ...judged, key: `${claimId}|src`, claimId, quote, ...extra }) as MapLink;
+  const save = (links: MapLink[], text = TEXT, extra: Partial<PaperMap> = {}) => {
+    const all = paperMap({ claimIds: ["c1", "c2", "c3"], links, ...extra });
+    const { contents, leftOut } = encodeMapFile(all, PAPERS.map((paper) => ({ ...paper, text: paper.id === "src" ? text : "Another text." })), NOW);
+    return { contents, leftOut, links: (JSON.parse(contents) as File).map.links as { claimId: string; quote?: string; passage?: string }[] };
+  };
+
+  it("never holds a paper's whole text as a quote, and says that the link was left out", () => {
+    const { contents, leftOut, links } = save([quoting("c1", TEXT), quoting("c2", second)]);
+    expect(leftOut).toBe(1);
+    expect(contents).not.toContain(JSON.stringify(TEXT).slice(1, -1));
+    // The other quote is kept word for word, and the choice on the link that was left out is kept too.
+    expect(links).toEqual([expect.objectContaining({ claimId: "c2", quote: second })]);
+    const map = opened(decodeMapFile(contents)) as PaperMap;
+    expect(map.reviews["c1|src"]).toBe("disagree");
+    expect(map.claimIds).toContain("c1");
+  });
+
+  it("does not hold it as several quotes that add up to it, or as nearly all of it", () => {
+    const { leftOut, links } = save([quoting("c1", first), quoting("c2", second), quoting("c3", third)]);
+    expect(links.map(({ quote }) => quote)).toEqual([first]);
+    expect(leftOut).toBe(2);
+    expect(save([quoting("c1", TEXT.slice(1, -1))])).toMatchObject({ leftOut: 1, links: [] });
+  });
+
+  it("counts a part that is quoted more than once a single time", () => {
+    expect(save([quoting("c1", first), quoting("c2", first), quoting("c3", first.slice(5, 40))])).toMatchObject({ leftOut: 0, links: { length: 3 } });
+  });
+
+  it("does not hold it in the model's reason", () => {
+    const { contents, leftOut } = save([quoting("c1", second, { reason: `The source says: ${TEXT.replace("\n", "  ")}` })]);
+    expect(leftOut).toBe(1);
+    expect(contents).not.toContain(third);
+  });
+
+  it("shortens the excerpts of keyword matches to what the quotes leave, and keeps the links", () => {
+    const related = (claimId: string, passage: string) => ({ ...keyword, key: `${claimId}|src`, claimId, paperId: "src", passage }) as MapLink;
+    const { leftOut, links } = save([related("c2", TEXT), quoting("c1", first), related("c3", TEXT)]);
+    expect(leftOut).toBe(0);
+    expect(links.map(({ claimId }) => claimId)).toEqual(["c2", "c1", "c3"]);
+    const held = new Set<number>();
+    for (const { quote, passage } of links) {
+      const part = (quote ?? passage!).replace(/^…|…$/g, "");
+      const at = TEXT.indexOf(part);
+      expect(at).toBeGreaterThanOrEqual(0);
+      for (let i = at; i < at + part.length; i++) held.add(i);
+    }
+    expect(held.size).toBeLessThanOrEqual(TEXT.length / 2);
+    // Such a file opens like any other.
+    expect(opened(decodeMapFile(save([related("c2", TEXT), quoting("c1", first), related("c3", TEXT)]).contents)).links).toHaveLength(3);
+  });
+
+  it("leaves nothing out of a paper of ordinary length", () => {
+    const quote = "q".repeat(1_000);
+    const text = `${"An ordinary sentence of the paper. ".repeat(300)}${quote}`;
+    expect(save([quoting("c1", quote), quoting("c2", text.slice(0, 1_000))], text)).toMatchObject({ leftOut: 0, links: [{ quote }, {}] });
   });
 });
 

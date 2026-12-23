@@ -12,6 +12,7 @@ import type { ClaimMap } from "../../lite/lib/map/claim-map";
 import { mapTitle, missingPapers, type SavedMap } from "../../lite/lib/map/content";
 import {
   addOpenedMap,
+  currentWorkspace,
   deleteMap,
   deletePaper,
   effectOfDeleting,
@@ -174,7 +175,54 @@ describe("deleting a paper", () => {
     expect(remove).not.toHaveBeenCalled();
   });
 
-  it("cleans the maps again, for a check that saved its links while the paper was being deleted", async () => {
+  it("changes no map and tells nobody when the browser refuses to delete the paper", async () => {
+    const storage = storageWith(maps());
+    const changes: Change[] = [];
+    const stop = onChange((change) => changes.push(change));
+    const problem = await deletePaper("x", async () => {
+      // An edit made while the browser was trying is kept as well.
+      renameMap("map-x", "Renamed meanwhile", storage);
+      return { ok: false, reason: "Refused." };
+    }, storage);
+    stop();
+    expect(problem).toBe("Refused. Your maps were not changed.");
+    const [first, second, third] = maps();
+    expect(storedMaps(storage)).toEqual([first, { ...second, title: "Renamed meanwhile" }, third]);
+    expect(changes.map(({ kind }) => kind)).toEqual(["maps-saved"]);
+  });
+
+  it("tells the other panels once the paper and its links are gone", async () => {
+    const storage = storageWith(maps());
+    const seen: string[] = [];
+    const stop = onChange((change) => {
+      if (change.kind === "paper-deleted") seen.push(`${change.paperId}: ${/"x"|\|x"/.test(storage.values.get(STATE_KEY)!)}`);
+    });
+    expect(await deletePaper("x", async () => ({ ok: true }), storage)).toBeNull();
+    stop();
+    expect(seen).toEqual(["x: false"]);
+  });
+
+  it("says so when the paper is gone but the maps could not be saved any more", async () => {
+    const storage = storageWith(maps());
+    const changes: Change[] = [];
+    const stop = onChange((change) => changes.push(change));
+    const problem = await deletePaper("x", async () => {
+      storage.full = true;
+      return { ok: true };
+    }, storage);
+    stop();
+    expect(problem).toContain("its links could not be taken out of your maps");
+    // The paper is gone, so the other panels and tabs still have to let go of it.
+    expect(changes).toEqual([{ kind: "paper-deleted", paperId: "x" }]);
+  });
+
+  it("deletes a paper that no map uses, also when the storage of the maps is full", async () => {
+    const storage = storageWith([paperMap("a", ["y"])]);
+    storage.full = true;
+    expect(await deletePaper("x", async () => ({ ok: true }), storage)).toBeNull();
+  });
+
+  it("cleans the maps for a check that saved its links while the paper was being deleted", async () => {
     const storage = storageWith([paperMap("a", ["x", "y"])]);
     const problem = await deletePaper("x", async () => {
       saveMap(paperMap("a", ["x", "y"]), { kind: "replace" }, storage);
@@ -295,6 +343,24 @@ describe("opening a map from a file", () => {
     const settled = storage.values.get(STATE_KEY);
     findPapersOfMaps(here, storage);
     expect(storage.values.get(STATE_KEY)).toBe(settled);
+  });
+
+  it("adds nothing when all data was deleted after the file was picked", async () => {
+    const storage = storageWith([paperMap("a", ["x"])]);
+    const workspace = currentWorkspace(storage);
+    expect(workspace).toBe(NOW);
+    expect(addOpenedMap(fromFile(), here, { workspace }, storage)).toMatchObject({ status: "saved" });
+    await eraseAll(storage, async () => {});
+    const erased = storage.values.get(STATE_KEY);
+    for (const replace of [false, true]) {
+      expect(addOpenedMap(fromFile(), here, { workspace, replace }, storage)).toMatchObject({ status: "problem", reason: expect.stringContaining("Your data was deleted") });
+    }
+    // Also when the new workspace could not be written.
+    storage.values.delete(STATE_KEY);
+    expect(addOpenedMap(fromFile(), here, { workspace }, storage)).toMatchObject({ status: "problem" });
+    expect(storage.values.has(STATE_KEY)).toBe(false);
+    storage.values.set(STATE_KEY, erased!);
+    expect(addOpenedMap(fromFile(), here, { workspace: currentWorkspace(storage) }, storage)).toMatchObject({ status: "saved" });
   });
 
   it("never replaces a map of the same paper without being asked", () => {
