@@ -5,6 +5,7 @@ import { deletePaperDatabase } from "../lib/collection/store";
 import { browserStorage, loadState, resetState, type LoadResult } from "../lib/local-state";
 import { ALLOWED_NETWORK_CALLS, PRIVACY_PROMISE } from "../lib/network-policy";
 import CollectionPanel from "./CollectionPanel";
+import ClaimMapPanel from "./ClaimMapPanel";
 import DiscoveryPanel from "./DiscoveryPanel";
 import MapPanel from "./MapPanel";
 import ModelSettings, { useLocalModel } from "./ModelSettings";
@@ -33,7 +34,7 @@ function LocalData({ view, onReset, onRetry }: { view: View; onReset: () => void
             {view.status === "migrated" ? " It was upgraded to the current format." : null}
           </p>
           <p className="muted">
-            Saved here: your papers&apos; text (below), {view.state.maps.length} maps, {view.state.drafts.length} drafts.
+            Saved here: your papers&apos; text (below), {view.state.maps.length} maps, and your claim drafts.
             It stays after you reload or close the page.
           </p>
         </div>
@@ -133,6 +134,13 @@ export default function LiteShell() {
         <section aria-labelledby="map-heading">
           <h2 id="map-heading">Build a map from a paper</h2>
           <MapPanel model={model.judge} />
+        </section>
+      )}
+
+      {resetting ? null : (
+        <section aria-labelledby="claim-map-heading">
+          <h2 id="claim-map-heading">Build a map from your own claim</h2>
+          <ClaimMapPanel model={model.judge} />
         </section>
       )}
 

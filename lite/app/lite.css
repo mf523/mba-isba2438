@@ -310,3 +310,45 @@ body {
   font-size: 0.875rem;
   font-weight: 600;
 }
+
+/* A claim of the user's own: the field, its counter, and the saved drafts. */
+.lite #claim-input {
+  display: block;
+  width: 100%;
+  margin-top: 0.25rem;
+  padding: 0.4rem 0.6rem;
+  color: inherit;
+  font: inherit;
+  background: #fff;
+  border: 1px solid var(--ink);
+  border-radius: 6px;
+  resize: vertical;
+}
+
+.lite #claim-input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+.lite .saved-drafts {
+  margin-top: 1.25rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--line);
+}
+
+.lite .saved-drafts h3 {
+  font-size: 0.925rem;
+  font-weight: 650;
+}
+
+.lite ul[data-testid="saved-drafts"] {
+  list-style: none;
+}
+
+.lite ul[data-testid="saved-drafts"] li {
+  padding: 0.6rem 0;
+  border-top: 1px solid var(--line);
+}
+
+.lite .draft-text {
+  overflow-wrap: anywhere;
+}

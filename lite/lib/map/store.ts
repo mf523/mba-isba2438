@@ -7,15 +7,21 @@
  * reads return what is valid, writes report a problem the page can show.
  */
 import { browserStorage, loadState, saveState, type StateStorage } from "../local-state";
-import { isPaperMap, MAX_FAILURES, type MapFailure, type PaperMap, type Review } from "./map";
+import { isClaimMap } from "./claim-map";
+import { isPaperMap, mergeFailures, type PaperMap, type Review } from "./map";
 
 export type MapsRead = { maps: PaperMap[]; available: boolean };
 
-/** All valid maps saved in this browser. A damaged envelope yields none; it is not reset here. */
+/**
+ * All valid maps saved in this browser. A damaged envelope yields none; it is
+ * not reset here. The read never creates the workspace: a panel that reads the
+ * maps while it opens cannot make a workspace appear before the shell has
+ * looked for one.
+ */
 export function readMaps(): MapsRead {
   const storage = browserStorage();
   if (!storage) return { maps: [], available: false };
-  const load = loadState(storage);
+  const load = loadState(storage, undefined, { create: false });
   if (load.status !== "new" && load.status !== "loaded" && load.status !== "migrated") {
     return { maps: [], available: false };
   }
@@ -64,9 +70,13 @@ export function saveMap(
   const current = load.state.maps.filter(isPaperMap);
   const same = current.find((candidate) => candidate.rootPaperId === updated.rootPaperId);
   const merged = same ? applyEdit(same, updated, edit) : updated;
-  const next = current
-    .filter((candidate) => candidate.rootPaperId !== updated.rootPaperId)
-    .concat(merged);
+  // The maps built from the user's own claim are kept as they are.
+  const claimMaps = load.state.maps.filter(isClaimMap);
+  const next: unknown[] = [
+    ...claimMaps,
+    ...current.filter((candidate) => candidate.rootPaperId !== updated.rootPaperId),
+    merged,
+  ];
   const saved = saveState(storage, { ...load.state, maps: next });
   if (!saved.ok) return { map: merged, problem: saved.reason };
   return { map: merged, problem: null };
@@ -122,14 +132,4 @@ function applyEdit(current: PaperMap, updated: PaperMap, edit: MapEdit): PaperMa
   }
 }
 
-/** Stored suppression records accumulate across tabs, deduplicated and capped. */
-function mergeFailures(current: MapFailure[], updated: MapFailure[]): MapFailure[] {
-  const merged = [...current];
-  for (const failure of updated) {
-    if (!merged.some(({ key, reason }) => key === failure.key && reason === failure.reason)) merged.push(failure);
-  }
-  return merged.length > MAX_FAILURES ? merged.slice(merged.length - MAX_FAILURES) : merged;
-}
-
-export const NEW_MAP_ID = () =>
-  (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`);
+export { NEW_MAP_ID } from "./map";

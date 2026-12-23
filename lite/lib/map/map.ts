@@ -23,6 +23,9 @@ import type { Judgment, Relation } from "../model/judgment";
 import type { Claim } from "../collection/records";
 
 export const MAP_SCHEMA_VERSION = 1;
+/** A new map id. Every map — from a paper or from the user's own claim — gets one. */
+export const NEW_MAP_ID = () =>
+  (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`);
 /** How many claims are preselected when a paper is first chosen (L-4: the first ones). */
 export const PRESELECTED_CLAIMS = 3;
 /** At most this many evidence links are kept per claim (fresh results first). */
@@ -229,38 +232,48 @@ export async function buildClaimEvidence(
 }
 
 /**
- * Re-checks a map against the current collection and merges the result with
- * what is already on it: review choices and removals are kept, new papers can
- * add links, and suppression records accumulate (deduplicated, capped).
- * A claim's removed candidates are excluded before the ranking cap is
- * applied, so a paper that was crowded out by removed matches can appear.
+ * The evidence of a set of claims against the current collection, merged with
+ * what a map already holds: earlier verified judgments are kept (only while
+ * their quotes still verify), review choices and removals are kept, new
+ * papers can add links, and suppression records accumulate (deduplicated,
+ * capped). A claim's removed candidates are excluded before the ranking cap
+ * is applied, so a paper that was crowded out by removed matches can appear.
+ *
+ * The root paper of a map is never a source for its own claims
+ * (`excludePaperId`). A map whose root is the user's own claim has no root
+ * paper, and passes `null`: every paper in the collection is a source.
  */
-export async function recheckMap(map: PaperMap, args: {
+export async function recheckClaims(args: {
+  claims: readonly Claim[];
+  claimIds: readonly string[];
+  links: readonly MapLink[];
+  removed: readonly string[];
+  failures: readonly MapFailure[];
+  excludePaperId?: string | null;
   papers: readonly SearchPaper[];
   textOf: TextSource;
   judge: Judge | null | undefined;
   signal: AbortSignal;
-  now: () => Date;
-}): Promise<PaperMap> {
-  const { papers, textOf, judge, signal, now } = args;
+}): Promise<{ links: MapLink[]; failures: MapFailure[] }> {
+  const { claims, claimIds, textOf, judge, signal } = args;
   const links: MapLink[] = [];
-  const failures: MapFailure[] = [...map.failures];
-  const removed = new Set(map.removed);
+  const failures: MapFailure[] = [...args.failures];
+  const removed = new Set(args.removed);
 
-  for (const claimId of map.claimIds) {
-    const claim = map.claims.find((candidate) => candidate.id === claimId);
+  for (const claimId of claimIds) {
+    const claim = claims.find((candidate) => candidate.id === claimId);
     if (!claim) continue;
     signal.throwIfAborted();
     const removedPaperIds = new Set(
-      map.removed.flatMap((key) => {
+      args.removed.flatMap((key) => {
         const separator = key.indexOf("|");
         return separator >= 0 && key.slice(0, separator) === claim.id ? [key.slice(separator + 1)] : [];
       }),
     );
     const candidates = findRelated(
       claim.text,
-      papers.filter((paper) => paper.id !== map.rootPaperId && !removedPaperIds.has(paper.id)),
-      map.rootPaperId,
+      args.papers.filter((paper) => paper.id !== args.excludePaperId && !removedPaperIds.has(paper.id)),
+      args.excludePaperId ?? undefined,
     );
     const evidence = await buildClaimEvidence(
       claim,
@@ -268,7 +281,7 @@ export async function recheckMap(map: PaperMap, args: {
       judge,
       textOf,
       signal,
-      map.links.filter((link) => link.claimId === claimId),
+      args.links.filter((link) => link.claimId === claimId),
     );
     for (const link of evidence.links) {
       if (!removed.has(link.key)) links.push(link);
@@ -280,12 +293,79 @@ export async function recheckMap(map: PaperMap, args: {
   }
 
   return {
+    links,
+    failures: failures.length > MAX_FAILURES ? failures.slice(failures.length - MAX_FAILURES) : failures,
+  };
+}
+
+/**
+ * Re-checks a map against the current collection and merges the result with
+ * what is already on it: review choices and removals are kept, new papers can
+ * add links, and suppression records accumulate (deduplicated, capped).
+ */
+export async function recheckMap(map: PaperMap, args: {
+  papers: readonly SearchPaper[];
+  textOf: TextSource;
+  judge: Judge | null | undefined;
+  signal: AbortSignal;
+  now: () => Date;
+}): Promise<PaperMap> {
+  const { textOf, judge, signal, now } = args;
+  const { links, failures } = await recheckClaims({
+    claims: map.claims,
+    claimIds: map.claimIds,
+    links: map.links,
+    removed: map.removed,
+    failures: map.failures,
+    excludePaperId: map.rootPaperId,
+    papers: args.papers,
+    textOf,
+    judge,
+    signal,
+  });
+
+  return {
     ...map,
     reviews: { ...map.reviews },
-    removed: [...removed],
-    failures: failures.length > MAX_FAILURES ? failures.slice(failures.length - MAX_FAILURES) : failures,
+    removed: [...new Set(map.removed)],
+    failures,
     links,
     builtAt: now().toISOString(),
+  };
+}
+
+/**
+ * Verifies the links of a map against the stored text of their sources: a
+ * judged link whose quote cannot be found is suppressed with its diagnosable
+ * failure, and keyword links are kept untouched.
+ */
+export async function verifyMapLinks(
+  links: readonly MapLink[],
+  failures: readonly MapFailure[],
+  textOf: TextSource,
+): Promise<{ links: MapLink[]; failures: MapFailure[]; hidden: number }> {
+  const found: MapFailure[] = [];
+  const kept: MapLink[] = [];
+  let hidden = 0;
+  for (const link of links) {
+    if (link.kind === "judged") {
+      const verified = await verifyJudged(link, found, textOf);
+      if (verified) kept.push(verified);
+      else hidden++;
+    } else {
+      kept.push(link);
+    }
+  }
+  // Record the new failures alongside the stored ones, deduplicated and capped.
+  const merged = [...failures];
+  for (const failure of found) {
+    const same = ({ key, reason }: MapFailure) => key === failure.key && reason === failure.reason;
+    if (!merged.some(same)) merged.push(failure);
+  }
+  return {
+    links: kept,
+    failures: merged.length > MAX_FAILURES ? merged.slice(merged.length - MAX_FAILURES) : merged,
+    hidden,
   };
 }
 
@@ -299,32 +379,20 @@ export async function verifySavedMap(
   map: PaperMap,
   textOf: TextSource,
 ): Promise<{ map: PaperMap; hidden: number }> {
-  const failures: MapFailure[] = [];
-  const links: MapLink[] = [];
-  let hidden = 0;
-  for (const link of map.links) {
-    if (link.kind === "judged") {
-      const verified = await verifyJudged(link, failures, textOf);
-      if (verified) links.push(verified);
-      else hidden++;
-    } else {
-      links.push(link);
-    }
-  }
-  // Record the new failures alongside the stored ones, deduplicated and capped.
-  const merged = [...map.failures];
-  for (const failure of failures) {
-    const same = ({ key, reason }: MapFailure) => key === failure.key && reason === failure.reason;
-    if (!merged.some(same)) merged.push(failure);
-  }
+  const result = await verifyMapLinks(map.links, map.failures, textOf);
   return {
-    map: {
-      ...map,
-      links,
-      failures: merged.length > MAX_FAILURES ? merged.slice(merged.length - MAX_FAILURES) : merged,
-    },
-    hidden,
+    map: { ...map, links: result.links, failures: result.failures },
+    hidden: result.hidden,
   };
+}
+
+/** Stored suppression records accumulate across tabs, deduplicated and capped. */
+export function mergeFailures(current: readonly MapFailure[], updated: readonly MapFailure[]): MapFailure[] {
+  const merged = [...current];
+  for (const failure of updated) {
+    if (!merged.some(({ key, reason }) => key === failure.key && reason === failure.reason)) merged.push(failure);
+  }
+  return merged.length > MAX_FAILURES ? merged.slice(merged.length - MAX_FAILURES) : merged;
 }
 
 /** True for a well-formed map read back from storage; anything else is dropped, never guessed at. */
