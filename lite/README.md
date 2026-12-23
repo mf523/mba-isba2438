@@ -16,7 +16,7 @@ Under **Your papers**, click **Try an example collection** to download five publ
 
 Once all five downloads finish, Lite adds the PDFs to your current collection and reads them in your browser. You can use them to build or check a map as soon as each paper is ready. Enable local judging to see what relations the model finds for the selected claims. In keyword-only mode, links are marked **Related, not judged**.
 
-If a download fails, your existing collection and maps are still available. Click **Try an example collection** again to retry the downloads. Lite skips PDFs whose contents are already in your collection.
+You can add your own PDFs while the examples download. A download times out after 30 seconds without progress. If a download fails, your existing collection and maps are still available. Click **Try an example collection** again to retry the downloads or to resume reading the examples if you reloaded before they were ready. Lite skips PDFs whose contents are already in your collection.
 
 ## Your papers: folder or files
 

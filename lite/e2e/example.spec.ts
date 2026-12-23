@@ -35,13 +35,14 @@ const modelUrls = MODEL_ASSETS.map(({ url }) => url);
 async function watchDownloads(context: BrowserContext, baseURL: string) {
   const origin = new URL(baseURL).origin;
   const basePath = new URL(baseURL).pathname.replace(/\/$/, "");
-  const calls = { examples: [] as string[], unexpected: [] as string[], fail: false };
+  const calls = { examples: [] as string[], unexpected: [] as string[], fail: false, resume: Promise.resolve() };
   await context.route("**/*", async (route) => {
     const request = route.request();
     const url = new URL(request.url());
     if (request.method() === "GET" && !request.postData()) {
       if (exampleUrls.includes(url.href)) {
         calls.examples.push(url.href);
+        await calls.resume;
         const id = url.pathname.split("/").at(-1)!;
         if (calls.fail && id === "2009.06732v3") {
           await route.abort("internetdisconnected");
@@ -190,21 +191,79 @@ test("an unreachable arXiv download leaves existing papers and map reviews usabl
   await expect(page.getByTestId("progress-count")).toHaveText("2 of 2 papers ready");
   await expect(link).toContainText("You agree with this link.");
 
+  await page.getByTestId("pick-files-input").setInputFiles({
+    name: "Field notes.pdf",
+    mimeType: "application/pdf",
+    buffer: Buffer.from(paper("Field notes", "The wetland survey covered five sites.")),
+  });
+  await expect(page.getByTestId("progress-count")).toHaveText("3 of 3 papers ready");
+  await expect(failure).toBeHidden();
+
   await page.waitForLoadState("networkidle");
   calls.examples.length = 0;
   calls.fail = false;
   await exampleButton(page).click();
   await expect(failure).toBeHidden();
-  await expect(page.getByTestId("progress-count")).toHaveText("7 of 7 papers ready");
+  await expect(page.getByTestId("progress-count")).toHaveText("8 of 8 papers ready");
   await expect(link).toContainText("You agree with this link.");
   expect(calls.examples.sort()).toEqual([...exampleUrls].sort());
 
   await exampleButton(page).click();
   await expect(page.getByTestId("collection-notice")).toContainText("5 already in your collection");
-  await expect(page.getByTestId("progress-count")).toHaveText("7 of 7 papers ready");
+  await expect(page.getByTestId("progress-count")).toHaveText("8 of 8 papers ready");
   await page.reload();
-  await expect(page.getByTestId("progress-count")).toHaveText("7 of 7 papers ready");
+  await expect(page.getByTestId("progress-count")).toHaveText("8 of 8 papers ready");
   await map(page).getByLabel("Start from a paper").selectOption(inputs[0].title);
   await expect(link).toContainText("You agree with this link.");
+  expect(calls.unexpected).toEqual([]);
+});
+
+test("both pickers add PDFs while arXiv is downloading and a picked copy is kept only once", async ({
+  context, page, baseURL,
+}) => {
+  const calls = await watchDownloads(context, baseURL!);
+  const pending = Promise.withResolvers<void>();
+  calls.resume = pending.promise;
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "showDirectoryPicker", {
+      value: async () => (await navigator.storage.getDirectory()).getDirectoryHandle("My papers"),
+    });
+  });
+  await page.goto(".");
+  await page.evaluate(async (pdf) => {
+    const root = await navigator.storage.getDirectory();
+    const directory = await root.getDirectoryHandle("My papers", { create: true });
+    const file = await directory.getFileHandle("My notes.pdf", { create: true });
+    const writer = await file.createWritable();
+    await writer.write(Uint8Array.from(atob(pdf), (character) => character.charCodeAt(0)));
+    await writer.close();
+  }, Buffer.from(paper("My notes", "This study documents a sequence of observations.")).toString("base64"));
+
+  try {
+    await exampleButton(page).click();
+    const downloading = page.getByRole("status").filter({ hasText: "Downloading 5 PDFs from arXiv" });
+    await expect(downloading).toBeVisible();
+    await expect(exampleButton(page)).toBeDisabled();
+
+    await page.getByRole("button", { name: "Pick a folder of PDFs" }).click();
+    await expect(page.getByTestId("progress-count")).toHaveText("1 of 1 paper ready");
+    const chooser = page.waitForEvent("filechooser");
+    await page.getByRole("button", { name: "Or pick PDF files" }).click();
+    await (await chooser).setFiles({
+      name: "My copy of RoFormer.pdf",
+      mimeType: "application/pdf",
+      buffer: Buffer.from(fixtures.get("2104.09864v5")!),
+    });
+    await expect(page.getByTestId("progress-count")).toHaveText("2 of 2 papers ready");
+    await expect(downloading).toBeVisible();
+  } finally {
+    pending.resolve();
+  }
+
+  await expect(page.getByTestId("progress-count")).toHaveText("6 of 6 papers ready");
+  await expect(page.getByTestId("collection-notice")).toContainText("4 new, 1 already in your collection");
+  await expect(page.getByTestId("paper").filter({ hasText: "My copy of RoFormer.pdf" })).toHaveCount(1);
+  await expect(exampleButton(page)).toBeEnabled();
+  expect(calls.examples.sort()).toEqual([...exampleUrls].sort());
   expect(calls.unexpected).toEqual([]);
 });

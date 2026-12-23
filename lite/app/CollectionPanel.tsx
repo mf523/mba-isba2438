@@ -200,7 +200,7 @@ export default function CollectionPanel() {
   const [folderSupported, setFolderSupported] = useState<boolean | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [example, setExample] = useState<"idle" | "downloading" | "failed">("idle");
+  const [example, setExample] = useState<"idle" | "downloading" | "adding" | "failed">("idle");
   const exampleRequest = useRef<AbortController | null>(null);
   const filesInput = useRef<HTMLInputElement>(null);
   const retryInput = useRef<HTMLInputElement>(null);
@@ -217,12 +217,17 @@ export default function CollectionPanel() {
     return <p className="muted">Opening your collection…</p>;
   }
 
-  const run = async (action: () => Promise<AddSummary | null>, where?: string) => {
+  const run = async (action: () => Promise<AddSummary | null>) => {
     setBusy(true);
     setNotice(null);
     try {
       const summary = await action();
-      if (summary) setNotice(describeAdd(summary, where));
+      if (summary) {
+        setNotice(describeAdd(summary));
+        if (summary.added || summary.reattached) {
+          setExample((current) => current === "failed" ? "idle" : current);
+        }
+      }
     } finally {
       setBusy(false);
     }
@@ -241,25 +246,26 @@ export default function CollectionPanel() {
       return collection.useFolder(handle);
     });
 
-  const tryExample = () => {
+  const tryExample = async () => {
     if (exampleRequest.current) return;
     const request = new AbortController();
     exampleRequest.current = request;
     setExample("downloading");
-    void run(async () => {
-      let files: File[];
-      try {
-        files = await downloadExamplePapers(request.signal);
-      } catch {
-        if (!request.signal.aborted) setExample("failed");
-        return null;
+    setNotice(null);
+    try {
+      const files = await downloadExamplePapers(request.signal).catch(() => null);
+      if (request.signal.aborted) return;
+      if (!files) {
+        setExample("failed");
+        return;
       }
-      if (request.signal.aborted) return null;
-      setExample("idle");
-      return collection.addFiles(files);
-    }, "from arXiv").finally(() => {
+      setExample("adding");
+      const summary = await collection.addFiles(files);
+      if (!request.signal.aborted) setNotice(describeAdd(summary, "from arXiv"));
+    } finally {
       exampleRequest.current = null;
-    });
+      if (!request.signal.aborted) setExample((current) => current === "failed" ? "failed" : "idle");
+    }
   };
 
   const { progress, papers, folder } = snapshot;
@@ -283,7 +289,7 @@ export default function CollectionPanel() {
         <button type="button" className={folderSupported ? undefined : "primary"} onClick={() => filesInput.current?.click()} disabled={busy}>
           {folderSupported ? "Or pick PDF files" : "Pick PDF files"}
         </button>
-        <button type="button" onClick={tryExample} disabled={busy}>
+        <button type="button" onClick={tryExample} disabled={busy || example === "downloading" || example === "adding"}>
           Try an example collection
         </button>
         <input
@@ -320,6 +326,7 @@ export default function CollectionPanel() {
       {example === "downloading" ? (
         <p role="status">Downloading {EXAMPLE_ARXIV_IDS.length} PDFs from arXiv…</p>
       ) : null}
+      {example === "adding" ? <p role="status">Adding the example PDFs to your collection…</p> : null}
       {example === "failed" ? (
         <p role="alert" className="problem">
           The example PDFs could not be downloaded from arXiv. Choose <strong>Try an example collection</strong> to retry.
