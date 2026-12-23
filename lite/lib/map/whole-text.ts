@@ -13,13 +13,14 @@
  *   first, or after the last).
  *
  * The last two must be whole words in the file's text too, so the "no" in
- * "nothing" is not the sentence "No.". What is missing of a word that was cut
- * off does not count as missing. A stretch of a file's text covers one stretch
- * of the paper, once: a sentence is not the whole of a paper that says it
- * twice. In the paper, pieces may overlap: "Adults only" covers the "only" that
- * is missing after a quote that ends in "Adults". The words of a text can be
- * divided between places of the paper, but not the letters of a word. The headings "Abstract" and
- * "Introduction", which the claim reader takes off, count as covered.
+ * "nothing" is not the sentence "No.". What is missing of a word that the file
+ * cut off does not count as missing. A stretch of a file's text covers one
+ * stretch of the paper, once: a sentence is not the whole of a paper that says
+ * it twice. The words of a text can be divided between places of the paper, but
+ * not the letters of a word. In the paper, pieces may overlap: "Adults only"
+ * covers the "only" that is missing after a quote that ends in "Adults". The
+ * headings "Abstract" and "Introduction", which the claim reader takes off,
+ * count as covered.
  *
  * When the paper repeats itself, a text fits in several places, and it depends
  * on the other texts which one it is needed for. So the places are searched, not
