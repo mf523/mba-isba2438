@@ -85,8 +85,8 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
   // when the claim changes, and it is started again when that claim is
   // written once more, so its map comes back with it.
   const verifying = useRef<string | null>(null);
-  // True while a saved map is being read and verified.
-  const opening = useRef(false);
+  // The claim whose saved map is being read and verified right now.
+  const opening = useRef<string | null>(null);
   // The papers that are ready, once they are known: a map from a file may need others.
   const [ready, setReady] = useState<readonly { id: string }[] | null>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -108,7 +108,7 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
     // The operation that owned `busy` no longer does, and its answer is
     // dropped when it arrives.
     opSeq.current += 1;
-    opening.current = false;
+    opening.current = null;
     setBusy(false);
     setStatus("");
   }
@@ -122,7 +122,7 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
     const seq = ++opSeq.current;
     const id = claimOf(text).id;
     verifying.current = id;
-    opening.current = false;
+    opening.current = null;
     setVerifyProblem("");
     const stored = readClaimMaps();
     const found = stored.maps.find((candidate) => candidate.claimId === id);
@@ -136,7 +136,7 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
       setHiddenCount(null);
       return;
     }
-    opening.current = true;
+    opening.current = text;
     try {
       const fresh = await readSearchPapers();
       if (opSeq.current !== seq) return;
@@ -162,7 +162,7 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
       setHiddenCount(null);
       setVerifyProblem("The saved papers could not be opened, so this map was not verified. Try again.");
     } finally {
-      if (opSeq.current === seq) opening.current = false;
+      if (opSeq.current === seq) opening.current = null;
     }
   }, [showMap]);
 
@@ -247,12 +247,12 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
         setMap((shown) => shown && mapRef.current);
       }
       // The saved map no longer holds the paper's links: it is read again.
-      if (reopen) void showSavedMap(claim);
+      if (reopen !== null) void showSavedMap(reopen);
     } else if (change.kind === "papers-changed") {
       const wasMissing = map && ready ? missingPapers(map, ready).length : 0;
       setReady(change.ready);
       // A map from a file may have found its papers: its quotes can be checked now.
-      if (opening.current || wasMissing) void showSavedMap(claim);
+      if (opening.current !== null || wasMissing) void showSavedMap(opening.current ?? claim);
     }
   });
 
@@ -360,7 +360,7 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
     const controller = new AbortController();
     active.current = controller;
     const seq = ++opSeq.current;
-    opening.current = false;
+    opening.current = null;
     setBusy(true);
     setProblem("");
     setVerifyProblem("");

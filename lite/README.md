@@ -8,7 +8,7 @@ rules are recorded in [docs/claimatlas-lite-preview.md](../docs/claimatlas-lite-
 
 **Your papers never leave your computer.**
 
-What is here so far: the Lite page with the privacy promise and network disclosure, and the browser-local storage contract (Linear LRR-2); picking and reading your own PDF collection (LRR-3); local model settings and discovery across saved paper text (LRR-4); building an evidence map from one paper, with review and re-check (LRR-5); building an evidence map from a claim of your own, with an auto-draft and a list of saved drafts (LRR-6); and the example collection (LRR-8). Claim editing in place and export come in later slices.
+What is here so far: the Lite page with the privacy promise and network disclosure, and the browser-local storage contract (Linear LRR-2); picking and reading your own PDF collection (LRR-3); local model settings and discovery across saved paper text (LRR-4); building an evidence map from one paper, with review and re-check (LRR-5); building an evidence map from a claim of your own, with an auto-draft and a list of saved drafts (LRR-6); the example collection (LRR-8); and managing maps and papers, Markdown export, map files and **Delete all my data** (LRR-7).
 
 ## Try an example collection
 
@@ -92,6 +92,47 @@ The auto-draft is the working copy: it is written to this browser as you type, s
 
 The map is stored in the workspace envelope in `localStorage` (`state.maps`), next to the maps built from a paper, and is validated on the way back in (`isClaimMap`). The same claim always leads to the same map: two claims that differ only in spacing or capitalisation are the same claim, the same way the saved list treats them.
 
+## Your maps: rename, delete, export
+
+**Your maps** lists every map saved in this browser, whether it started from a paper or from your own claim. **Open** shows it in the panel it was built in.
+
+- **Rename** gives a map a name of up to 200 characters. Without one, a map is named after its paper or its claim.
+- **Delete map** asks first, then deletes the map with its links and review choices. Your papers are kept.
+- **Remove claim**, next to each claim of a map built from a paper, takes the claim out of the map with its links, review choices and removed links. The claim stays in the list above the map, unticked: tick it and use **Find evidence** to map it afresh. A map built from your own claim has only that claim, so delete the map instead.
+- **Export Markdown** downloads the map as a literature-review scaffold, with the same content as the full edition's export: the name, your own claim if the map starts from one, each claim, and for each link the relation, the review state (`VERIFIED` for Agree, `REJECTED` for Disagree, `UNREVIEWED`), the paper's title, the quote and the model's reason. A keyword match is labelled **Related, not judged** and carries a short excerpt.
+
+**Delete paper**, under **Your papers**, deletes a paper's record, text and claims from this browser. The PDF on your computer is not touched. Its links go from every map, with their review choices. A map that *started* from the paper is deleted too, because all of its claims are the paper's; the confirmation names that map and counts the other links before anything happens. If the PDF is still in the remembered folder, **Check for new papers** adds it again as a new paper.
+
+## Map files: keep a map, or move it to another browser
+
+**Save map to file** downloads one map as a `.claimatlas-map.json` file. **Open map file** adds it to the maps in this browser, or in another browser or on another computer. Both work on your computer only; nothing is uploaded.
+
+| A map file holds | It does not hold |
+|---|---|
+| the map's name and its claims | the PDFs |
+| the links, with relation, quote and the model's reason | the papers' extracted text |
+| your Agree and Disagree choices, and which links you removed | your other maps, drafts and settings |
+| the title of each paper the map uses | file names and folder names |
+| a fingerprint of each PDF (a SHA-256 hash, which cannot be turned back into the paper) | the downloaded model |
+
+A keyword match has no quote. This browser keeps the matching passage, but a file carries only an excerpt of at most 280 characters, and never more than half of the passage.
+
+**Without the papers.** A map opened where its papers are not in the collection shows its quotes and your choices as they were saved. Lite cannot check those quotes there, and says so next to each one. **Find evidence** is off, because looking for evidence means reading the papers, and the page lists which ones are missing.
+
+**To use Find evidence again,** add the same PDF files under **Your papers**. Lite recognises them by their contents, whatever their names. When every paper of the map is ready, **Find evidence** comes back without a reload, and the quotes are checked against the papers' text as usual: a quote that is not there is hidden. A different copy of a paper (another version, or a PDF that was saved again) is not recognised. If you no longer have a paper that is linked as evidence, remove its links instead.
+
+**One map per paper or claim.** If you already have a map of the same paper or claim, Lite asks before the file replaces it.
+
+**When a file cannot be opened,** the page says why and changes nothing: it is not a map file, it is damaged, or it was saved by a newer version of Lite. Files from older versions are brought up to date as they are opened; one that is too old for that is refused with a message.
+
+## Delete all my data
+
+**Delete all my data**, under **Your data in this browser**, asks first and then deletes everything Lite saved in this browser: maps, the papers' text and claims, the claim drafts, the remembered folder and settings. It also empties Lite in other open tabs. It cannot be undone, so save the maps you want to keep to files first. If something could not be deleted, the page says what is left.
+
+It does not touch your PDFs, files you downloaded, or data of other sites, including the full edition.
+
+**The downloaded model is separate.** It holds none of your data and takes a long time to download again, so it is kept. Choose **Remove downloaded model** in Settings to delete it.
+
 ## Lite and the full edition
 
 | | Full edition (repo root) | Lite (`lite/`) |
@@ -137,6 +178,14 @@ Lite keeps workspace metadata in this browser's `localStorage`, under keys that 
 - **Isolation:** Lite never reads, writes or removes keys outside its prefix. The full edition's keys (`claimatlas.*`) are untouched even when both run on the same origin, for example during development.
 - `claimatlas-lite:drafts` holds the claim drafts — the auto-draft and the list of saved drafts — in their own versioned envelope (`lib/drafts/store.ts`). They have a key of their own so that drafts that cannot be read can be reset without touching the papers or the maps; a draft longer than 500 characters is never stored. The rules for a claim — the length limit and the way two claims are compared — live in `lib/claim-text.ts`, so the page, the store and the map read the same claim. `state.drafts` in the workspace envelope is not used.
 
+- Maps are in `state.maps`. `lib/map/store.ts` and `lib/map/claim-store.ts` save the edits of one map; `lib/map/manage.ts` renames, deletes and adds maps and takes a deleted paper out of all of them. A map may have a `title`, and a map from a file has `sources`: its papers with their fingerprints. Both fields are optional, so the envelope's version did not change.
+- `lib/changes.ts` tells every panel, and through a `BroadcastChannel` every other Lite tab, about a deleted paper, a deleted map or an erasure. Running checks stop, so their results cannot bring deleted data back.
+- `lib/erase.ts` is **Delete all my data** and **Reset Lite data in this browser**: it deletes the paper database and every `claimatlas-lite:` key. Cache Storage, where the model is, is not touched.
+
+### Map files (`lib/map/map-file.ts`)
+
+A file is `{ format: "claimatlas-lite-map", formatVersion, savedAt, map, papers }`. The current `formatVersion` is `1`. To change the shape, raise `MAP_FILE_VERSION` and add the step from the previous version to `MAP_FILE_MIGRATIONS`. A file is checked completely before anything is saved, and only known fields are read from it. Links from a file carry `fromFile`, which is what lets their quotes be shown while their paper is absent.
+
 ### Paper collection (`lib/collection/`)
 
 localStorage holds only a few MB, so papers live in IndexedDB, in a database named `claimatlas-lite` (`store.ts`):
@@ -163,12 +212,13 @@ npm run lite:serve      # serve lite/out on http://127.0.0.1:3200, like a static
 npm run lite:test:e2e   # browser tests against the built site (needs lite:build first)
 ```
 
-Unit tests for storage, claims, the map rules, the collection, the model contract, keyword discovery and the artifact check run with the rest of the repo's unit tests (`npm test`): `tests/unit/lite-local-state.test.ts`, `tests/unit/lite-collection.test.ts`, `tests/unit/lite-claims.test.ts`, `tests/unit/lite-map.test.ts`, `tests/unit/lite-drafts.test.ts`, `tests/unit/lite-claim-map.test.ts`, `tests/unit/lite-model.test.ts` and `tests/unit/lite-artifact-check.test.ts`. Test PDFs (text, scanned, blank, broken) are generated by `test-support/pdfs.ts`; none are committed.
+Unit tests for storage, claims, the map rules, the collection, the model contract, keyword discovery and the artifact check run with the rest of the repo's unit tests (`npm test`): `tests/unit/lite-local-state.test.ts`, `tests/unit/lite-collection.test.ts`, `tests/unit/lite-claims.test.ts`, `tests/unit/lite-map.test.ts`, `tests/unit/lite-drafts.test.ts`, `tests/unit/lite-claim-map.test.ts`, `tests/unit/lite-model.test.ts`, `tests/unit/lite-map-file.test.ts` (round trip, versions, damaged files), `tests/unit/lite-markdown.test.ts` (the same map through the full edition's export route and Lite's, compared as text), `tests/unit/lite-manage.test.ts` (rename, delete, the paper cascade, erasure) and `tests/unit/lite-artifact-check.test.ts`. Test PDFs (text, scanned, blank, broken) are generated by `test-support/pdfs.ts`; none are committed.
 
 ## What the checks guarantee
 
 - **Artifact check** (`lite:build` / `lite:check`): the output contains only page file types (no PDF, JSON data or database files), a 1 MB limit for regular page files, a 2.5 MB limit for the pdf.js reader script (recognised by its own error text) and a 6.5 MB limit for the deferred WebLLM runtime, no full-edition route, no `/api/` call, no sign-in, account or billing route, no analytics, tracking, beacon or error-reporting code, no corpus paper title from `prisma/corpus/manifest.json`, no demo user, no sample map, and only the pinned model asset URLs plus inert library and framework references (documentation links, XML namespaces, and the placeholder URL bases pdf.js passes to the URL parser). Turbopack also copies each worker's TypeScript source into `_next/static/media/`. Nothing refers to those copies, so `scripts/prune-worker-source.mjs` deletes them before the check, and only when no output file names them.
 - **Collection browser tests** (`lite/e2e/collection.spec.ts`): folder path (a real directory handle from the origin-private file system stands in for the folder dialog): pick, remember across reload, **Check for new papers** without duplicates, a different same-named and same-sized PDF in a subfolder added as a new paper, Retry reading a file fixed in the folder during the same visit. Multi-file path (folder API removed): scanned, broken and blank PDFs fail with their reasons; after a reload, waiting and failed papers ask for their files and continue; picking the same files again adds nothing, while a different same-named and same-sized PDF is added; **Pick a corrected copy** retries a failed paper in the same visit. Storage holds records and text only (no binary data, no Cache Storage or OPFS copies). Reset deletes the collection and clears the claim and results under **Find related papers**. No network call beyond the page and its scripts. **30-PDF responsiveness**, for both paths: 30 PDFs of 20 pages, about 1 MB each. The test checks that the first paper's text can be opened before the rest are done and that progress counts up paper by paper. It fails if a 50 ms timer is delayed by 200 ms or more, or if any main-thread task takes 200 ms or more. Measurements are printed and attached to the test result.
 - **Browser tests** (`lite/e2e/shell.spec.ts`, `lite/e2e/model.spec.ts`, `lite/e2e/map.spec.ts` and `lite/e2e/claim-map.spec.ts`): the first screen shows the exact promise and disclosure. State survives reloads and leaves full-edition keys alone. Corrupt and newer-version state fail visibly and reset without an uncaught error. Loading the shell uses same-origin GETs. The model tests stage small fixture responses and verify exact request URLs after consent, zero model requests after a decline or when reusing the cache, removal isolation, and keyword links across the fallback paths. They also check that Reset cancels a running search, stops a running judgment in the model worker and can judge again without another download, and that the consent dialog and discovery panel get their styles. The map tests cover the slice end to end: claims offered only from abstract and introduction sections the parser identifies (by the PDF's typesetting or, when the headings are set like the body, by the text fallback), with preselection (including inline abstracts and unnumbered boundaries), the root paper never appearing as a source, keyword-only maps labelled **Related, not judged**, a judged link shown with relation, quote and reason, Agree/Remove persistence across a reload, a link removed in one tab not coming back when the other tab re-checks the map with **Find evidence** (the saved map is read from storage before ranking, so the freed link slot refills from the papers still in the collection), a paper whose stored claims are offered without re-reading its text, a selected claim that waits for its first link surviving another tab's checkbox edit and gaining its link when a matching paper is added, and a tick made in one tab after another opened surviving the same-list edit across a reload, a real PDF ingested through the page that becomes pickable and reviewable without a reload and joins the map on re-check, a delayed re-check where a link removed mid-run stays removed and switching roots restores the controls, and a judgment whose quote no longer matches the stored text being suppressed immediately on reopening with a diagnosable message and its review choice kept. The claim-map tests cover the personal-claim slice: the auto-draft surviving a reload and being cleared on purpose, a claim of 501 characters refused with a visible error while the valid draft is kept, a saved draft reused, deleted and never saved twice, unreadable drafts reset with a message while the workspace is untouched, a map built from the claim with every paper of the collection as a source, keyword-only links labelled **Related, not judged**, a review choice surviving a reload, and a judged link shown with its relation and its exact quote. They also cover the guarantees around that map: a first visit says that a new workspace was just created, a link whose quote is gone stays hidden when another link is reviewed, no map is shown when the papers cannot be read to verify it, the map and the message about it disappear when the claim changes, a check that answers after the claim changed is dropped, the judgments that were suppressed in a build are reported, **Find evidence** keeps the removals and the reviews when the workspace cannot be opened, **Find evidence** keeps the removals and the reviews that the browser refused to save, a removal and a review made while a check runs are kept when the workspace is damaged, **Use this draft** never shows the map of another claim, **Use this draft** keeps the map on the screen when the workspace cannot be opened, and the complaint about a map that was not verified goes when the papers can be read again. Non-colour state (written-out labels, `aria-pressed`) is checked in both paths.
+- **Management browser tests** (`lite/e2e/manage.spec.ts`), with real PDFs: rename, Markdown export, save to a file, **Delete all my data** (with a remembered folder, drafts and settings, and the model kept), open the file without its papers, and **Find evidence** coming back when the same PDFs are added. Also a map of the user's own claim, files that cannot be opened, replacing a map only after a confirmation, deleting a paper or a map while another tab shows it or a check runs, and removing a claim.
 
 The browser tests must also pass below a base path, because the daily preview runs them that way. Set `CLAIMATLAS_LITE_BASE_PATH=/mba-isba2438` for both `npm run lite:build` and `npm run lite:test:e2e`.
