@@ -27,11 +27,12 @@
  */
 const RUN = 12;
 /**
- * The most steps of that search. Papers that people write take a few. A made-up
- * one that repeats the same few words all over can need more: it then counts as
+ * The most steps of that search, and fewer when the paper and the texts share so many pieces that a step takes long.
+ * Papers that people write take a few. One that repeats the same few words all over can need more: it then counts as
  * held, because a file must never hold a whole paper.
  */
-const MAX_STEPS = 3_000;
+const MAX_STEPS = 500;
+const MAX_PIECES_SEEN = 1_000_000;
 
 type Span = { start: number; end: number };
 /** The letters and digits of a text. `edges[i]` is 1 where a word begins or ends before letter `i`. */
@@ -41,6 +42,8 @@ type Run = { at: number; from: number; length: number };
 type Piece = Span & { text: number; shift: number };
 /** One letter of a text, decided in the search: it is only for the place that `shift` gives, or not for that place. */
 type Decision = { text: number; letter: number; shift: number; only: boolean };
+/** There is no cover under some decisions, `because` of these ones among them. */
+type Failure = { because: Set<Decision> };
 export type PaperText = Letters & {
   words: Span[];
   phrases: Span[];
@@ -164,21 +167,29 @@ function sharedRuns(paper: PaperText, text: Letters): Run[] {
  *
  * Each step covers the paper as if a text could be used in several places at once. When that fails, there is no cover.
  * When no letter was used for two places, it is one. Otherwise such a letter is either for the one place or not for
- * it, and both are tried.
+ * it, and both are tried. A failure says which decisions led to it: where the last one did not, the other way fails too.
  */
 export function textsHoldingWhole(paper: PaperText, texts: readonly Letters[]): number[] | null {
   const search = coverSearch(paper, texts);
-  const open: Decision[][] = [[]];
-  for (let step = 0; open.length; step++) {
-    const decisions = open.pop()!;
+  let steps = 0;
+  const attempt = (decisions: readonly Decision[]): Piece[] | Failure => {
     const pieces = search.cover(decisions);
-    if (!pieces) continue;
-    const twice = step < MAX_STEPS ? usedTwice(pieces) : null;
-    if (!twice) return pieces.length ? [...new Set(pieces.map(({ text }) => text))].sort((a, b) => a - b) : null;
-    if (!step && !search.hasEnoughWords()) return null;
-    open.push([...decisions, { ...twice, only: false }], [...decisions, { ...twice, only: true }]);
-  }
-  return null;
+    if (!Array.isArray(pieces)) return pieces;
+    const twice = ++steps < search.maxSteps ? usedTwice(pieces) : null;
+    if (!twice) return pieces;
+    const lacking = search.lackingWords(decisions);
+    if (lacking) return lacking;
+    const because = new Set<Decision>();
+    for (const only of [true, false]) {
+      const decision = { ...twice, only };
+      const result = attempt([...decisions, decision]);
+      if (Array.isArray(result) || !result.because.delete(decision)) return result;
+      for (const other of result.because) because.add(other);
+    }
+    return { because };
+  };
+  const pieces = attempt([]);
+  return Array.isArray(pieces) && pieces.length ? [...new Set(pieces.map(({ text }) => text))].sort((a, b) => a - b) : null;
 }
 
 /** True when two pieces use the same letters of a text for different places. */
@@ -205,6 +216,10 @@ function coverSearch(paper: PaperText, texts: readonly Letters[]) {
   const runs = texts.flatMap((text, i) =>
     sharedRuns(paper, text).map(({ at, from, length }): Piece => ({ text: i, shift: from - at, start: at, end: at + length })));
 
+  /** Where each text begins when the letters of all texts are counted on. */
+  const firstLetter: number[] = [];
+  texts.reduce((at, text, i) => (firstLetter[i] = at) + text.letters.length, 0);
+
   const known = new Map<string, Omit<Decision, "only">[]>();
   /** Where the texts have these letters as whole words. */
   const placesOf = (piece: string) => {
@@ -216,8 +231,26 @@ function coverSearch(paper: PaperText, texts: readonly Letters[]) {
     return places;
   };
 
+  const piecesFor = ({ start, end }: Span) =>
+    placesOf(letters.slice(start, end)).map(({ text, letter }): Piece => ({ text, shift: letter - start, start, end }));
+
   /** True where a run can be divided: before letter `at` a word begins or ends, in the paper or in the text. */
   const isEdge = ({ text, shift }: Piece, at: number) => !!paper.edges[at] || !!texts[text].edges[at + shift];
+
+  /**
+   * The words that a run covers. A word at its end counts when the file has the part of it as a word, because it was cut
+   * off there. The "e" of "twelve marshes" is no part of the "the" in "the marshes".
+   */
+  const firstWord = (run: Piece) => {
+    const word = wordAt[run.start];
+    for (let at = run.start; at < words[word].end; at++) if (isEdge(run, at)) return word;
+    return word + 1;
+  };
+  const lastWord = (run: Piece) => {
+    const word = wordAt[run.end - 1];
+    for (let at = run.end; at > words[word].start; at--) if (isEdge(run, at)) return word;
+    return word - 1;
+  };
 
   /** The parts of a run that may still be used for its place, of at least `RUN` letters. */
   function partsOf(run: Piece, decisions: readonly Decision[]): Piece[] {
@@ -234,13 +267,34 @@ function coverSearch(paper: PaperText, texts: readonly Letters[]) {
     return parts;
   }
 
-  /** Pieces that cover the paper under these decisions, though they may use a letter twice. Null when nothing does. */
-  function cover(decisions: readonly Decision[]): Piece[] | null {
+  /** For each word, the stretches of words around it that are shorter than a run. */
+  const shortAt: Span[][] = words.map(() => []);
+  words.forEach(({ start }, from) => {
+    for (let to = from; to < words.length && words[to].end - start < RUN; to++) {
+      const span = { start, end: words[to].end };
+      for (let i = from; i <= to; i++) shortAt[i].push(span);
+    }
+  });
+  /** For each word, every piece that covers some of it. */
+  const piecesAt: Piece[][] = words.map(() => []);
+  const spans = new Set([...paper.phrases, ...shortAt.flat()]);
+  for (const piece of [...runs, ...[...spans].flatMap(piecesFor)]) {
+    for (let i = wordAt[piece.start]; i <= wordAt[piece.end - 1]; i++) piecesAt[i].push(piece);
+  }
+
+  /** What to say when these words cannot all be covered: the decisions that keep a piece from one of them. */
+  function failure(lacking: readonly number[], decisions: readonly Decision[]): Failure {
+    const pieces = new Set(lacking.flatMap((i) => piecesAt[i]));
+    return { because: new Set(decisions.filter((decision) => [...pieces].some((piece) => bars(decision, piece)))) };
+  }
+
+  /** Pieces that cover the paper under these decisions, though they may use a letter twice. */
+  function cover(decisions: readonly Decision[]): Piece[] | Failure {
     const pieces: Piece[] = [];
     const clashes = (piece: Piece) => pieces.some((other) => clash(piece, other));
     const starting = new Map<number, Piece[]>();
     for (const part of runs.flatMap((run) => partsOf(run, decisions))) {
-      const word = wordAt[part.start];
+      const word = firstWord(part);
       const same = starting.get(word);
       if (same) same.push(part);
       else starting.set(word, [part]);
@@ -250,7 +304,7 @@ function coverSearch(paper: PaperText, texts: readonly Letters[]) {
     let gapFrom = -1;
     const gaps: { from: number; to: number }[] = [];
     for (let i = 0; i <= words.length; i++) {
-      here = [...here, ...(starting.get(i) ?? [])].filter(({ end }) => i < words.length && end > words[i].start);
+      here = [...here, ...(starting.get(i) ?? [])].filter((part) => lastWord(part) >= i);
       const isMissing = i < words.length && !headings.has(i) && !here.length;
       if (isMissing && gapFrom < 0) gapFrom = i;
       if (!isMissing && gapFrom >= 0) {
@@ -262,26 +316,26 @@ function coverSearch(paper: PaperText, texts: readonly Letters[]) {
         let first = i;
         while (part.end - Math.max(part.start, words[first].start) < RUN) first--;
         return { ...part, start: Math.max(part.start, words[first].start) };
-      }).sort((a, b) => b.end - a.end);
+      }).sort((a, b) => lastWord(b) - lastWord(a));
       const piece = candidates.find((candidate) => !clashes(candidate)) ?? candidates[0];
       pieces.push(piece);
-      while (i + 1 < words.length && words[i + 1].start < piece.end) {
+      while (i < lastWord(piece)) {
         i++;
         here.push(...(starting.get(i) ?? []));
       }
     }
     for (const { from, to } of gaps) {
-      if (!fill(from, to, decisions, pieces, clashes)) return null;
+      if (!fill(from, to, decisions, pieces, clashes)) {
+        return failure(Array.from({ length: to - from }, (_, i) => from + i), decisions);
+      }
     }
     return pieces;
   }
 
   /** Adds the pieces for words `from` to `to`, which no run covers: whole phrases, and between them what is missing. */
   function fill(from: number, to: number, decisions: readonly Decision[], pieces: Piece[], clashes: (piece: Piece) => boolean): boolean {
-    const pieceFor = ({ start, end }: Span): Piece | null => {
-      const allowed = placesOf(letters.slice(start, end))
-        .map(({ text, letter }): Piece => ({ text, shift: letter - start, start, end }))
-        .filter((piece) => !decisions.some((decision) => bars(decision, piece)));
+    const pieceFor = (span: Span): Piece | null => {
+      const allowed = piecesFor(span).filter((piece) => !decisions.some((decision) => bars(decision, piece)));
       return allowed.find((piece) => !clashes(piece)) ?? allowed[0] ?? null;
     };
     type Way = { cost: number; span?: Span; next?: number; missing?: boolean };
@@ -300,9 +354,9 @@ function coverSearch(paper: PaperText, texts: readonly Letters[]) {
       const next = wordAt[phrase.end - 1] + 1;
       const whole: Way = better(none, { cost: costOf(phrase) + after(next).any.cost, span: phrase, next });
       let any = whole;
-      for (let end = i; end < to && words[end].end - words[i].start < RUN; end++) {
-        const span = { start: words[i].start, end: words[end].end };
-        any = better(any, { cost: costOf(span) + after(end + 1).phrase.cost, span, next: end + 1, missing: true });
+      for (const span of shortAt[i]) {
+        const next = wordAt[span.end - 1] + 1;
+        any = better(any, { cost: costOf(span) + after(next).phrase.cost, span, next, missing: true });
       }
       ways[i] = { any, phrase: whole };
     }
@@ -315,36 +369,47 @@ function coverSearch(paper: PaperText, texts: readonly Letters[]) {
   }
 
   /**
-   * False when the paper has some word more often than the texts have it to give. A word that a run cuts off or can be
-   * divided in is left out of the count: a part of it is enough there.
+   * Fails when some words need more letters than the texts have to give them: each word needs its own. This settles at
+   * once what trying one place after the other would not, as when the paper has a "the" more than the file. A word that
+   * a run cuts off or can be divided in is left out: a part of it is enough there.
    */
-  function hasEnoughWords(): boolean {
-    const cut = new Set<number>();
-    const given = new Map<string, Set<string>>();
-    const spelled = words.map(({ start, end }) => letters.slice(start, end));
-    const give = (word: string, text: number, letter: number) => given.get(word)!.add(`${text}:${letter}`);
-    for (const word of spelled) {
-      if (given.has(word)) continue;
-      given.set(word, new Set());
-      for (const { text, letter } of placesOf(word)) give(word, text, letter);
-    }
-    for (const run of runs) {
-      for (let i = wordAt[run.start]; i <= wordAt[run.end - 1]; i++) {
-        const { start, end } = words[i];
-        const isWhole = start >= run.start && end <= run.end;
-        if (isWhole) give(spelled[i], run.text, start + run.shift);
-        if (!isWhole || texts[run.text].edges.subarray(start + run.shift + 1, end + run.shift).includes(1)) cut.add(i);
+  function lackingWords(decisions: readonly Decision[]): Failure | null {
+    const parts = new Map(runs.map((run) => [run, partsOf(run, decisions)]));
+    const givenTo = new Map<number, number>();
+    const placesFor = words.map(({ start, end }, i) => {
+      if (headings.has(i)) return null;
+      const places = new Set<number>();
+      for (const piece of piecesAt[i]) {
+        for (const part of parts.get(piece) ?? (decisions.some((decision) => bars(decision, piece)) ? [] : [piece])) {
+          if (firstWord(part) > i || lastWord(part) < i) continue;
+          const from = start + part.shift;
+          if (part.start > start || part.end < end || (parts.has(piece) && texts[part.text].edges.subarray(from + 1, end + part.shift).includes(1))) return null;
+          places.add(firstLetter[part.text] + from);
+        }
       }
-    }
-    const needed = new Map<string, number>();
-    return spelled.every((word, i) => {
-      if (headings.has(i) || cut.has(i)) return true;
-      needed.set(word, (needed.get(word) ?? 0) + 1);
-      return needed.get(word)! <= given.get(word)!.size;
+      return places;
     });
+    for (const i of words.keys()) {
+      if (!placesFor[i]) continue;
+      const seen = new Set<number>();
+      const give = (word: number): boolean => {
+        for (const place of placesFor[word]!) {
+          if (seen.has(place)) continue;
+          seen.add(place);
+          const other = givenTo.get(place);
+          if (other !== undefined && !give(other)) continue;
+          givenTo.set(place, word);
+          return true;
+        }
+        return false;
+      };
+      if (!give(i)) return failure([i, ...[...seen].map((place) => givenTo.get(place)!)], decisions);
+    }
+    return null;
   }
 
-  return { cover, hasEnoughWords };
+  const maxSteps = Math.min(MAX_STEPS, MAX_PIECES_SEEN / piecesAt.reduce((sum, pieces) => sum + pieces.length, 1));
+  return { cover, lackingWords, maxSteps };
 }
 
 /** True when a decision keeps a piece from being used where it is. */
