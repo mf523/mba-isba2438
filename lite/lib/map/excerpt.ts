@@ -30,9 +30,9 @@ export function matchingSentence(claim: string, text: string): string {
 
 /**
  * The part of a keyword match that a map file carries, and an export when the
- * paper is not here: at most `limit` characters around the first word it shares with the
- * claim, and never more than half of the passage. The passage kept in this
- * browser has up to 2,400 characters, which can be a whole short paper, and a
+ * paper is not here: at most `limit` characters around the first word it
+ * shares with the claim, and never more than half of the passage. The passage
+ * kept in this browser has up to 2,400 characters, which can be a whole short paper, and a
  * file must never carry that (lite PRD L-8). A match that came with a map file
  * is such an excerpt already, so it is not cut again.
  */

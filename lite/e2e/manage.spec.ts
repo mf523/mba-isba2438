@@ -408,6 +408,20 @@ test("deleting a paper takes its claims and links out of every map, here and in 
   expect((await storedPapers(page)).papers).not.toContain(reportId);
   expect((await storedPapers(page)).paperText).not.toContain(reportId);
 
+  // Links that a check in the other tab saved just as the paper was deleted go when that tab hears of it.
+  await other.evaluate(([key, id]) => {
+    const envelope = JSON.parse(localStorage.getItem(key)!);
+    for (const map of envelope.state.maps) {
+      const [first] = map.links;
+      map.links.push({ ...first, paperId: id, key: `${first.claimId}|${id}` });
+    }
+    localStorage.setItem(key, JSON.stringify(envelope));
+    const channel = new BroadcastChannel("claimatlas-lite");
+    channel.postMessage({ kind: "paper-deleted", paperId: id });
+    channel.close();
+  }, [STATE_KEY, reportId]);
+  await expect.poll(() => storedState(page)).not.toContain(reportId);
+
   // The other tab goes on with the map as it is now.
   await linkTo(other, REVIEW).first().getByRole("button", { name: /^Agree/ }).click();
   await paperMap(other).getByRole("button", { name: "Find evidence" }).click();

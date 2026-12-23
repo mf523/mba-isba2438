@@ -8,7 +8,7 @@ import type { Claim } from "../lib/collection/records";
 import type { LocalJudge } from "../lib/model/client";
 import { RELATED_LABEL, type SearchPaper } from "../lib/model/discovery";
 import { isFromPaper, mapTitle, missingPapers, withoutClaim, withoutPaper } from "../lib/map/content";
-import { findPapersOfMaps } from "../lib/map/manage";
+import { findPapersOfMaps, removePaperFromMaps } from "../lib/map/manage";
 import { PRESELECTED_CLAIMS, recheckMap, verifySavedMap, type MapLink, type PaperMap, type Review } from "../lib/map/map";
 import { claimsToCheck, NEW_MAP_ID, readMaps, saveMap, withEdits, withPendingEdit, type MapEdit } from "../lib/map/store";
 import MissingPapers, { NotCheckedNote } from "./MissingPapers";
@@ -141,6 +141,9 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
       chooseRoot(inCollection || replaced ? change.rootPaperId : "");
       if (!replaced) setStatus("This map was deleted.");
     } else if (change.kind === "paper-deleted") {
+      // The maps are clean already, unless a check in this tab saved links to the paper at the very
+      // moment another tab deleted it. From here on no check saves them: it is stopped below.
+      removePaperFromMaps(change.paperId);
       if (papersRef.current) {
         papersRef.current = papersRef.current.filter((paper) => paper.id !== change.paperId);
         setPapers(papersRef.current);
