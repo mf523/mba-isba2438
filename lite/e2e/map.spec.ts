@@ -605,6 +605,47 @@ test("two tabs editing maps from different roots keep both maps' edits", async (
   await expect(afterOther.getByTestId("map-link").first()).toContainText("You disagree with this link.");
 });
 
+test("a first map saved in another tab does not displace this tab's claim list when this tab builds", async ({ context, page }) => {
+  await fakeGpu(context, false);
+  await page.goto(".");
+  // Tab A opens the paper while it offers the first two claims; the paper is
+  // then processed again and stored with two different claims.
+  await seedPapers(page, [
+    { id: rootId, title: rootTitle, text: rootText, claims: [claims[0], claims[1]] },
+    { id: "src", title: sourceTitle, text: sourceText },
+  ]);
+  await page.reload();
+  const region = mapRegion(page);
+  await region.getByLabel("Start from a paper").selectOption(rootTitle);
+  await expect(region.getByTestId("claim-list")).toBeVisible();
+  await expect(region.getByText(claims[0])).toBeVisible();
+
+  await seedPapers(page, [{ id: rootId, title: rootTitle, text: rootText, claims: [claims[2], claims[3]] }]);
+  // A second tab picks the paper and saves the first map from the new list.
+  const other = await context.newPage();
+  await other.goto(".");
+  const otherRegion = mapRegion(other);
+  await otherRegion.getByLabel("Start from a paper").selectOption(rootTitle);
+  await expect(otherRegion.getByText(claims[2])).toBeVisible();
+  await otherRegion.getByRole("button", { name: "Build evidence map" }).click();
+  await expect(otherRegion.getByTestId("map-evidence")).toBeVisible();
+  await expect(otherRegion.getByTestId("map-link")).not.toHaveCount(0);
+
+  // Now tab A, whose own claim list is still the first one, builds. The saved
+  // first map brings over its links, reviews, removals and failures — but its
+  // claim list must not replace A's offered claims: A's list, selection and
+  // claim texts stay, and A's selected claims gain their own evidence links.
+  await region.getByRole("button", { name: "Build evidence map" }).click();
+  await expect(region.getByTestId("map-evidence")).toBeVisible();
+  await expect(region.getByTestId("map-link")).not.toHaveCount(0);
+  const claimList = region.getByTestId("claim-list");
+  await expect(claimList.getByText(claims[0])).toBeVisible();
+  await expect(claimList.getByText(claims[1])).toBeVisible();
+  await expect(region.locator(`[data-testid="map-link"][data-claim="${claimId(claims[0])}"]`)).toHaveCount(1);
+  await expect(region.locator(`[data-testid="map-link"][data-claim="${claimId(claims[1])}"]`)).toHaveCount(1);
+  await expect(region.locator(`[data-testid="map-link"][data-claim="${claimId(claims[2])}"]`)).toHaveCount(0);
+});
+
 test("a review choice returns with its link when the claim is mapped again", async ({ context, page }) => {
   const judgment = { kind: "judged", relation: "Supports", quote: sourceText, reason: "The report documents retention in restored marshes." } as const;
   await fakeGpu(context, true);

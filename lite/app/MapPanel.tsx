@@ -246,8 +246,15 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
       // this tab's last refresh are already in it, so a link that tab removed
       // is not ranked again, and a review it made is not overwritten. This
       // tab's own snapshot is only the fallback, for when storage cannot be
-      // read; the new-map shape carries this tab's claim list and selection.
+      // read. The claim list and selection stay this tab's own: the
+      // checkboxes are drawn from this tab's list, and the selected ids name
+      // entries in it. A first map another tab saved while this tab was
+      // arranging its own carries different claims; its links, reviews,
+      // removals and failures come over, but its claim list must not replace
+      // this tab's offered claims — the selected ids would name nothing and
+      // the user's choice would vanish from the list.
       const savedNow = selectSavedMap(root.id);
+      const ownClaims = claims.length ? claims : undefined;
       const base: PaperMap = savedNow ?? mapRef.current ?? {
         schemaVersion: 1,
         id: NEW_MAP_ID(),
@@ -261,7 +268,7 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
         failures: [],
         builtAt: new Date().toISOString(),
       };
-      const target: PaperMap = { ...base, claimIds: [...selected] };
+      const target: PaperMap = { ...base, claims: ownClaims ?? base.claims, claimIds: [...selected] };
 
       const before = new Set(target.failures.map((failure) => `${failure.key}:${failure.reason}`));
       const rechecked = await recheckMap(target, {

@@ -123,7 +123,9 @@ function collectClaims(sentences: readonly string[]): Claim[] {
  * Splits a flow of text into whole sentences. A period inside a number
  * ("28.4") or before a closing citation mark followed by text ("2017).") is
  * part of the sentence; a fragment that starts with a lower-case letter or
- * "(" ("e.g.", "et al.") joins the sentence before it.
+ * "(" ("e.g.", "et al.") joins the sentence before it. A mark inside a
+ * parenthesis that is still open ("(J. Smith et al., 2017)") ends no
+ * sentence: the citation is one part of the sentence around it.
  */
 export function sentencesOf(region: string, prose = false): string[] {
   const flows: string[] = [];
@@ -167,13 +169,26 @@ const CLOSING = /["')\]]+/;
  * Scans one text flow for sentence boundaries. A mark ends a sentence only
  * when whitespace (or the end of the text) follows — so a mark inside a
  * number ("28.4") or before a figure ("v2.1") is never a boundary. Closing
- * quote and bracket marks ("2017).") end with their sentence.
+ * quote and bracket marks ("2017).") end with their sentence. A mark inside
+ * a parenthesis that is still open never ends a sentence, so a parenthetical
+ * citation stays whole ("(J. Smith et al., 2017).").
  */
 function splitSentences(flow: string): string[] {
   const sentences: string[] = [];
   let start = 0;
+  let open = 0;
   for (let i = 0; i < flow.length; i++) {
-    if (!/[.!?]/.test(flow[i])) continue;
+    const character = flow[i];
+    if (character === "(") {
+      open++;
+      continue;
+    }
+    if (character === ")") {
+      if (open > 0) open--;
+      continue;
+    }
+    if (open > 0) continue; // inside a citation or other parenthesis
+    if (!/[.!?]/.test(character)) continue;
     let end = i + 1;
     while (end < flow.length && /[.!?]/.test(flow[end])) end++;
     const closing = CLOSING.exec(flow.slice(end));
@@ -350,6 +365,7 @@ function typesetRegion(
   extraEnd: RegExp | null,
   inline: string,
 ): string {
+  const headLine = lines[headIndex] ?? { text: "", size: 0, font: "", runs: [] };
   const collected: { text: string; line: TypesetLine; dropAsSubheading: boolean }[] = [];
   for (let i = headIndex + 1; i < lines.length; i++) {
     const line = lines[i] ?? { text: "", size: 0, font: "", runs: [] };
@@ -363,12 +379,24 @@ function typesetRegion(
     if (collected.reduce((sum, item) => sum + item.text.length, 0) >= MAX_TYPESET_REGION_CHARACTERS) break;
   }
 
-  const mainSize = mainTextSize(collected.map((item) => ({ size: item.line.size, chars: item.text.length })));
+  // The inline abstract is section prose too: it opens the region on the
+  // section's own heading line, so the main-text estimate counts it. Without
+  // it a footnote set under a one-line inline abstract would be the only
+  // counted text and would read as the main text.
+  const estimate = collected.map((item) => ({ size: item.line.size, chars: item.text.length }));
+  if (inline) estimate.push({ size: headLine.size, chars: inline.length });
+  const mainSize = mainTextSize(estimate);
   const texts: string[] = [];
   if (inline) texts.push(inline); // The abstract starts on its heading line: its own text is region text.
   for (const item of collected) {
     if (item.dropAsSubheading) continue;
     if (item.line.size + 0.05 < mainSize) continue; // footnotes and footers are set smaller
+    // A line set clearly below the prose that opens the section is decoration
+    // under it (a footnote below a one-line inline abstract), however much
+    // text it carries. The bound is read from the heading line only when all
+    // of its runs share one typing, so a label set larger than its text never
+    // hides the text that follows.
+    if (inline && headLine.runs.length === 1 && item.line.size + SIZE_EPSILON < headLine.size) continue;
     texts.push(item.text);
   }
   return texts.join("\n");

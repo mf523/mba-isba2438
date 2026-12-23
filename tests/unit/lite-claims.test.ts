@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { claimId, claimsForPaper, extractClaims, sentencesOf } from "../../lite/lib/collection/claims";
 import { extractPdf } from "../../lite/lib/collection/extract";
-import { typesetPdf } from "../../lite/test-support/pdfs";
+import { typesetPdf, type TypesetLineSpec } from "../../lite/test-support/pdfs";
 
 const paper = [
   "Coastal wetlands and climate",
@@ -59,6 +59,29 @@ describe("claim extraction", () => {
     const claims = extractClaims(short).map((claim) => claim.text);
     expect(claims).toContain("Wetlands retain carbon after restoration.");
     expect(claims).toContain("Restored marshes hold more carbon below ground than drained fields.");
+  });
+
+  it("keeps a parenthetical citation whole inside its claim sentence", () => {
+    const cited = "Wetland retention rises quickly after rewetting begins (J. Smith et al., 2017).";
+    // The author's initial is not a sentence end: the citation stays inside
+    // the sentence that carries it.
+    expect(sentencesOf(`${cited} Later surveys extended that finding.`)).toEqual([
+      cited,
+      "Later surveys extended that finding.",
+    ]);
+    const paper = [
+      "Soil carbon in coastal wetlands",
+      "",
+      "Abstract",
+      cited,
+      "",
+      "1. Introduction",
+      "Restored marshes hold that carbon longer than drained fields in every survey.",
+    ].join("\n");
+    const claims = extractClaims(paper).map((claim) => claim.text);
+    expect(claims).toContain(cited);
+    expect(claims.some((text) => text.endsWith("(J."))).toBe(false);
+    expect(claims.some((text) => text.startsWith("Smith et al."))).toBe(false);
   });
 
   it("stops at an unnumbered section heading with terminal punctuation", () => {
@@ -223,6 +246,28 @@ describe("claims read from a PDF's typesetting", () => {
       "Rewetting raises methane flux within the first season in boreal peatlands, as our study shows.",
       "Peatland restoration is spreading across northern latitudes, and its carbon balance is unclear.",
     ]);
+  });
+
+  it("drops a footnote below a one-line inline abstract, however long the footnote runs", async () => {
+    const abstractSentence = "Wetland soils hold carbon that rewetting returns to the atmosphere as methane.";
+    // A footnote that carries more text than the one-line inline abstract it
+    // sits under: the size estimate counts the inline abstract as the
+    // section's prose, so this line never reads as the main text.
+    const footnote = "1 The authors thank the wetland observatory for its long record of station measurements, its technicians and its support staff.";
+    const introduction = "Restored marshes hold that carbon longer than drained fields in every survey reported here.";
+    const lines: TypesetLineSpec[] = [
+      { pieces: [{ text: `Abstract: ${abstractSentence}`, size: 10 }] },
+      { pieces: [{ text: footnote, size: 8 }] },
+      { pieces: [{ text: "1. Introduction", font: "bold", size: 12 }] },
+      { pieces: [{ text: introduction, size: 10 }] },
+      { pieces: [{ text: "2. Methods", font: "bold", size: 12 }] },
+      { pieces: [{ text: "Soil cores were taken at three depths and measured by dry combustion on each site.", size: 10 }] },
+    ];
+    const result = await extractPdf(typesetPdf(lines, { title: "Footnote Order" }), "footnote.pdf");
+    if (!result.ok) throw new Error(result.failure.message);
+    expect(result.claimsSource).toBe("typeset");
+    expect(result.claims?.map((claim) => claim.text)).toEqual([abstractSentence, introduction]);
+    expect(result.claims?.some((claim) => claim.text.includes("observatory"))).toBe(false);
   });
 
   it("reads a narrow-column paper whose headings are small capitals typeset letter by letter", async () => {
