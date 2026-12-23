@@ -8,6 +8,8 @@ import {
   type PaperView,
 } from "../lib/collection/collection";
 import type { DirectoryHandleLike } from "../lib/collection/discovery";
+import { EXAMPLE_ARXIV_IDS } from "../lib/collection/example-ids";
+import { downloadExamplePapers } from "../lib/collection/example";
 import { createWorkerExtractor } from "../lib/collection/extractor";
 import { IndexedDbPaperStore, MemoryPaperStore, type PaperStore } from "../lib/collection/store";
 
@@ -43,8 +45,7 @@ function plural(n: number, one: string, many = `${one}s`) {
   return `${n} ${n === 1 ? one : many}`;
 }
 
-function describeAdd(summary: AddSummary): string {
-  const where = summary.source === "files" ? "in your selection" : "in the folder";
+function describeAdd(summary: AddSummary, where = summary.source === "files" ? "in your selection" : "in the folder"): string {
   const parts = [`Found ${plural(summary.found, "PDF")} ${where}`];
   const outcome: string[] = [];
   if (summary.source === "check" || summary.added > 0 || summary.found === 0) outcome.push(`${summary.added} new`);
@@ -199,6 +200,8 @@ export default function CollectionPanel() {
   const [folderSupported, setFolderSupported] = useState<boolean | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [example, setExample] = useState<"idle" | "downloading" | "adding" | "failed">("idle");
+  const exampleRequest = useRef<AbortController | null>(null);
   const filesInput = useRef<HTMLInputElement>(null);
   const retryInput = useRef<HTMLInputElement>(null);
   const retryTarget = useRef<string | null>(null);
@@ -207,6 +210,8 @@ export default function CollectionPanel() {
     const frame = requestAnimationFrame(() => setFolderSupported(canPickFolder()));
     return () => cancelAnimationFrame(frame);
   }, []);
+
+  useEffect(() => () => exampleRequest.current?.abort(), []);
 
   if (!collection || snapshot.status === "opening" || folderSupported === null) {
     return <p className="muted">Opening your collection…</p>;
@@ -217,7 +222,12 @@ export default function CollectionPanel() {
     setNotice(null);
     try {
       const summary = await action();
-      if (summary) setNotice(describeAdd(summary));
+      if (summary) {
+        setNotice(describeAdd(summary));
+        if (summary.added || summary.reattached) {
+          setExample((current) => current === "failed" ? "idle" : current);
+        }
+      }
     } finally {
       setBusy(false);
     }
@@ -235,6 +245,28 @@ export default function CollectionPanel() {
       }
       return collection.useFolder(handle);
     });
+
+  const tryExample = async () => {
+    if (exampleRequest.current) return;
+    const request = new AbortController();
+    exampleRequest.current = request;
+    setExample("downloading");
+    setNotice(null);
+    try {
+      const files = await downloadExamplePapers(request.signal).catch(() => null);
+      if (request.signal.aborted) return;
+      if (!files) {
+        setExample("failed");
+        return;
+      }
+      setExample("adding");
+      const summary = await collection.addFiles(files);
+      if (!request.signal.aborted) setNotice(describeAdd(summary, "from arXiv"));
+    } finally {
+      exampleRequest.current = null;
+      if (!request.signal.aborted) setExample((current) => current === "failed" ? "failed" : "idle");
+    }
+  };
 
   const { progress, papers, folder } = snapshot;
   const needFiles = papers.filter((p) => p.status === "waiting" && p.needs === "file").length;
@@ -256,6 +288,9 @@ export default function CollectionPanel() {
         ) : null}
         <button type="button" className={folderSupported ? undefined : "primary"} onClick={() => filesInput.current?.click()} disabled={busy}>
           {folderSupported ? "Or pick PDF files" : "Pick PDF files"}
+        </button>
+        <button type="button" onClick={tryExample} disabled={busy || example === "downloading" || example === "adding"}>
+          Try an example collection
         </button>
         <input
           ref={filesInput}
@@ -287,6 +322,16 @@ export default function CollectionPanel() {
           }}
         />
       </div>
+
+      {example === "downloading" ? (
+        <p role="status">Downloading {EXAMPLE_ARXIV_IDS.length} PDFs from arXiv…</p>
+      ) : null}
+      {example === "adding" ? <p role="status">Adding the example PDFs to your collection…</p> : null}
+      {example === "failed" ? (
+        <p role="alert" className="problem">
+          The example PDFs could not be downloaded from arXiv. Choose <strong>Try an example collection</strong> to retry.
+        </p>
+      ) : null}
 
       {!folderSupported ? (
         <p className="muted small" data-testid="folder-fallback-note">

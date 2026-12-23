@@ -8,7 +8,15 @@ rules are recorded in [docs/claimatlas-lite-preview.md](../docs/claimatlas-lite-
 
 **Your papers never leave your computer.**
 
-What is here so far: the Lite page with the privacy promise and network disclosure, and the browser-local storage contract (Linear LRR-2); picking and reading your own PDF collection (LRR-3); local model settings and discovery across saved paper text (LRR-4); building an evidence map from one paper, with review and re-check (LRR-5); building an evidence map from a claim of your own, with an auto-draft and a list of saved drafts (LRR-6). Claim editing in place and export come in later slices.
+What is here so far: the Lite page with the privacy promise and network disclosure, and the browser-local storage contract (Linear LRR-2); picking and reading your own PDF collection (LRR-3); local model settings and discovery across saved paper text (LRR-4); building an evidence map from one paper, with review and re-check (LRR-5); building an evidence map from a claim of your own, with an auto-draft and a list of saved drafts (LRR-6); and the example collection (LRR-8). Claim editing in place and export come in later slices.
+
+## Try an example collection
+
+Under **Your papers**, click **Try an example collection** to download five public PDFs directly from arXiv. The collection includes *Attention Is All You Need*, work that extends the Transformer, and a survey that puts its efficiency in context. Lite requests the examples only when you click that button.
+
+Once all five downloads finish, Lite adds the PDFs to your current collection and reads them in your browser. You can use them to build or check a map as soon as each paper is ready. Enable local judging to see what relations the model finds for the selected claims. In keyword-only mode, links are marked **Related, not judged**.
+
+You can add your own PDFs while the examples download. A download times out after 30 seconds without progress. If a download fails, your existing collection and maps are still available. Click **Try an example collection** again to retry the downloads or to resume reading the examples if you reloaded before they were ready. Lite skips PDFs whose contents are already in your collection.
 
 ## Your papers: folder or files
 
@@ -103,9 +111,9 @@ Lite may make only these calls (PRD §5). The page lists them under the promise:
 
 1. Loading the page itself.
 2. The model download from Hugging Face and GitHub, after the user agrees.
-3. Example papers from arXiv, only when the user clicks for them (later slice).
+3. Example PDFs from arXiv, only after you click **Try an example collection**.
 
-The static page and optional model download are available now. Reading PDFs makes no network call: pdf.js runs in a Web Worker served with the page, with no font, CMap or WebAssembly downloads. There are no third-party scripts, analytics, tracking or error reporting. The list in `lib/network-policy.ts` drives the first-screen disclosure and its browser test. The browser sends ordinary GET requests for pinned model files. Paper text, search queries and model judgments stay in the browser.
+Reading PDFs makes no network call: pdf.js runs in a Web Worker served with the page, with no font, CMap or WebAssembly downloads. There are no third-party scripts, analytics, tracking or error reporting. The list in `lib/network-policy.ts` drives the first-screen disclosure and its browser test. The browser sends ordinary GET requests for pinned model files and example PDFs. Paper text, search queries and model judgments stay in the browser.
 
 ## Local judging
 

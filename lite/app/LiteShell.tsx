@@ -152,7 +152,7 @@ export default function LiteShell() {
         <h2 id="edition-heading">Lite and the full edition</h2>
         <p className="muted">
           Lite is a separate edition. It ships no papers, sample maps or database, and it shares no data with the full
-          ClaimAtlas server edition. Export, map files and example papers arrive in later updates.
+          ClaimAtlas server edition. Export and map files arrive in later updates.
         </p>
       </section>
     </main>
