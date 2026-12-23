@@ -37,6 +37,21 @@ describe("Lite artifact check", () => {
     expect(inspectArtifact(site({ ...CLEAN, "_next/static/chunks/model.js": config })).problems).toEqual([]);
   });
 
+  it("allows the arXiv PDF prefix in client code", () => {
+    const config = 'const base = "https://arxiv.org/pdf/";';
+    expect(inspectArtifact(site({ ...CLEAN, "_next/static/chunks/example.js": config })).problems).toEqual([]);
+  });
+
+  it.each([
+    ["index.html", '<link rel="preconnect" href="https://arxiv.org/pdf/">'],
+    ["_next/static/chunks/example.js", 'fetch("https://arxiv.org/pdf/1706.03762")'],
+    ["_next/static/chunks/example.js", 'fetch("https://arxiv.org/search")'],
+  ])("rejects other arXiv references in %s", (path, code) => {
+    expect(inspectArtifact(site({ ...CLEAN, [path]: code })).problems).toContain(
+      `${path}: reference to outside host arxiv.org`,
+    );
+  });
+
   it.each([
     "https://huggingface.co/mlc-ai/Phi-4-mini-instruct-q4f16_1-MLC/resolve/main/",
     "https://raw.githubusercontent.com/mlc-ai/binary-mlc-llm-libs/main/payload.wasm",
