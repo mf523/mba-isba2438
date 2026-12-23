@@ -125,7 +125,9 @@ export function inspectArtifact(dir) {
       const name = host.split("@").pop().split(":")[0].toLowerCase();
       // Single-label hosts ("https://a", "http://n") are URL-parser feature tests.
       if (!name.includes(".")) continue;
-      if (!INERT_HOSTS.has(name) && !isModelReference(url, runtime)) {
+      // Allow only the URL prefix used to construct requests from configured IDs in client code.
+      const examplePrefix = rel.startsWith("_next/static/chunks/") && ext === ".js" && url === "https://arxiv.org/pdf/";
+      if (!INERT_HOSTS.has(name) && !isModelReference(url, runtime) && !examplePrefix) {
         problems.push(`${rel}: reference to outside host ${name}`);
       }
     }
@@ -140,5 +142,5 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     for (const p of problems) console.error(`  - ${p}`);
     process.exit(1);
   }
-  console.log(`Lite artifact check passed: ${files} files in ${relative(repoRoot, outDir)}; no bundled data or server paths, and only approved model and framework URLs.`);
+  console.log(`Lite artifact check passed: ${files} files in ${relative(repoRoot, outDir)}; no bundled data or server paths, and only approved arXiv, model and framework URLs.`);
 }
