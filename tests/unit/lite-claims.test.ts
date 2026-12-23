@@ -501,7 +501,7 @@ describe("claim reader, run by run (the decision's eleven cases)", () => {
     const result = await extractPdf(typesetPdf(lines, { title: name }), `${name}.pdf`);
     if (!result.ok) throw new Error(result.failure.message);
     expect(result.claimsSource).toBe("typeset");
-    return result.claims.map((claim) => claim.text);
+    return (result.claims ?? []).map((claim) => claim.text);
   }
 
   it("case 1: a mixed-size label does not let a note below become a claim", async () => {
