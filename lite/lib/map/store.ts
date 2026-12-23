@@ -117,8 +117,10 @@ export function changedSince(before: SavedMap | null, saved: SavedMap, key: stri
  * Whether a choice that could not be saved still counts on `map`, which is the
  * saved map or what a check made of it. A review counts only on the judgment
  * the user saw, and not when another tab has saved a review of the link since.
- * A removal also counts while the saved map has the same under its key as when
- * the user removed the link: it is about the paper, not about its judgment.
+ * A removal counts while the saved map has the same under its key as when the
+ * user removed the link: it is about the paper, not about its judgment. When
+ * the saved map has another link there now, that link must be the one the user
+ * saw, whatever the check found.
  */
 function stillCounts(map: SavedMap, saved: SavedMap | null, edit: LinkEdit): boolean {
   if (!hasClaimOf(map, edit.key)) return false;
@@ -127,17 +129,42 @@ function stillCounts(map: SavedMap, saved: SavedMap | null, edit: LinkEdit): boo
   if (!saved) return onSeen || edit.kind === "remove";
   const now = savedUnder(saved, edit.key);
   if (edit.kind === "review") return onSeen && (!edit.was || now.review === edit.was.review || now.review === edit.choice);
-  return onSeen || saved.removed.includes(edit.key) || (!!edit.was && sameLink(now.link, edit.was.link));
+  if (saved.removed.includes(edit.key) || (edit.was && sameLink(now.link, edit.was.link))) return true;
+  return now.link ? !edit.seen || sameJudgment(edit.seen, now.link) : onSeen;
 }
 
-/** The result of a check with the choices that waited for it, as far as they still count. */
+/** What a check that is saved builds on: the saved map it began with, and the choices that waited for it. */
+type CheckEdit = { base?: SavedMap | null; waiting?: readonly LinkEdit[] };
+
+/**
+ * The result of a check without the removals that wait to be saved. The check
+ * began with them, but they are not saved yet: `withWaiting` decides on them.
+ */
+export function withoutWaitingRemovals<M extends SavedMap>(checked: M, { waiting = [] }: CheckEdit): M {
+  return withoutWaiting(checked, waiting.filter(({ kind }) => kind === "remove"));
+}
+
+/**
+ * The result of a check with the choices that waited for it, as far as they
+ * still count. A removal that does not count leaves the link that another tab
+ * saved: the check did not look at it, or began before it was there.
+ */
 export function withWaiting<M extends SavedMap>(
   checked: M,
   saved: SavedMap | null,
-  waiting: readonly LinkEdit[] | undefined,
+  { base, waiting = [] }: CheckEdit,
   apply: (map: M, edits: readonly LinkEdit[]) => M,
 ): M {
-  return apply(checked, (waiting ?? []).filter((edit) => stillCounts(checked, saved, edit)));
+  const counting = waiting.filter((edit) => stillCounts(checked, saved, edit));
+  const result = apply(checked, counting);
+  const kept = waiting.flatMap((edit) => {
+    const { link } = savedUnder(saved, edit.key);
+    if (edit.kind !== "remove" || counting.includes(edit) || !link || !hasClaimOf(result, edit.key)) return [];
+    const found = savedUnder(result, edit.key).link;
+    return !found || (base !== undefined && !sameLink(savedUnder(base, edit.key).link, link)) ? [link] : [];
+  });
+  if (!kept.length) return result;
+  return { ...result, links: [...result.links.filter(({ key }) => !kept.some((link) => link.key === key)), ...kept] };
 }
 
 /** The choices that a check left out, because their link is not what the user saw any more. */
@@ -180,8 +207,8 @@ export function saveMap(
   edit: MapEdit,
   storage: StateStorage | null | undefined = browserStorage(),
 ): MapSave {
-  const waiting = edit.kind === "replace" ? edit.waiting : undefined;
-  const notSaved = () => withWaiting(updated, null, waiting, withEdits);
+  const check = edit.kind === "replace" ? edit : {};
+  const notSaved = () => withWaiting(updated, null, check, withEdits);
   if (!storage) {
     return { map: notSaved(), problem: "This browser has no local storage available, so map choices were not kept." };
   }
@@ -199,7 +226,7 @@ export function saveMap(
   }
   const refusal = same && refusalOf(same, edit);
   if (refusal) return { map: same, problem: null, ...refusal };
-  const merged = withWaiting(same ? applyEdit(same, updated, edit) : updated, same ?? null, waiting, withEdits);
+  const merged = withWaiting(same ? applyEdit(same, withoutWaitingRemovals(updated, check), edit) : updated, same ?? null, check, withEdits);
   // The maps built from the user's own claim are kept as they are.
   const claimMaps = load.state.maps.filter(isClaimMap);
   const next: unknown[] = [
@@ -304,8 +331,8 @@ function withChangesSince(base: PaperMap, current: PaperMap, result: PaperMap): 
 
 /**
  * The claims a check looks for: the ones selected in the saved map now, with
- * what the user ticked and unticked in this tab on top (`edits`, as far as the
- * saved map does not have them yet). A claim that is ticked here only because
+ * what the user ticked, unticked and took off in this tab on top (`edits`, as
+ * far as the saved map does not have them yet). A claim that is ticked here only because
  * this tab read the map before another tab removed the claim is left out. A
  * claim the saved map does not know was never removed from it, so the tab's
  * own tick counts.
@@ -314,7 +341,7 @@ export function claimsToCheck(
   saved: PaperMap,
   view: { claims: readonly Claim[]; selected: Iterable<string>; edits: readonly MapEdit[] },
 ): string[] {
-  const chosen = new Map(view.edits.flatMap((edit) => (edit.kind === "selection" ? [[edit.claimId, edit.selected] as const] : [])));
+  const chosen = new Map(view.edits.flatMap((edit) => ("claimId" in edit ? [[edit.claimId, edit.kind === "selection" && edit.selected] as const] : [])));
   const offered = new Set(view.claims.map(({ id }) => id));
   const known = new Set(saved.claims.map(({ id }) => id));
   const kept = saved.claimIds.filter((id) => offered.has(id) && chosen.get(id) !== false);
@@ -330,7 +357,8 @@ export function withPendingEdit<Edit extends MapEdit>(edits: readonly Edit[], ed
       return "claimId" in other ? other.claimId === edit.claimId : "key" in other && splitKey(other.key)?.claimId === edit.claimId;
     }
     if (edit.kind === "selection") return other.kind === "selection" && other.claimId === edit.claimId;
-    return other.kind === edit.kind && other.key === edit.key;
+    // A review of a link that the user removed after it means nothing any more.
+    return "key" in other && other.key === edit.key && (edit.kind === "remove" || other.kind === edit.kind);
   };
   const kept = edits.filter((other) => !overruled(other));
   return inSavedMap || edit.kind === "replace" ? kept : [...kept, edit];

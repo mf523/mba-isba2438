@@ -328,6 +328,57 @@ describe("what counts as the whole text of a paper", () => {
     expect(await save(`${before} Adults only. No adults. ${after}`, [link("c1", start, "It limits the sample: Adults only."), link("c2", after)])).toMatchObject({ withheld: 0 });
   });
 
+  it("finds the places of texts that fit in several, whether the file can leave them out or not", async () => {
+    // The six pieces cover every word, but only when each of them is taken for its own place in the paper.
+    const source = "soil. silt soil moss soil silt soil. rain mud silt soil rain mud silt reed. moss reed moss reed.";
+    const pieces = ["soil. silt soil", "soil moss soil silt soil.", "soil. rain mud silt", "silt soil rain mud silt", "mud silt reed. moss", "reed moss reed."];
+    const claims = pieces.map((_, i) => ({ id: `k${i}`, text: `Claim number ${i}` }));
+    const quoting = (quotes: string[]) => save(source, quotes.map((quote, i) => link(`k${i}`, quote)), { claims, claimIds: claims.map(({ id }) => id), reviews: {}, removed: [], failures: [] });
+    const saved = await quoting(pieces);
+    expect(saved).toMatchObject({ withheld: 1 });
+    expect((saved as { quotes: string[] }).quotes.filter((quote) => !quote)).toHaveLength(1);
+    // The first one can be done without: the other five fit in another way. Without any of those, some word is missing.
+    for (const left of pieces.slice(1)) expect(await quoting(pieces.filter((piece) => piece !== left))).toMatchObject({ withheld: 0 });
+
+    const asClaims = pieces.map((text, i) => ({ id: `k${i}`, text }));
+    const required = (texts: typeof claims) => save("Another text.", [], { claims: texts, claimIds: texts.map(({ id }) => id), reviews: {}, removed: [], failures: [] }, { root: source });
+    expect(await required(asClaims)).toMatchObject({ blocked: [{ title: "Coastal soil survey", fields: ["claim"] }], refused: expect.stringContaining("With the claims, the file would repeat the whole text of “Coastal soil survey”.") });
+    for (const left of asClaims.slice(1)) expect(await required(asClaims.filter((claim) => claim !== left))).toMatchObject({ withheld: 0 });
+  });
+
+  it("counts words that the file joins, but not a letter that another word ends in", async () => {
+    // "restored marshes store" fits twice, so the search has to try both places.
+    const source = "Data base. Restored marshes store more restored marshes store.";
+    const quoted = [link("c1", "Restored marshes store more restored marshes"), link("c2", "restored marshes store")];
+    expect(await save(source, [quoted[0], { ...quoted[1], reason: "See the database here." } as MapLink])).toMatchObject({ withheld: 1 });
+    expect(await save(source, quoted)).toMatchObject({ withheld: 0 });
+    // The "e" of "twelve" is not the word "the". A part of a word that is a word in the file was cut off there.
+    const start = "We measured the carbon in";
+    expect(await save(`${start} the restored marshes`, [link("c1", start, "It lists twelve restored marshes.")])).toMatchObject({ withheld: 0 });
+    expect(await save(`${start} the restored marshes`, [link("c1", start, "It lists he restored marsh sites.")])).toMatchObject({ withheld: 1 });
+  });
+
+  it("does not take long over an abstract that repeats itself, or over a paper of a few words", async () => {
+    const abstract = "The effect of restored marshes on the storage of carbon in the soils of the coastal zone is not known. We measured the carbon in the soils of twelve restored marshes and of twelve natural marshes in the north of the country. The carbon in the soils of the restored marshes was lower than the carbon in the soils of the natural marshes in the first years after the restoration. The results show that the restoration of the marshes is a slow way to store carbon in the soils of the coastal zone.";
+    const words = abstract.split(" ");
+    const reasons = ["It says the soils of the marshes and the storage of the carbon in the soils.", "It says carbon in the soils of the north and the restored marshes in the zone."];
+    // One "the" is missing between the two quotes, and the reasons have it.
+    const at = words.indexOf("the", 40);
+    const quoted = [words.slice(0, at).join(" "), words.slice(at + 1).join(" ")];
+    expect(await save(abstract, quoted.map((quote, i) => link(`c${i + 1}`, quote, reasons[i])))).toMatchObject({ withheld: 1 });
+    expect(await save(abstract, quoted.map((quote, i) => link(`c${i + 1}`, quote)))).toMatchObject({ withheld: 0 });
+
+    let random = 11;
+    const next = (n: number) => (random = (random * 48_271) % 2_147_483_647) % n;
+    const few = Array.from({ length: 300 }, () => ["soil", "moss"][next(2)] + (next(6) ? "" : "."));
+    const claims = Array.from({ length: 20 }, (_, i) => ({ id: `k${i}`, text: `Claim number ${i}` }));
+    const links = claims.map(({ id }, i) => link(id, few.slice(Math.max(0, i * 15 - next(4)), i * 15 + 15).join(" ")));
+    const started = performance.now();
+    const saved = await save(few.join(" "), links, { claims, claimIds: claims.map(({ id }) => id), reviews: {}, removed: [], failures: [] });
+    expect((saved as { withheld: number }).withheld).toBeGreaterThan(0);
+    expect(performance.now() - started).toBeLessThan(10_000);
+  });
+
   it("counts long pieces that overlap each other, also when what each adds is short", async () => {
     // Between the two quotes "at every site" is missing. One reason has its first words, the other its last.
     const start = "Restored marshes store carbon over many years after careful rewetting";

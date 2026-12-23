@@ -80,7 +80,10 @@ async function useTestFolder(page: Page) {
   }
 }
 
-/** A model whose judgments all quote the carbon report: only that paper gets a judged link. `judgeAs` changes the relation. */
+/**
+ * A model whose judgments all quote the carbon report: only that paper gets a judged link. `judgeAs` changes the
+ * relation, and `holdJudgments` stops the model in the middle of a check.
+ */
 async function fakeModel(context: BrowserContext, delayMs = 0) {
   await context.addInitScript(({ quote, delay }) => {
     Object.defineProperty(navigator, "gpu", { value: { requestAdapter: async () => ({ features: new Set(["shader-f16"]) }) } });
@@ -93,7 +96,10 @@ async function fakeModel(context: BrowserContext, delayMs = 0) {
             const data = kind === "load"
               ? { id, kind: "ready" }
               : { id, kind: "judgment", judgment: { kind: "judged", relation: (window as { relation?: string }).relation ?? "Supports", quote, reason: "It reports retention." } };
-            setTimeout(() => events.dispatchEvent(new MessageEvent("message", { data })), kind === "load" ? 0 : delay);
+            const answer = () => events.dispatchEvent(new MessageEvent("message", { data }));
+            const { held } = window as { held?: (() => void)[] };
+            if (held && kind !== "load") held.push(answer);
+            else setTimeout(answer, kind === "load" ? 0 : delay);
           },
           terminate() {},
         });
@@ -103,6 +109,15 @@ async function fakeModel(context: BrowserContext, delayMs = 0) {
 }
 
 const judgeAs = (page: Page, relation: string) => page.evaluate((next) => { (window as { relation?: string }).relation = next; }, relation);
+
+/** Keeps the model's answers back, or gives the ones it kept back. */
+const holdJudgments = (page: Page, hold: boolean) => page.evaluate((next) => {
+  const model = window as { held?: (() => void)[] };
+  const answers = model.held ?? [];
+  model.held = next ? [] : undefined;
+  for (const answer of answers) answer();
+}, hold);
+const heldJudgments = (page: Page) => page.evaluate(() => (window as { held?: unknown[] }).held?.length ?? 0);
 
 /** Lets the browser refuse to save the workspace, or allows it again. */
 const allowSaving = (page: Page, allowed: boolean) => page.evaluate(([key, ok]) => {
@@ -1123,6 +1138,107 @@ test("a choice does not reach a judgment that another tab made after this tab co
     await expect(relation(other)).toHaveText("Supports");
     await expect(state(other, REPORT)).toHaveText("You agree with this link.");
   }
+});
+
+test("a removal that could not be saved does not take away the judgment that another tab saves while the next check runs", async ({ context, page }) => {
+  test.setTimeout(120_000);
+  await fakeModel(context);
+  await page.goto(".");
+  await enableModel(page);
+  await addFiles(page);
+  await expectReady(page, 3);
+  await buildMap(page);
+  await buildClaimMap(page);
+  const other = await context.newPage();
+  await other.goto(".");
+
+  const kinds = [
+    { panel: paperMap, link: "map-link", status: "map-status", busy: "map-busy", problem: "map-problem", name: ROOT },
+    { panel: claimMap, link: "claim-map-link", status: "claim-status", busy: "claim-busy", problem: "claim-problem", name: OWN_CLAIM },
+  ];
+  for (const { panel, link, status, busy, problem, name } of kinds) {
+    const reports = (tab: Page) => panel(tab).getByTestId(link).filter({ has: tab.getByText(REPORT, { exact: true }) });
+    const relation = (tab: Page) => reports(tab).first().getByTestId("link-relation");
+    const findEvidence = (tab: Page) => panel(tab).getByRole("button", { name: "Find evidence" }).click();
+    const expectDone = async (tab: Page) => {
+      await expect(panel(tab).getByTestId(busy)).toBeHidden();
+      await expect(panel(tab).getByTestId(problem)).toHaveCount(0);
+      await expect(panel(tab).getByTestId(status)).toContainText("evidence links for");
+    };
+    const open = async () => {
+      await expect(other.getByText("The local model is ready.")).toBeVisible();
+      await maps(other).getByRole("button", { name: `Open: ${name}` }).click();
+      await expect(relation(other)).toBeVisible();
+    };
+    /** Clicks Remove link while the browser refuses to save, and allows saving again. */
+    const removeUnsaved = async () => {
+      await allowSaving(other, false);
+      await reports(other).first().getByRole("button", { name: /^Remove the link/ }).click();
+      await expect(panel(other).getByTestId(problem)).toBeVisible();
+      await expect(reports(other)).toHaveCount(count - 1);
+      await allowSaving(other, true);
+    };
+    await open();
+    const count = await reports(other).count();
+
+    // Removed before the check, and then while it runs. Each time the other tab saves another judgment meanwhile.
+    for (const [before, relationNow] of [[true, "Contradicts"], [false, "Extends"]] as const) {
+      if (before) await removeUnsaved();
+      await holdJudgments(other, true);
+      await findEvidence(other);
+      await expect.poll(() => heldJudgments(other)).toBeGreaterThan(0);
+      if (!before) await removeUnsaved();
+      await judgeAs(page, relationNow);
+      await findEvidence(page);
+      await expect(relation(page)).toHaveText(relationNow);
+      await expectDone(page);
+      await holdJudgments(other, false);
+      await expect(panel(other).getByTestId(status)).toContainText("A choice that could not be saved before was left out");
+      const expectReplacement = async () => {
+        await expect(reports(other)).toHaveCount(count);
+        await expect(panel(other).getByTestId(link).filter({ hasText: relationNow })).not.toHaveCount(0);
+      };
+      await expectReplacement();
+      await other.reload();
+      await open();
+      await expectReplacement();
+      await judgeAs(other, relationNow);
+      await findEvidence(other);
+      await expectDone(other);
+      await expect(relation(other)).toHaveText(relationNow);
+    }
+
+    // On a judgment that nobody replaced, the removal is saved with the check.
+    await removeUnsaved();
+    await findEvidence(other);
+    await expectDone(other);
+    await expect(panel(other).getByTestId(status)).not.toContainText("left out");
+    await expect(reports(other)).toHaveCount(count - 1);
+    await other.reload();
+    await maps(other).getByRole("button", { name: `Open: ${name}` }).click();
+    await expect(panel(other).getByTestId(link)).not.toHaveCount(0);
+    await expect(reports(other)).toHaveCount(count - 1);
+  }
+});
+
+test("a claim that could not be taken off the saved map is taken off by the next check", async ({ page }) => {
+  await page.goto(".");
+  await addFiles(page);
+  await expectReady(page, 3);
+  await buildMap(page);
+  const removeButton = paperMap(page).getByRole("button", { name: `Remove claim: ${REMOVED_CLAIM}` });
+  const claimId = await paperMap(page).locator(".map-claim").filter({ has: removeButton }).getByTestId("map-link").first().getAttribute("data-claim");
+  await paperMap(page).locator(`[data-claim="${claimId}"]`).first().getByRole("button", { name: /^Agree/ }).click();
+  await allowSaving(page, false);
+  await removeButton.click();
+  await expect(paperMap(page).getByTestId("map-problem")).toBeVisible();
+  await allowSaving(page, true);
+  await paperMap(page).getByRole("button", { name: "Find evidence" }).click();
+  await expect(paperMap(page).getByTestId("map-status")).toContainText("evidence links for");
+  await expect(paperMap(page).getByTestId("map-problem")).toHaveCount(0);
+  await expect(removeButton).toHaveCount(0);
+  const [map] = JSON.parse((await storedState(page))!).state.maps;
+  expect(JSON.stringify([map.claimIds, map.links, map.reviews])).not.toContain(claimId);
 });
 
 test("a choice on a replaced judgment stops the check that is running in its tab, and says so", async ({ context, page }) => {

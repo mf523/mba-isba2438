@@ -395,6 +395,10 @@ describe("Lite map store: what another tab did while a check ran", () => {
       const untick: MapEdit = { kind: "selection", claimId: C1, selected: false };
       expect(claimsToCheck({ ...saved, claimIds: [C1, C2] }, { claims, selected: [C1], edits: [] })).toEqual([C1, C2]);
       expect(claimsToCheck(saved, { claims, selected: [C0], edits: [tick, untick] })).toEqual([C0]);
+      // A claim that the browser refused to take off the saved map does not come back, unless it is ticked again.
+      const takenOff: MapEdit = { kind: "remove-claim", claimId: C1 };
+      expect(claimsToCheck(saved, { claims, selected: [], edits: [takenOff] })).toEqual([]);
+      expect(claimsToCheck(saved, { claims, selected: [C1], edits: [takenOff, { kind: "selection", claimId: C1, selected: true }] })).toEqual([C1]);
     });
 
     it("are this tab's own when the saved map has another reading of the paper", () => {
@@ -553,6 +557,52 @@ describe("Lite map stores: a choice counts only for the judgment the user saw", 
     it("does not overrule a choice that another tab saved since", () => {
       expect(checked(seen, seen, review, { [KEY0]: "disagree" })).toMatchObject({ review: "disagree", leftOut: 1 });
       expect(checked(seen, seen, review, { [KEY0]: "agree" })).toMatchObject({ review: "agree", leftOut: 0 });
+    });
+
+    it("a removal does not take away the judgment that another tab saved while the check ran", () => {
+      /** A check that began with `base` and the removal, and found `found` for the link (null: it did not look at it). */
+      const recheck = (base: MapLink, found: MapLink | null, now: Partial<PaperMap>) => {
+        const result = found ? { links: [found] } : { links: [], removed: [KEY0] };
+        const ownKey = `${own.id}|src`;
+        const mine = (map: Partial<PaperMap>) => ({
+          ...(map.links ? { links: map.links.map(ownLink) } : {}),
+          ...(map.removed ? { removed: map.removed.map(() => ownKey) } : {}),
+          ...(map.reviews ? { reviews: { [ownKey]: map.reviews[KEY0] } } : {}),
+        });
+        const ownRemoval: LinkEdit = { kind: "remove", key: ownKey, seen: ownLink(seen), was: { link: ownLink(seen), review: null } };
+        const paper = fakeStorage([{ ...paperMapWith(seen), ...now }]);
+        const claim = fakeStorage([{ ...claimMapWith(seen), ...mine(now) }]);
+        const saves = [
+          saveMap({ ...paperMapWith(seen), ...result }, { kind: "replace", base: paperMapWith(base), waiting: [removal] }, paper),
+          saveClaimMap({ ...claimMapWith(seen), ...mine(result) }, { kind: "replace", base: claimMapWith(base), waiting: [ownRemoval] }, claim),
+        ];
+        const [first, second] = saves.map(({ map }, i) => {
+          expect(everyMap([paper, claim][i])).toEqual([map]);
+          return {
+            relations: map.links.map((link) => link.kind === "judged" && link.relation),
+            review: Object.values(map.reviews)[0],
+            removed: map.removed.length,
+            leftOut: leftOutOf(map, [[removal, ownRemoval][i]]).length,
+          };
+        });
+        expect(second).toEqual(first);
+        return first;
+      };
+      // Removed before the check or during it: the replacement stays, with the choice made on it.
+      expect(recheck(seen, null, { links: [other], reviews: { [KEY0]: "agree" } })).toEqual({ relations: ["Contradicts"], review: "agree", removed: 0, leftOut: 1 });
+      expect(recheck(seen, seen, { links: [other] })).toEqual({ relations: ["Contradicts"], review: undefined, removed: 0, leftOut: 1 });
+      // The check began after the other tab saved it: what the check found is the newer judgment.
+      expect(recheck(other, { ...seen, relation: "Extends" } as MapLink, { links: [other] })).toMatchObject({ relations: ["Extends"], removed: 0, leftOut: 1 });
+      // The same judgment, or a link that another tab removed too: it is removed.
+      expect(recheck(seen, null, {})).toEqual({ relations: [], review: undefined, removed: 1, leftOut: 0 });
+      expect(recheck(seen, other, {})).toMatchObject({ relations: [], removed: 1, leftOut: 0 });
+      expect(recheck(seen, null, { links: [], removed: [KEY0] })).toMatchObject({ relations: [], removed: 1, leftOut: 0 });
+    });
+
+    it("a review of a link that is removed after it does not wait any more", () => {
+      expect(withPendingEdit<LinkEdit>([review], removal, false)).toEqual([removal]);
+      expect(withPendingEdit<LinkEdit>([review], removal, true)).toEqual([]);
+      expect(withPendingEdit<LinkEdit>([{ ...review, key: KEY1 }], removal, false)).toHaveLength(2);
     });
 
     it("is left out when its claim was taken off while the check ran", () => {

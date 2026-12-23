@@ -15,7 +15,7 @@ import { announce } from "../changes";
 import { browserStorage, loadState, saveState, type StateStorage } from "../local-state";
 import { isClaimMap, type ClaimMap } from "./claim-map";
 import { isPaperMap, mergeFailures } from "./map";
-import { refusalOf, withWaiting, type LinkEdit, type Refusal } from "./store";
+import { refusalOf, withoutWaitingRemovals, withWaiting, type LinkEdit, type Refusal } from "./store";
 
 export type ClaimMapsRead = { maps: ClaimMap[]; available: boolean };
 
@@ -38,10 +38,10 @@ export function readClaimMaps(storage: StateStorage | null | undefined = browser
  * The one change a tab makes to a claim map. Only the action taken is applied
  * to the claim map currently in storage, so a tab whose view is stale cannot
  * overwrite another tab's review or bring a link the other tab removed back.
- * A re-check rebuilds the links wholesale; that is "replace", with the choices
- * that waited for it (see `MapEdit`).
+ * A re-check rebuilds the links wholesale; that is "replace", with the saved
+ * map it began with and the choices that waited for it (see `MapEdit`).
  */
-export type ClaimMapEdit = LinkEdit | { kind: "replace"; waiting?: readonly LinkEdit[] };
+export type ClaimMapEdit = LinkEdit | { kind: "replace"; base?: ClaimMap | null; waiting?: readonly LinkEdit[] };
 
 export type ClaimMapSave = { map: ClaimMap; problem: string | null } & Refusal;
 
@@ -57,8 +57,8 @@ export function saveClaimMap(
   edit: ClaimMapEdit,
   storage: StateStorage | null | undefined = browserStorage(),
 ): ClaimMapSave {
-  const waiting = edit.kind === "replace" ? edit.waiting : undefined;
-  const notSaved = () => withWaiting(updated, null, waiting, withClaimMapEdits);
+  const check = edit.kind === "replace" ? edit : {};
+  const notSaved = () => withWaiting(updated, null, check, withClaimMapEdits);
   if (!storage) {
     return { map: notSaved(), problem: "This browser has no local storage available, so your claim map was not kept." };
   }
@@ -73,7 +73,7 @@ export function saveClaimMap(
   const same = current.find((candidate) => candidate.claimId === updated.claimId);
   const refusal = same && refusalOf(same, edit);
   if (refusal) return { map: same, problem: null, ...refusal };
-  const merged = withWaiting(same ? applyEdit(same, updated, edit) : updated, same ?? null, waiting, withClaimMapEdits);
+  const merged = withWaiting(same ? applyEdit(same, withoutWaitingRemovals(updated, check), edit) : updated, same ?? null, check, withClaimMapEdits);
   // The maps built from a paper are kept as they are.
   const paperMaps = load.state.maps.filter(isPaperMap);
   const next: unknown[] = [

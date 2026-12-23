@@ -450,7 +450,7 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
       const current = mapRef.current;
       const waiting = waitingFor();
       const reconciled = current && current.claimId === id ? mergeClaimEdits(checked, withoutWaiting(current, waiting)) : checked;
-      const saved = saveClaimMap(reconciled, { kind: "replace", waiting });
+      const saved = saveClaimMap(reconciled, { kind: "replace", base: savedNow, waiting });
       if (saved.problem) setProblem(saved.problem);
       // What the page shows is the map it verified with the edits the user
       // made, also when the map could not be written.
