@@ -16,8 +16,10 @@
  * "nothing" is not the sentence "No.". What is missing of a word that was cut
  * off does not count as missing. A stretch of a file's text covers one stretch
  * of the paper, once: a sentence is not the whole of a paper that says it
- * twice. The headings "Abstract" and "Introduction", which the claim reader
- * takes off, count as covered. The longest pieces are matched first.
+ * twice. In the paper, pieces may overlap: "Adults only" covers the "only" that
+ * is missing after a quote that ends in "Adults". The headings "Abstract" and
+ * "Introduction", which the claim reader takes off, count as covered. The
+ * longest pieces are matched first.
  */
 const RUN = 12;
 
@@ -25,6 +27,8 @@ type Span = { start: number; end: number };
 /** The letters and digits of a text. `edges[i]` is 1 where a word begins or ends before letter `i`. */
 export type Letters = { letters: string; edges: Uint8Array };
 type Run = { at: number; from: number; length: number };
+/** Letters of the paper, from `at`, that are in a text of the file, from `from`. */
+type Piece = Run & { text: number };
 export type PaperText = Letters & {
   words: Span[];
   phrases: Span[];
@@ -146,48 +150,74 @@ function sharedRuns(paper: PaperText, text: Letters): Run[] {
 /** Where `texts` together hold the whole paper: the positions of the ones it takes. Null when they do not. */
 export function textsHoldingWhole(paper: PaperText, texts: readonly Letters[]): number[] | null {
   const covered = new Uint8Array(paper.letters.length);
-  const spent = texts.map(({ letters }) => new Uint8Array(letters.length));
+  // The letter of the paper that each letter of a text covers, counted from 1; 0 while it covers none.
+  const spent = texts.map(({ letters }) => new Uint32Array(letters.length));
   const holding = new Set<number>();
-  const cover = (at: number, text: number, from: number, length: number) => {
-    covered.fill(1, at, at + length);
-    spent[text].fill(1, from, from + length);
+  /** Covers what is not covered yet. The rest of a text's piece stays free for another place. */
+  const cover = ({ at, from, length, text }: Piece) => {
+    for (let i = 0; i < length; i++) {
+      if (covered[at + i]) continue;
+      covered[at + i] = 1;
+      spent[text][from + i] = at + i + 1;
+    }
     holding.add(text);
   };
 
   // Runs, the longest first. What is left of a run that is partly taken waits for its turn.
-  const byLength: (Run & { text: number })[][] = [];
-  const wait = (run: Run & { text: number }) => (byLength[run.length] ??= []).push(run);
-  texts.forEach((text, i) => sharedRuns(paper, text).forEach((run) => wait({ ...run, text: i })));
+  const runs = texts.flatMap((text, i) => sharedRuns(paper, text).map((run): Piece => ({ ...run, text: i })));
+  const byLength: Piece[][] = [];
+  const wait = (run: Piece) => (byLength[run.length] ??= []).push(run);
+  runs.forEach(wait);
   for (let length = byLength.length - 1; length >= RUN; length--) {
-    for (const { at, from, text } of byLength[length] ?? []) {
-      let free = 0;
-      for (let i = 0; i <= length; i++) {
-        if (i < length && !covered[at + i] && !spent[text][from + i]) free++;
-        else {
-          if (free === length) cover(at, text, from, length);
-          else if (free >= RUN) wait({ at: at + i - free, from: from + i - free, length: free, text });
-          free = 0;
-        }
-      }
+    for (const run of byLength[length] ?? []) {
+      const left = stretches(run, (at, from) => !covered[at] && !spent[run.text][from]);
+      if (left[0]?.length === length) cover(run);
+      else left.forEach(wait);
     }
   }
   for (const { start, end } of paper.headings) covered.fill(1, start, end);
 
-  // Then phrases and what is missing between covered parts, until nothing is missing or nothing more is found.
+  // Then, for as long as something is missing, the longest piece that covers some of it: what is missing between two
+  // covered parts, or a phrase or a run that may overlap what is covered already.
   for (;;) {
     const missing = missingParts(paper, covered);
     if (!missing.length) return holding.size ? [...holding].sort((a, b) => a - b) : null;
-    let found = false;
-    for (const { start, end } of [...missing, ...paper.phrases].sort((a, b) => b.end - b.start - (a.end - a.start))) {
-      if (covered.subarray(start, end).includes(1)) continue;
-      const piece = paper.letters.slice(start, end);
-      const text = texts.findIndex((candidate, i) => placeOfWords(piece, candidate, spent[i]) >= 0);
-      if (text < 0) continue;
-      cover(start, text, placeOfWords(piece, texts[text], spent[text]), piece.length);
-      found = true;
-    }
-    if (!found) return null;
+    const coversSome = ({ start, end }: Span) => missing.some((part) => part.start < end && start < part.end);
+    const piece = longestOf([
+      ...runs
+        .filter(({ at, length }) => coversSome({ start: at, end: at + length }))
+        .flatMap((run) => stretches(run, (at, from) => !spent[run.text][from] || spent[run.text][from] === at + 1))
+        .filter(({ at, length }) => coversSome({ start: at, end: at + length })),
+      ...[...missing, ...paper.phrases.filter(coversSome)].flatMap(({ start, end }) => {
+        const letters = paper.letters.slice(start, end);
+        for (const [text, candidate] of texts.entries()) {
+          const from = placeOfWords(letters, start, candidate, spent[text]);
+          if (from >= 0) return [{ at: start, from, length: end - start, text }];
+        }
+        return [];
+      }),
+    ]);
+    if (!piece) return null;
+    cover(piece);
   }
+}
+
+/** The stretches of a run, of at least `RUN` letters, whose letters all pass. */
+function stretches(run: Piece, passes: (at: number, from: number) => boolean): Piece[] {
+  const found: Piece[] = [];
+  let length = 0;
+  for (let i = 0; i <= run.length; i++) {
+    if (i < run.length && passes(run.at + i, run.from + i)) length++;
+    else {
+      if (length >= RUN) found.push({ ...run, at: run.at + i - length, from: run.from + i - length, length });
+      length = 0;
+    }
+  }
+  return found;
+}
+
+function longestOf(pieces: readonly Piece[]): Piece | null {
+  return pieces.reduce<Piece | null>((longest, piece) => (longest && longest.length >= piece.length ? longest : piece), null);
 }
 
 /** The parts of a paper that are not covered, without the rest of a word that is covered in part. */
@@ -205,11 +235,11 @@ function missingParts({ letters, edges }: PaperText, covered: Uint8Array): Span[
   return parts;
 }
 
-/** Where a text has these letters as whole words that did not cover anything yet, or -1. */
-function placeOfWords(piece: string, { letters, edges }: Letters, spent: Uint8Array): number {
+/** Where a text has these letters of the paper as whole words that do not cover another place yet, or -1. */
+function placeOfWords(piece: string, start: number, { letters, edges }: Letters, spent: Uint32Array): number {
   for (let at = letters.indexOf(piece); at >= 0; at = letters.indexOf(piece, at + 1)) {
     const end = at + piece.length;
-    if (edges[at] && edges[end] && !spent.subarray(at, end).includes(1)) return at;
+    if (edges[at] && edges[end] && spent.subarray(at, end).every((place, i) => !place || place === start + i + 1)) return at;
   }
   return -1;
 }

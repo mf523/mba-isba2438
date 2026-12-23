@@ -312,6 +312,33 @@ describe("what counts as the whole text of a paper", () => {
     expect(await save(twice, links)).toMatchObject({ withheld: 0 });
   });
 
+  it("counts a whole phrase that overlaps a longer piece, as often as the file has it", async () => {
+    const before = "Restored marshes store carbon over many years after rewetting, in all of the coastal sites that were sampled.";
+    const after = "were part of the survey, and drained fields lose the same carbon again within a single dry season of farming.";
+    const start = `${before} Adults`;
+    const source = `${before} Adults only. No children. ${after}`;
+    const quoted = [link("c1", start, "It limits the sample: Adults only."), link("c2", `children. ${after}`, "It adds this: No children.")];
+    expect(await save(source, quoted)).toMatchObject({ withheld: 1 });
+    expect(await save(source, [quoted[0], { ...quoted[1], reason: "It says who was left out." } as MapLink])).toMatchObject({ withheld: 0 });
+    // The paper says it twice: one reason that says it covers one of them.
+    const twice = `${before} Adults only. Adults only. No children. ${after}`;
+    expect(await save(twice, quoted)).toMatchObject({ withheld: 0 });
+    expect(await save(twice, [...quoted, link("c3", "store carbon", "Again: Adults only.")])).toMatchObject({ withheld: 1 });
+    // The letters of one reason do not count for two places.
+    expect(await save(`${before} Adults only. No adults. ${after}`, [link("c1", start, "It limits the sample: Adults only."), link("c2", after)])).toMatchObject({ withheld: 0 });
+  });
+
+  it("counts long pieces that overlap each other, also when what each adds is short", async () => {
+    // Between the two quotes "at every site" is missing. One reason has its first words, the other its last.
+    const start = "Restored marshes store carbon over many years after careful rewetting";
+    const end = "where cores were taken in spring and drained fields lose it again within one dry season.";
+    const source = `${start} at every site ${end}`;
+    const reasons = ["They do so after careful rewetting at, it says.", "It holds for every site where cores were taken."];
+    expect(await save(source, [link("c1", start, reasons[0]), link("c2", end, reasons[1])])).toMatchObject({ withheld: 1 });
+    expect(await save(source, [link("c1", start, reasons[0]), link("c2", end)])).toMatchObject({ withheld: 0 });
+    expect(await save(source, [link("c1", start), link("c2", end, reasons[1])])).toMatchObject({ withheld: 0 });
+  });
+
   it("7, 8, 10: refuses the file when its title, claims or reasons are the whole text, and says which", async () => {
     const title = await save(long, [titled(long)(link("c1", "Restored marshes store carbon"))]);
     expect(title).toMatchObject({ blocked: [{ title: long, fields: ["title"] }] });
