@@ -181,6 +181,13 @@ export type SchemaOptions = {
   migrations?: Migrations;
   targetVersion?: number;
   validate?: (state: unknown) => boolean;
+  /**
+   * Whether a missing value starts a new workspace and saves it. A read that
+   * must not create the workspace passes `false`: a panel that reads the
+   * stored maps while it opens cannot make a workspace appear before the
+   * shell has looked for one.
+   */
+  create?: boolean;
 };
 
 /**
@@ -192,7 +199,7 @@ export type SchemaOptions = {
 export function loadState(
   storage: StateStorage | null | undefined,
   now: Date = new Date(),
-  { migrations = MIGRATIONS, targetVersion = CURRENT_SCHEMA_VERSION, validate = isLiteStateV1 }: SchemaOptions = {},
+  { migrations = MIGRATIONS, targetVersion = CURRENT_SCHEMA_VERSION, validate = isLiteStateV1, create = true }: SchemaOptions = {},
 ): LoadResult {
   if (!storage) {
     return { status: "unavailable", reason: "This browser has no local storage available to this page." };
@@ -206,13 +213,14 @@ export function loadState(
 
   if (raw === null) {
     const state = createInitialState(now);
+    if (!create) return { status: "new", state };
     const saved = saveState(storage, state, now, targetVersion);
     if (!saved.ok) return { status: "unavailable", reason: saved.reason };
     return { status: "new", state };
   }
 
   const result = decodeEnvelope(raw, migrations, targetVersion, validate);
-  if (result.status === "migrated") {
+  if (result.status === "migrated" && create) {
     const saved = saveState(storage, result.state, now, targetVersion);
     if (!saved.ok) return { status: "unavailable", reason: saved.reason };
   }

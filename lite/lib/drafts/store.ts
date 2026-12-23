@@ -15,12 +15,13 @@
  * of the workspace are never touched by a draft problem. Nothing here throws;
  * every function reports what happened instead.
  */
+import { claimText, MAX_CLAIM_CHARACTERS, sameClaim } from "../claim-text";
 import { browserStorage, LITE_KEY_PREFIX, type StateStorage } from "../local-state";
 
 export const DRAFTS_KEY = `${LITE_KEY_PREFIX}drafts`;
 export const DRAFT_SCHEMA_VERSION = 1;
-/** The longest a personal claim may be (lite PRD L-5). */
-export const MAX_CLAIM_CHARACTERS = 500;
+/** The longest a personal claim may be (lite PRD L-5). The rule lives in `lib/claim-text.ts`. */
+export { MAX_CLAIM_CHARACTERS, sameClaim };
 
 /** A claim the user chose to keep for later. */
 export type SavedDraft = {
@@ -46,7 +47,7 @@ export type DraftsOutcome = {
   ok: boolean;
   /** A message for the user; empty when there is nothing to say. */
   reason: string;
-  /** True when stored drafts that could not be read were reset. */
+  /** True when stored drafts that could not be read were dropped or reset. */
   recovered: boolean;
   /** True when the claim was already in the saved list. */
   duplicate: boolean;
@@ -68,15 +69,6 @@ export function isSavedDraft(value: unknown): value is SavedDraft {
   );
 }
 
-/** Two claims are the same claim when they read the same, however they are spaced or capitalised. */
-export function sameClaim(a: string, b: string): boolean {
-  return normalizeClaim(a) === normalizeClaim(b);
-}
-
-function normalizeClaim(text: string): string {
-  return text.trim().replace(/\s+/g, " ").toLowerCase();
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
@@ -94,8 +86,10 @@ function newDraftId(): string {
 /**
  * Reads the stored drafts. Damaged entries are dropped and the rest is kept;
  * a store that cannot be read at all is reset, and the reset is reported.
+ * `dropped` counts the entries that could not be read, so the user is told
+ * that something was removed instead of losing it quietly.
  */
-function decode(raw: string): { state: DraftsState } | { reason: string } {
+function decode(raw: string): { state: DraftsState; dropped: number } | { reason: string } {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
@@ -118,7 +112,9 @@ function decode(raw: string): { state: DraftsState } | { reason: string } {
   if (!Array.isArray(state.saved)) return { reason: "Your saved drafts are incomplete or damaged." };
   const auto = typeof state.auto === "string" ? state.auto : "";
   const saved = state.saved.filter(isSavedDraft);
-  return { state: { auto, saved } };
+  // The auto-draft that cannot be read is counted as well: it is dropped too.
+  const dropped = state.saved.length - saved.length + (typeof state.auto === "string" ? 0 : 1);
+  return { state: { auto, saved }, dropped };
 }
 
 function writeState(storage: StateStorage, state: DraftsState, now: Date = new Date()): boolean {
@@ -167,7 +163,21 @@ function load(storage: StateStorage | null | undefined): Loaded {
   if (raw === null) return { state: emptyDrafts(), ok: true, reason: "", recovered: false };
 
   const decoded = decode(raw);
-  if ("state" in decoded) return { state: decoded.state, ok: true, reason: "", recovered: false };
+  if ("state" in decoded) {
+    if (decoded.dropped > 0) {
+      // Some drafts could not be read. The ones that can be read are kept, the
+      // damaged ones are dropped, and the user is told that it happened.
+      writeState(storage, decoded.state);
+      const count = decoded.dropped;
+      return {
+        state: decoded.state,
+        ok: true,
+        reason: `${count} of your drafts could not be read and ${count === 1 ? "was" : "were"} removed. The drafts that could be read were kept.`,
+        recovered: true,
+      };
+    }
+    return { state: decoded.state, ok: true, reason: "", recovered: false };
+  }
   // The drafts could not be read: they are reset, and only they are.
   const state = emptyDrafts();
   writeState(storage, state);
@@ -198,20 +208,26 @@ export function readDrafts(storage: StateStorage | null | undefined = browserSto
 /**
  * Keeps the claim as it is being written. A claim longer than the limit is
  * not a draft: the stored draft stays as it was, so the valid claim the user
- * already had is never lost.
+ * already had is never lost. The length is measured the same way the page
+ * measures it, so a claim with spaces around it is not refused.
  */
 export function writeAutoDraft(text: string, storage: StateStorage | null | undefined = browserStorage()): DraftsOutcome {
   if (!storage) return outcome(load(null));
   const loaded = load(storage);
   if (!loaded.ok) return outcome(loaded);
-  const claim = text.trim() ? text : "";
+  const claim = claimText(text);
   if (claim.length > MAX_CLAIM_CHARACTERS) {
-    return outcome(loaded, { ok: false, reason: "" });
+    return outcome(loaded, {
+      ok: false,
+      reason: `A claim can be at most ${MAX_CLAIM_CHARACTERS} characters; this one is ${claim.length}.`,
+    });
   }
   const state = { ...loaded.state, auto: claim };
   const saved = writeState(storage, state);
   return outcome(loaded, {
-    state,
+    // A draft that could not be written is not reported as kept: the stored
+    // draft stays as it was.
+    state: saved ? state : loaded.state,
     ok: saved,
     reason: saved ? loaded.reason : "This browser did not let ClaimAtlas Lite save your claim draft.",
   });
@@ -225,7 +241,9 @@ export function clearAutoDraft(storage: StateStorage | null | undefined = browse
   const state = { ...loaded.state, auto: "" };
   const saved = writeState(storage, state);
   return outcome(loaded, {
-    state,
+    // A clear that could not be written is not reported as done: the stored
+    // draft stays as it was.
+    state: saved ? state : loaded.state,
     ok: saved,
     reason: saved ? loaded.reason : "This browser did not let ClaimAtlas Lite clear your claim draft.",
   });
@@ -244,7 +262,7 @@ export function saveSavedDraft(
   if (!storage) return outcome(load(null));
   const loaded = load(storage);
   if (!loaded.ok) return outcome(loaded);
-  const claim = text.trim();
+  const claim = claimText(text);
   if (!claim) return outcome(loaded, { ok: false, reason: "There is no claim to save." });
   if (claim.length > MAX_CLAIM_CHARACTERS) {
     return outcome(loaded, {
@@ -260,7 +278,9 @@ export function saveSavedDraft(
   const state = { ...loaded.state, saved: [...loaded.state.saved, draft] };
   const saved = writeState(storage, state, now);
   return outcome(loaded, {
-    state,
+    // A draft that could not be written is not reported as kept: the list
+    // stays as it was, so the page does not show a draft that is not there.
+    state: saved ? state : loaded.state,
     ok: saved,
     reason: saved ? loaded.reason : "This browser did not let ClaimAtlas Lite save your draft.",
   });
@@ -277,7 +297,9 @@ export function deleteSavedDraft(
   const state = { ...loaded.state, saved: loaded.state.saved.filter((draft) => draft.id !== id) };
   const saved = writeState(storage, state);
   return outcome(loaded, {
-    state,
+    // A deletion that could not be written is not reported as done: the list
+    // stays as it was, so the page does not hide a draft that is still there.
+    state: saved ? state : loaded.state,
     ok: saved,
     reason: saved ? loaded.reason : "This browser did not let ClaimAtlas Lite delete that draft.",
   });

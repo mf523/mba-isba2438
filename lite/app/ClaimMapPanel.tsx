@@ -1,11 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { claimLength, MAX_CLAIM_CHARACTERS } from "../lib/claim-text";
 import { readSearchPapers } from "../lib/collection/search-papers";
 import {
   clearAutoDraft,
   deleteSavedDraft,
-  MAX_CLAIM_CHARACTERS,
   readDrafts,
   saveSavedDraft,
   writeAutoDraft,
@@ -29,6 +29,9 @@ import type { MapLink, Review } from "../lib/map/map";
  *   when its quote is found word for word in the stored text, keyword-only
  *   matches are labelled "Related, not judged", and the review choices are
  *   kept across reloads and re-checks.
+ * - The map belongs to the claim it was built from: changing the claim
+ *   cancels the running check, clears what the page says about it, and drops
+ *   the result of a check that answers late.
  */
 
 type Status = string;
@@ -40,9 +43,9 @@ function tooLong(length: number): string {
 
 /** The complaint about a claim, or an empty string when the claim can be used. */
 function complaint(text: string): string {
-  const claim = text.trim();
-  if (!claim) return "";
-  return claim.length > MAX_CLAIM_CHARACTERS ? tooLong(claim.length) : "";
+  const length = claimLength(text);
+  if (!length) return "";
+  return length > MAX_CLAIM_CHARACTERS ? tooLong(length) : "";
 }
 
 export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
@@ -52,13 +55,83 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
   const [error, setError] = useState<Status>("");
   const [status, setStatus] = useState<Status>("");
   const [problem, setProblem] = useState<Status>("");
+  // The drafts have a store of their own, so they have a problem of their
+  // own: a complaint about the drafts is not cleared by a map that works.
+  const [draftProblem, setDraftProblem] = useState<Status>("");
   const [map, setMap] = useState<ClaimMap | null>(null);
   const [hiddenCount, setHiddenCount] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const active = useRef<AbortController | null>(null);
   // Each operation that can own `busy` takes a sequence number; only the one
-  // that still owns the panel clears the controls.
+  // that still owns the panel clears the controls, and only the one that still
+  // owns the panel may show its result.
   const opSeq = useRef(0);
+  // The map the panel shows, and the claim it belongs to. The map is kept
+  // while the claim in the field changes, so the claim it was built for comes
+  // back when the user writes it again.
+  const mapRef = useRef<ClaimMap | null>(null);
+
+  /** Shows a map on the page and remembers which claim it belongs to. */
+  const showMap = useCallback((next: ClaimMap | null) => {
+    mapRef.current = next;
+    setMap(next);
+  }, []);
+
+  /**
+   * Cancels the check that is running and drops its result: the claim it was
+   * for is not the claim in the field any more. The controls come back at
+   * once, and the page no longer says what the cancelled check found.
+   */
+  function cancelRunning() {
+    active.current?.abort();
+    active.current = null;
+    // The operation that owned `busy` no longer does, and its answer is
+    // dropped when it arrives.
+    opSeq.current += 1;
+    setBusy(false);
+    setStatus("");
+  }
+
+  /**
+   * Shows the map already saved for a claim, with its quotes checked against
+   * the stored text. A link whose quote is gone is hidden and the verified map
+   * is saved, so the hidden link does not come back with the next review.
+   */
+  const showSavedMap = useCallback(async (text: string) => {
+    const seq = ++opSeq.current;
+    const id = claimOf(text).id;
+    const stored = readClaimMaps();
+    const found = stored.maps.find((candidate) => candidate.claimId === id);
+    if (!found) {
+      showMap(null);
+      setHiddenCount(null);
+      return;
+    }
+    try {
+      const fresh = await readSearchPapers();
+      if (opSeq.current !== seq) return;
+      const textById = new Map(fresh.map((candidate) => [candidate.id, candidate.text]));
+      const verified = await verifyClaimMap(found, (paperId) => Promise.resolve(textById.get(paperId) ?? null));
+      if (opSeq.current !== seq) return;
+      let shown = verified.map;
+      if (verified.hidden > 0) {
+        // The hidden link must not come back: the verified map is saved, and
+        // what the page shows is the verified map even when the save fails.
+        const saved = saveClaimMap(verified.map, { kind: "replace" });
+        if (saved.problem) setProblem(saved.problem);
+        shown = saved.map;
+      }
+      showMap(shown);
+      setHiddenCount(verified.hidden);
+    } catch {
+      if (opSeq.current !== seq) return;
+      // The papers cannot be read, so the quotes cannot be checked. No map is
+      // shown: a quote that cannot be checked is never shown.
+      showMap(null);
+      setHiddenCount(null);
+      setProblem("The saved papers could not be opened, so this map was not verified. Try again.");
+    }
+  }, [showMap]);
 
   useEffect(() => {
     let cancelled = false;
@@ -69,7 +142,7 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
       if (cancelled) return;
       setSaved(drafts.state.saved);
       if (drafts.recovered) setNotice(drafts.reason);
-      else if (!drafts.ok && drafts.reason) setProblem(drafts.reason);
+      else if (!drafts.ok && drafts.reason) setDraftProblem(drafts.reason);
       if (drafts.state.auto) {
         setClaim(drafts.state.auto);
         // The map already built for this claim is shown again, with its quotes
@@ -87,32 +160,13 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
       cancelled = true;
       active.current?.abort();
     };
-  }, []);
-
-  /** Shows the map already saved for a claim, with its quotes checked against the stored text. */
-  async function showSavedMap(text: string) {
-    const id = claimOf(text).id;
-    const stored = readClaimMaps();
-    const found = stored.maps.find((candidate) => candidate.claimId === id);
-    if (!found) {
-      setMap(null);
-      setHiddenCount(null);
-      return;
-    }
-    try {
-      const fresh = await readSearchPapers();
-      const textById = new Map(fresh.map((candidate) => [candidate.id, candidate.text]));
-      const verified = await verifyClaimMap(found, (paperId) => Promise.resolve(textById.get(paperId) ?? null));
-      setMap(verified.map);
-      setHiddenCount(verified.hidden);
-    } catch {
-      setMap(found);
-      setHiddenCount(null);
-    }
-  }
+  }, [showSavedMap]);
 
   /** The claim as it is written: the auto-draft keeps it, and a rejected claim never replaces a valid one. */
   function changeClaim(next: string) {
+    // The claim in the field is the claim the panel works on: a check that is
+    // running for the old claim is cancelled and its answer is dropped.
+    cancelRunning();
     setClaim(next);
     const complaintText = complaint(next);
     setError(complaintText);
@@ -120,10 +174,13 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
     if (!complaintText) {
       const written = writeAutoDraft(next);
       if (written.recovered) setNotice(written.reason);
-      else if (!written.ok && written.reason) setProblem(written.reason);
+      else if (!written.ok && written.reason) setDraftProblem(written.reason);
+      else setDraftProblem("");
     }
     // The map belongs to the claim it was built from.
-    setMap((current) => (current && current.claimId !== claimOf(next).id ? null : current));
+    const current = mapRef.current;
+    if (!current || current.claimId === claimOf(next).id) setMap(current);
+    else setMap(null);
     setHiddenCount(null);
   }
 
@@ -131,37 +188,50 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
     const result = saveSavedDraft(claim);
     setSaved(result.state.saved);
     if (result.recovered) setNotice(result.reason);
-    else if (!result.ok) setProblem(result.reason);
-    else if (result.duplicate) setNotice(result.reason);
-    else setNotice("Draft saved. You can reuse it at any time.");
+    else if (!result.ok) setDraftProblem(result.reason);
+    else {
+      setDraftProblem("");
+      if (result.duplicate) setNotice(result.reason);
+      else setNotice("Draft saved. You can reuse it at any time.");
+    }
   }
 
   function removeDraft(id: string) {
     const result = deleteSavedDraft(id);
     setSaved(result.state.saved);
     if (result.recovered) setNotice(result.reason);
-    else if (!result.ok) setProblem(result.reason);
-    else setNotice("Draft deleted.");
+    else if (!result.ok) setDraftProblem(result.reason);
+    else {
+      setDraftProblem("");
+      setNotice("Draft deleted.");
+    }
   }
 
   function reuseDraft(draft: SavedDraft) {
+    cancelRunning();
     setClaim(draft.text);
     setError(complaint(draft.text));
+    setHiddenCount(null);
     const written = writeAutoDraft(draft.text);
     if (written.recovered) setNotice(written.reason);
-    else if (!written.ok && written.reason) setProblem(written.reason);
+    else if (!written.ok && written.reason) setDraftProblem(written.reason);
+    else setDraftProblem("");
     void showSavedMap(draft.text);
   }
 
   function clearDraft() {
+    cancelRunning();
     const result = clearAutoDraft();
     setClaim("");
     setError("");
-    setMap(null);
+    showMap(null);
     setHiddenCount(null);
     if (result.recovered) setNotice(result.reason);
-    else if (!result.ok) setProblem(result.reason);
-    else setNotice("The claim draft was cleared. Your saved drafts are kept.");
+    else if (!result.ok) setDraftProblem(result.reason);
+    else {
+      setDraftProblem("");
+      setNotice("The claim draft was cleared. Your saved drafts are kept.");
+    }
   }
 
   async function build() {
@@ -185,7 +255,7 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
     setStatus(map ? "Re-checking the collection for evidence…" : "Checking your claim against your papers…");
     try {
       const fresh = await readSearchPapers();
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || opSeq.current !== seq) return;
       if (fresh.length === 0) {
         setStatus("No processed papers are ready in this browser, so a map cannot start yet.");
         return;
@@ -193,9 +263,15 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
       const textById = new Map(fresh.map((candidate) => [candidate.id, candidate.text]));
       // What this check builds on is the claim map as it is saved in storage
       // right now, reviews and removals included: another tab's edits since
-      // this tab's last read are already in it.
+      // this tab's last read are already in it. This tab's own map is the
+      // fallback, for when storage cannot be read: the removals and the
+      // review choices on the page are then kept.
       const stored = readClaimMaps();
-      const earlier = stored.maps.find((candidate) => candidate.claimId === claimOf(text).id) ?? null;
+      const id = claimOf(text).id;
+      const savedNow = stored.maps.find((candidate) => candidate.claimId === id) ?? null;
+      const own = mapRef.current;
+      const earlier = savedNow ?? (own && own.claimId === id ? own : null);
+      const before = new Set((earlier?.failures ?? []).map((failure) => `${failure.key}:${failure.reason}`));
       const result = await buildClaimMap(claimOf(text), {
         papers: fresh,
         textOf: (paperId) => Promise.resolve(textById.get(paperId) ?? null),
@@ -204,17 +280,20 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
         now: () => new Date(),
         earlier,
       });
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || opSeq.current !== seq) return;
       const saved = saveClaimMap(result, { kind: "replace" });
       if (saved.problem) setProblem(saved.problem);
-      setMap(saved.map);
-      setHiddenCount(null);
+      showMap(saved.map);
+      // The judgments that were suppressed in this round are reported, so the
+      // failure is diagnosable instead of silently missing.
+      const addedFailures = saved.map.failures.filter((failure) => !before.has(`${failure.key}:${failure.reason}`)).length;
+      setHiddenCount(addedFailures);
       const what = saved.map.links.length
         ? `${saved.map.links.length} evidence links for your claim.`
         : "No related papers were found for your claim.";
       setStatus(what + (model ? "" : " Keyword-only mode: matches are labelled Related, not judged."));
     } catch {
-      if (!controller.signal.aborted) setProblem("The collection could not be checked. Try again.");
+      if (!controller.signal.aborted && opSeq.current === seq) setProblem("The collection could not be checked. Try again.");
     } finally {
       if (opSeq.current === seq) setBusy(false);
     }
@@ -225,7 +304,9 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
     const updated: ClaimMap = { ...map, reviews: { ...map.reviews, [link.key]: choice } };
     const saved = saveClaimMap(updated, { kind: "review", key: link.key, choice });
     if (saved.problem) setProblem(saved.problem);
-    setMap(saved.map);
+    // What the page shows is the map it verified: a link whose quote was
+    // hidden never comes back, not even when the save failed.
+    showMap(updated);
     setStatus(choice === "agree" ? "You agree with this link." : "You disagree with this link.");
   }
 
@@ -238,11 +319,12 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
     };
     const saved = saveClaimMap(updated, { kind: "remove", key: link.key });
     if (saved.problem) setProblem(saved.problem);
-    setMap(saved.map);
+    // What the page shows is the map it verified, with the link taken out.
+    showMap(updated);
     setStatus("Link removed. Find evidence will not add it back.");
   }
 
-  const length = claim.trim().length;
+  const length = claimLength(claim);
   const tooLongClaim = length > MAX_CLAIM_CHARACTERS;
   const canUse = length > 0 && !tooLongClaim;
 
@@ -295,6 +377,11 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
       {problem ? (
         <p role="alert" className="problem" data-testid="claim-problem">
           {problem}
+        </p>
+      ) : null}
+      {draftProblem ? (
+        <p role="alert" className="problem" data-testid="draft-problem">
+          {draftProblem}
         </p>
       ) : null}
 

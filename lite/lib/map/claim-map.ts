@@ -17,6 +17,7 @@
  *   re-checked. A removed link stays removed.
  */
 import { claimId } from "../collection/claims";
+import { normalizeClaim } from "../claim-text";
 import type { Claim } from "../collection/records";
 import type { SearchPaper } from "../model/discovery";
 import {
@@ -50,10 +51,15 @@ export type ClaimMap = {
   builtAt: string;
 };
 
-/** The claim as the map rules see it: its id is derived from its text, so the same claim keeps its map. */
-export function claimOf(claimText: string): Claim {
-  const text = claimText.trim();
-  return { id: claimId(text), text };
+/**
+ * The claim as the map rules see it: its id is derived from its text, so the
+ * same claim keeps its map. Two claims that differ only in spacing or
+ * capitalisation are the same claim, the same way the saved-drafts list
+ * treats them.
+ */
+export function claimOf(claim: string): Claim {
+  const text = claim.trim();
+  return { id: claimId(normalizeClaim(text)), text };
 }
 
 /** A map for a claim that has no evidence yet. */

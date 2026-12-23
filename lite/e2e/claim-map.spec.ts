@@ -59,30 +59,67 @@ function fakeGpu(context: BrowserContext, available: boolean) {
   }, available);
 }
 
-/** A local-model worker double that answers every judge with the same judged relation and quote. */
+/** Replaces the stored text of a paper, as a later re-extraction would. */
+async function setPaperText(page: Page, id: string, text: string) {
+  await page.evaluate(([paperId, value]) => new Promise<void>((resolve, reject) => {
+    const request = indexedDB.open("claimatlas-lite", 1);
+    request.onupgradeneeded = () => {
+      const database = request.result;
+      for (const name of ["papers", "paperText"]) {
+        if (!database.objectStoreNames.contains(name)) database.createObjectStore(name, { keyPath: "id" });
+      }
+      if (!database.objectStoreNames.contains("folders")) database.createObjectStore("folders", { keyPath: "key" });
+    };
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const database = request.result;
+      const tx = database.transaction(["paperText"], "readwrite");
+      tx.objectStore("paperText").put({ id: paperId, text: value });
+      tx.oncomplete = () => { database.close(); resolve(); };
+      tx.onerror = () => { database.close(); reject(tx.error); };
+    };
+  }), [id, text]);
+}
+
+/** Makes the collection unreadable, as a browser that refuses the database would. */
+async function breakCollection(page: Page) {
+  await page.addInitScript(() => {
+    Object.defineProperty(indexedDB, "open", {
+      configurable: true,
+      value: () => {
+        throw new DOMException("The browser refused to open the collection.", "UnknownError");
+      },
+    });
+  });
+}
+
+/** A local-model worker double that answers every judge with the same answer. */
 async function fakeModelWorker(
   context: BrowserContext,
-  judgment: { kind: "judged"; relation: string; quote: string; reason: string },
+  judgment:
+    | { kind: "judged"; relation: string; quote: string; reason: string }
+    | { kind: "unverified"; reason?: "quote-not-found" },
+  judgeDelayMs = 0,
 ) {
-  await context.addInitScript(({ answer }) => {
+  await context.addInitScript(({ answer, delay }) => {
     window.Worker = new Proxy(window.Worker, {
       construct(target, args) {
         if (args[1]?.name !== "claimatlas-lite-model") return Reflect.construct(target, args);
         const events = new EventTarget();
         return Object.assign(events, {
           postMessage(command: { id: number; kind: string }) {
-            const send = () => events.dispatchEvent(new MessageEvent("message", {
-              data: command.kind === "load"
-                ? { id: command.id, kind: "ready" }
-                : { id: command.id, kind: "judgment", judgment: answer },
-            }));
-            queueMicrotask(send);
+            const reply = command.kind === "load"
+              ? { id: command.id, kind: "ready" }
+              : { id: command.id, kind: "judgment", judgment: answer };
+            const send = () => events.dispatchEvent(new MessageEvent("message", { data: reply }));
+            if (command.kind === "load" || !delay) queueMicrotask(send);
+            else setTimeout(send, delay);
           },
           terminate() { /* nothing to free in the test double */ },
         });
       },
     });
-  }, { answer: judgment });
+  }, { answer: judgment, delay: judgeDelayMs });
 }
 
 /** Serves the model asset requests locally; the page makes no other network call. */
@@ -271,4 +308,193 @@ test("a judged link shows its relation and the quote found in the paper", async 
   // The quote is shown word for word as it stands in the stored paper text.
   await expect(link.getByTestId("link-quote")).toHaveText(sourceText);
   await expect(link).toContainText(`Model reason: ${judgment.reason}`);
+});
+
+test("a first visit says that a new Lite workspace was just created", async ({ page }) => {
+  // The claim panel reads the stored maps while it opens. That read must not
+  // create the workspace: the shell looks for one and tells a first-time
+  // visitor about it.
+  await page.goto(".");
+  await expect(page.getByTestId("local-state-ok")).toContainText("A new Lite workspace was just created");
+});
+
+test("a link whose quote is gone stays hidden when another link is reviewed", async ({ context, page }) => {
+  // Both papers carry the quote, so both links are judged.
+  const judgment = {
+    kind: "judged",
+    relation: "Supports",
+    quote: "carbon",
+    reason: "The report documents the retention of carbon.",
+  } as const;
+  await fakeGpu(context, true);
+  await fakeModelWorker(context, judgment);
+  await serveModelAssets(context);
+  await page.goto(".");
+  await seedPapers(page, [
+    { id: "src", title: sourceTitle, text: "Coastal wetlands retain carbon in their soils." },
+    { id: "other", title: otherTitle, text: "Earlier surveys found the same carbon retention." },
+  ]);
+  await page.reload();
+  await enableModel(page);
+
+  const region = claimRegion(page);
+  await region.getByLabel("Your claim").fill(CLAIM);
+  await region.getByRole("button", { name: "Build evidence map" }).click();
+  await expect(region.getByTestId("link-relation")).toHaveCount(2);
+
+  // The stored text of one paper changes, so its quote cannot be found any more.
+  await setPaperText(page, "src", "Later scans re-extracted different soil data for this report.");
+  await page.reload();
+
+  const after = claimRegion(page);
+  await expect(after.getByTestId("claim-map-hidden")).toContainText("1 link was hidden");
+  await expect(after.getByTestId("claim-map-link")).toHaveCount(1);
+
+  // Reviewing the link that is left must not bring the hidden link back.
+  await after.getByTestId("claim-map-link").first().getByRole("button", { name: /^Agree with the link/ }).click();
+  await expect(after.getByTestId("claim-map-link")).toHaveCount(1);
+  await expect(after.getByTestId("link-relation")).toHaveCount(1);
+});
+
+test("no map is shown when the papers cannot be read to verify it", async ({ context, page }) => {
+  const judgment = {
+    kind: "judged",
+    relation: "Supports",
+    quote: sourceText,
+    reason: "The report documents retention in restored marshes.",
+  } as const;
+  await fakeGpu(context, true);
+  await fakeModelWorker(context, judgment);
+  await serveModelAssets(context);
+  await page.goto(".");
+  await seedPapers(page, [
+    { id: "src", title: sourceTitle, text: sourceText },
+    { id: "other", title: otherTitle, text: otherText },
+  ]);
+  await page.reload();
+  await enableModel(page);
+
+  const region = claimRegion(page);
+  await region.getByLabel("Your claim").fill(CLAIM);
+  await region.getByRole("button", { name: "Build evidence map" }).click();
+  await expect(region.getByTestId("claim-map-link").first()).toBeVisible();
+
+  // The collection cannot be opened any more, so the quotes of the saved map
+  // cannot be checked against the stored text.
+  await breakCollection(page);
+  await page.reload();
+
+  const after = claimRegion(page);
+  await expect(after.getByTestId("claim-map-link")).toHaveCount(0);
+  await expect(after.getByTestId("claim-problem")).toContainText("not verified");
+});
+
+test("the map belongs to the claim it was built from", async ({ context, page }) => {
+  await fakeGpu(context, false);
+  await page.goto(".");
+  await seedPapers(page, [
+    { id: "src", title: sourceTitle, text: sourceText },
+    { id: "other", title: otherTitle, text: otherText },
+  ]);
+  await page.reload();
+
+  const region = claimRegion(page);
+  await region.getByLabel("Your claim").fill(CLAIM);
+  await region.getByRole("button", { name: "Build evidence map" }).click();
+  await expect(region.getByTestId("claim-map-link").first()).toBeVisible();
+  await expect(region.getByTestId("claim-status")).toContainText("evidence links for your claim");
+
+  // Another claim: the map of the old claim is not shown under it, and the
+  // page no longer says what the old claim found.
+  await region.getByLabel("Your claim").fill("Something else entirely about whales.");
+  await expect(region.getByTestId("claim-map-link")).toHaveCount(0);
+  await expect(region.getByTestId("claim-status")).toHaveCount(0);
+});
+
+test("a check that answers after the claim changed is dropped", async ({ context, page }) => {
+  const judgment = {
+    kind: "judged",
+    relation: "Supports",
+    quote: "carbon",
+    reason: "The report documents the retention of carbon.",
+  } as const;
+  await fakeGpu(context, true);
+  // The judgment takes a moment, so the claim can be changed while it runs.
+  await fakeModelWorker(context, judgment, 800);
+  await serveModelAssets(context);
+  await page.goto(".");
+  await seedPapers(page, [
+    { id: "src", title: sourceTitle, text: "Coastal wetlands retain carbon in their soils." },
+    { id: "other", title: otherTitle, text: "Earlier surveys found the same carbon retention." },
+  ]);
+  await page.reload();
+  await enableModel(page);
+
+  const region = claimRegion(page);
+  await region.getByLabel("Your claim").fill(CLAIM);
+  await region.getByRole("button", { name: "Build evidence map" }).click();
+  await expect(region.getByTestId("claim-busy")).toBeVisible();
+
+  // The claim changes while the check runs: the check is cancelled, the
+  // controls come back, and the answer that comes later is dropped.
+  await region.getByLabel("Your claim").fill("Something else entirely about whales.");
+  await expect(region.getByTestId("claim-busy")).toHaveCount(0);
+  await expect(region.getByRole("button", { name: "Build evidence map" })).toBeEnabled();
+  await page.waitForTimeout(2_000);
+  await expect(region.getByTestId("claim-map-link")).toHaveCount(0);
+});
+
+test("the judgments that were suppressed in a build are reported", async ({ context, page }) => {
+  // The model names a quote that is not in any paper: the real worker passes
+  // on a sanitized code, and the judgment is suppressed.
+  const judgment = { kind: "unverified", reason: "quote-not-found" } as const;
+  await fakeGpu(context, true);
+  await fakeModelWorker(context, judgment);
+  await serveModelAssets(context);
+  await page.goto(".");
+  await seedPapers(page, [
+    { id: "src", title: sourceTitle, text: sourceText },
+    { id: "other", title: otherTitle, text: otherText },
+  ]);
+  await page.reload();
+  await enableModel(page);
+
+  const region = claimRegion(page);
+  await region.getByLabel("Your claim").fill(CLAIM);
+  await region.getByRole("button", { name: "Build evidence map" }).click();
+
+  await expect(region.getByTestId("claim-map-hidden")).toContainText("2 links were hidden");
+  await expect(region.getByTestId("claim-map-hidden")).toContainText("not found word for word");
+  // The keyword matches are still there, labelled as they are.
+  await expect(region.getByTestId("claim-map-link")).toHaveCount(2);
+  await expect(region.getByText("Related, not judged", { exact: true }).first()).toBeVisible();
+});
+
+test("Find evidence keeps the removals and the reviews when the workspace cannot be opened", async ({ context, page }) => {
+  await fakeGpu(context, false);
+  await page.goto(".");
+  await seedPapers(page, [
+    { id: "src", title: sourceTitle, text: sourceText },
+    { id: "other", title: otherTitle, text: otherText },
+  ]);
+  await page.reload();
+
+  const region = claimRegion(page);
+  await region.getByLabel("Your claim").fill(CLAIM);
+  await region.getByRole("button", { name: "Build evidence map" }).click();
+  await expect(region.getByTestId("claim-map-link")).toHaveCount(2);
+
+  // One link is agreed with, the other is removed.
+  await region.getByTestId("claim-map-link").first().getByRole("button", { name: /^Agree with the link/ }).click();
+  await region.getByTestId("claim-map-link").nth(1).getByRole("button", { name: /^Remove the link/ }).click();
+  await expect(region.getByTestId("claim-map-link")).toHaveCount(1);
+
+  // The workspace cannot be opened any more, so the saved map cannot be read.
+  await page.evaluate((key) => window.localStorage.setItem(key, "{not json"), STATE_KEY);
+  await region.getByRole("button", { name: "Find evidence" }).click();
+
+  // The removal and the review of the map on the screen are kept: the check
+  // falls back to the map it is showing.
+  await expect(region.getByTestId("claim-map-link")).toHaveCount(1);
+  await expect(region.getByTestId("review-state").first()).toContainText("You agree with this link.");
 });

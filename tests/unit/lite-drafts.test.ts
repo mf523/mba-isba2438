@@ -68,6 +68,26 @@ describe("Lite drafts: the auto-draft", () => {
     expect(readDrafts(storage).state.auto).toBe(CLAIM);
   });
 
+  it("measures a claim with spaces around it the way the page measures it", () => {
+    const storage = fakeStorage();
+    // 495 characters of claim with blank lines after it: the page counts the
+    // claim without them, so the store must not refuse it either.
+    const claim = "x".repeat(495);
+    const written = writeAutoDraft(`${claim}\n\n\n`, storage);
+    expect(written.ok).toBe(true);
+    expect(readDrafts(storage).state.auto).toBe(claim);
+  });
+
+  it("refuses a claim that is too long once the spaces around it are left out", () => {
+    const storage = fakeStorage();
+    writeAutoDraft(CLAIM, storage);
+    const tooLong = writeAutoDraft(`${"x".repeat(MAX_CLAIM_CHARACTERS + 1)}\n\n`, storage);
+    expect(tooLong.ok).toBe(false);
+    expect(tooLong.reason).toContain(String(MAX_CLAIM_CHARACTERS));
+    // The valid draft the user already had is not lost.
+    expect(readDrafts(storage).state.auto).toBe(CLAIM);
+  });
+
   it("writes the auto-draft without losing the saved drafts", () => {
     const storage = fakeStorage();
     saveSavedDraft(CLAIM, storage, NOW);
@@ -176,7 +196,7 @@ describe("Lite drafts: storage that cannot be read", () => {
     expect(read.state.saved).toEqual([]);
   });
 
-  it("keeps the drafts that can be read and drops only the damaged ones", () => {
+  it("keeps the drafts that can be read, drops only the damaged ones, and says so", () => {
     const storage = fakeStorage({
       [DRAFTS_KEY]: JSON.stringify({
         schemaVersion: DRAFT_SCHEMA_VERSION,
@@ -185,7 +205,31 @@ describe("Lite drafts: storage that cannot be read", () => {
       }),
     });
     const read = readDrafts(storage);
-    expect(read.recovered).toBe(false);
+    // The draft that can be read is kept, the damaged one is dropped, and the
+    // user is told that something was removed.
+    expect(read.recovered).toBe(true);
+    expect(read.reason).toContain("could not be read");
+    expect(read.reason).toContain("kept");
+    expect(read.state.saved.map((draft) => draft.text)).toEqual([CLAIM]);
+    expect(read.state.auto).toBe(CLAIM);
+    // The store holds the drafts that can be read, so the report is not
+    // repeated on the next read.
+    expect(readDrafts(storage).recovered).toBe(false);
+    expect(readDrafts(storage).state.saved.map((draft) => draft.text)).toEqual([CLAIM]);
+  });
+
+  it("says so when the auto-draft cannot be read, and keeps the saved drafts", () => {
+    const storage = fakeStorage({
+      [DRAFTS_KEY]: JSON.stringify({
+        schemaVersion: DRAFT_SCHEMA_VERSION,
+        savedAt: NOW.toISOString(),
+        state: { auto: 42, saved: [{ id: "a", text: CLAIM, createdAt: NOW.toISOString(), updatedAt: NOW.toISOString() }] },
+      }),
+    });
+    const read = readDrafts(storage);
+    expect(read.recovered).toBe(true);
+    expect(read.reason).toContain("could not be read");
+    expect(read.state.auto).toBe("");
     expect(read.state.saved.map((draft) => draft.text)).toEqual([CLAIM]);
   });
 
@@ -216,5 +260,46 @@ describe("Lite drafts: storage that cannot be read", () => {
     expect(read.ok).toBe(false);
     expect(read.reason).toContain("no local storage");
     expect(read.state.saved).toEqual([]);
+  });
+});
+
+describe("Lite drafts: storage that cannot be written", () => {
+  /** A storage that reads what it holds, but cannot write anything back. */
+  function fullStorage(initial: Record<string, string> = {}) {
+    const map = new Map<string, string>(Object.entries(initial));
+    return {
+      map,
+      getItem: (key: string) => map.get(key) ?? null,
+      setItem: () => {
+        throw new Error("the storage is full");
+      },
+      removeItem: (key: string) => {
+        map.delete(key);
+      },
+      length: map.size,
+      key: (index: number) => [...map.keys()][index] ?? null,
+    };
+  }
+
+  it("does not list a saved draft that could not be stored", () => {
+    const storage = fullStorage();
+    const saved = saveSavedDraft(CLAIM, storage, NOW);
+    expect(saved.ok).toBe(false);
+    expect(saved.reason).toContain("save");
+    // The list the page shows is the list that is stored: the draft that
+    // could not be written is not in it.
+    expect(saved.state.saved).toEqual([]);
+  });
+
+  it("does not hide a saved draft that could not be deleted", () => {
+    const kept = fakeStorage();
+    saveSavedDraft(CLAIM, kept, NOW);
+    const id = readDrafts(kept).state.saved[0].id;
+    const storage = fullStorage({ [DRAFTS_KEY]: kept.map.get(DRAFTS_KEY)! });
+    const removed = deleteSavedDraft(id, storage);
+    expect(removed.ok).toBe(false);
+    expect(removed.reason).toContain("delete");
+    // The draft is still there, so the page keeps showing it.
+    expect(removed.state.saved.map((draft) => draft.id)).toEqual([id]);
   });
 });

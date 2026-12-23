@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
+import { sameClaim } from "../../lite/lib/drafts/store";
 import type { SearchPaper } from "../../lite/lib/model/discovery";
-import { buildClaimMap, claimOf, emptyClaimMap, isClaimMap, recheckClaimMap, verifyClaimMap } from "../../lite/lib/map/claim-map";
+import { buildClaimMap, claimOf, emptyClaimMap, isClaimMap, recheckClaimMap, verifyClaimMap, type ClaimMap } from "../../lite/lib/map/claim-map";
 import { readClaimMaps, saveClaimMap } from "../../lite/lib/map/claim-store";
 import { isPaperMap, reviewKey, type MapLink, type PaperMap } from "../../lite/lib/map/map";
 import { saveMap } from "../../lite/lib/map/store";
@@ -49,6 +50,14 @@ describe("a map from the user's own claim", () => {
   it("keeps the same claim on the same map, so its reviews are found again", () => {
     expect(claimOf(CLAIM).id).toBe(claimOf(`  ${CLAIM}  `).id);
     expect(claimOf(CLAIM).id).not.toBe(claimOf("A different claim.").id);
+  });
+
+  it("treats a claim that differs only in spacing or capitalisation as the same claim", () => {
+    // The saved-drafts list refuses such a claim as a duplicate, so it must
+    // lead to the same map as well.
+    expect(claimOf(CLAIM).id).toBe(claimOf(CLAIM.toUpperCase()).id);
+    expect(claimOf(CLAIM).id).toBe(claimOf(`  ${CLAIM.replace(/ /g, "  ")}  `).id);
+    expect(sameClaim(CLAIM, claimOf(CLAIM.toUpperCase()).text)).toBe(true);
   });
 
   it("labels a keyword-only match as related, not judged", async () => {
@@ -214,7 +223,7 @@ describe("the claim map store", () => {
     const key = reviewKey(claim.claimId, "src");
     saveClaimMap({ ...claim, reviews: { [key]: "disagree" } }, { kind: "replace" }, storage);
     // Another tab agrees; the choice in storage wins.
-    const stale = { ...claim, reviews: { [key]: "agree" } };
+    const stale: ClaimMap = { ...claim, reviews: { [key]: "agree" } };
     const saved = saveClaimMap(stale, { kind: "review", key, choice: "agree" }, storage);
     expect(saved.problem).toBeNull();
     expect(saved.map.reviews[key]).toBe("agree");
@@ -249,5 +258,26 @@ describe("the claim map store", () => {
     const saved = saveClaimMap(claim, { kind: "replace" }, storage);
     expect(saved.problem).toContain("could not be opened");
     expect(readClaimMaps(storage).available).toBe(false);
+  });
+
+  it("does not create the workspace when it only reads the claim maps", () => {
+    // A panel that reads the maps while it opens must not make a workspace
+    // appear: the shell looks for one and tells a first-time visitor about it.
+    const map = new Map<string, string>();
+    const storage = {
+      getItem: (key: string) => map.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        map.set(key, value);
+      },
+      removeItem: (key: string) => {
+        map.delete(key);
+      },
+      length: map.size,
+      key: (index: number) => [...map.keys()][index] ?? null,
+    };
+    const read = readClaimMaps(storage);
+    expect(read.available).toBe(true);
+    expect(read.maps).toEqual([]);
+    expect(map.has("claimatlas-lite:state")).toBe(false);
   });
 });

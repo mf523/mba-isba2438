@@ -12,11 +12,16 @@ import { isPaperMap, mergeFailures, type PaperMap, type Review } from "./map";
 
 export type MapsRead = { maps: PaperMap[]; available: boolean };
 
-/** All valid maps saved in this browser. A damaged envelope yields none; it is not reset here. */
+/**
+ * All valid maps saved in this browser. A damaged envelope yields none; it is
+ * not reset here. The read never creates the workspace: a panel that reads the
+ * maps while it opens cannot make a workspace appear before the shell has
+ * looked for one.
+ */
 export function readMaps(): MapsRead {
   const storage = browserStorage();
   if (!storage) return { maps: [], available: false };
-  const load = loadState(storage);
+  const load = loadState(storage, undefined, { create: false });
   if (load.status !== "new" && load.status !== "loaded" && load.status !== "migrated") {
     return { maps: [], available: false };
   }

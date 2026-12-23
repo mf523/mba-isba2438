@@ -17,10 +17,15 @@ import { isPaperMap, mergeFailures, type Review } from "./map";
 
 export type ClaimMapsRead = { maps: ClaimMap[]; available: boolean };
 
-/** All valid claim maps saved in this browser. A damaged envelope yields none; it is not reset here. */
+/**
+ * All valid claim maps saved in this browser. A damaged envelope yields none;
+ * it is not reset here. The read never creates the workspace: a panel that
+ * reads the maps while it opens cannot make a workspace appear before the
+ * shell has looked for one.
+ */
 export function readClaimMaps(storage: StateStorage | null | undefined = browserStorage()): ClaimMapsRead {
   if (!storage) return { maps: [], available: false };
-  const load = loadState(storage);
+  const load = loadState(storage, undefined, { create: false });
   if (load.status !== "new" && load.status !== "loaded" && load.status !== "migrated") {
     return { maps: [], available: false };
   }
