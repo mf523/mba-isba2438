@@ -11,6 +11,8 @@ import {
 } from "../../lite/lib/collection/discovery";
 import { classifyOpenError, extractPdf, MAX_PDF_BYTES } from "../../lite/lib/collection/extract";
 import { createWorkerExtractor, type Extract } from "../../lite/lib/collection/extractor";
+import { claimId } from "../../lite/lib/collection/claims";
+import { typesetPdf } from "../../lite/test-support/pdfs";
 import { failure, FAILURE_MESSAGES, type ExtractionOutcome } from "../../lite/lib/collection/failures";
 import {
   RETAINED_PAPER_FIELDS,
@@ -380,12 +382,56 @@ describe("retained-data rules", () => {
     expect(paper.status).toBe("done");
     expect(Object.keys(paper).sort()).toEqual([...RETAINED_PAPER_FIELDS].sort());
     expect(paper.claims).toEqual([]);
+    expect(paper.claimsSource).toBe("text"); // read by the text rules: no abstract in the generated body
     expect(paper.quotes).toEqual([]);
     expect(() => assertPlainData(paper)).not.toThrow();
     const text = await store.loadText(paper.id);
     expect(text).toContain("grounding each statement in a verbatim");
     expect(text).not.toContain("%PDF");
     expect(paper.textLength).toBe(text!.length);
+  });
+
+  it("stores the claims an extraction outcome carries, with how they were read", async () => {
+    const control = controlledExtractor();
+    const collection = makeCollection(new MemoryPaperStore(), control.extract);
+    await collection.open();
+    await collection.addFiles([pdfFile("typeset.pdf")]);
+    const pick = await control.next();
+    pick.resolve({
+      ok: true,
+      title: "A Typeset Paper",
+      text: `Extracted text of ${pick.file.name}. `.repeat(20),
+      pageCount: 3,
+      claims: [{ id: "claim-stored", text: "Restored marshes accumulate carbon within a few years of rewetting." }],
+      claimsSource: "typeset",
+    });
+    await collection.whenIdle();
+
+    const [paper] = collection.getSnapshot().papers;
+    expect(paper.status).toBe("done");
+    expect(paper.claims).toEqual([{ id: "claim-stored", text: "Restored marshes accumulate carbon within a few years of rewetting." }]);
+    expect(paper.claimsSource).toBe("typeset");
+    expect(() => assertPlainData(paper)).not.toThrow();
+  });
+
+  it("reads and stores the typeset claims through the real extractor", async () => {
+    const store = new MemoryPaperStore();
+    const collection = makeCollection(store, realExtract);
+    await collection.open();
+    const pdf = typesetPdf([
+      { pieces: [{ text: "Abstract", font: "bold", size: 12 }] },
+      { pieces: [{ text: "Restored marshes accumulate carbon in their soils within a few years of rewetting, which our ten marshes show.", size: 10 }] },
+      { pieces: [{ text: "2. Methods", font: "bold", size: 12 }] },
+      { pieces: [{ text: "Cores were taken at three depths and measured by dry combustion on each site, with a shared drying protocol.", size: 10 }] },
+    ], { title: "Marsh Soil Carbon" });
+    await collection.addFiles([pdfFile("marsh.pdf", pdf)]);
+    await collection.whenIdle();
+
+    const [paper] = await store.loadPapers();
+    expect(paper.status).toBe("done");
+    const claimText = "Restored marshes accumulate carbon in their soils within a few years of rewetting, which our ten marshes show.";
+    expect(paper.claims).toEqual([{ id: claimId(claimText), text: claimText }]);
+    expect(paper.claimsSource).toBe("typeset");
   });
 });
 

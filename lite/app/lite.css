@@ -251,3 +251,62 @@ body {
   border-left: 3px solid var(--line);
   white-space: pre-wrap;
 }
+
+/* Map: relation and review state are always written out; the badge styles only repeat them. */
+.lite fieldset.claim-list {
+  margin-top: 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 0.75rem 1rem;
+}
+
+.lite .claim-option {
+  display: block;
+  padding: 0.35rem 0;
+}
+
+.lite #map-root {
+  display: block;
+  width: 100%;
+  max-width: 30rem;
+  margin-top: 0.25rem;
+  padding: 0.4rem 0.6rem;
+  color: inherit;
+  font: inherit;
+  background: #fff;
+  border: 1px solid var(--ink);
+  border-radius: 6px;
+}
+
+.lite .map-claim {
+  margin-top: 1rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--line);
+}
+
+.lite .map-claim h3 {
+  font-size: 0.925rem;
+  font-weight: 650;
+}
+
+.lite .review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.lite .review-actions button {
+  margin-top: 0.25rem;
+}
+
+.lite .review-actions button[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.lite .review-state {
+  min-height: 1.2em;
+  font-size: 0.875rem;
+  font-weight: 600;
+}

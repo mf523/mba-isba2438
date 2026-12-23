@@ -6,6 +6,7 @@ import { browserStorage, loadState, resetState, type LoadResult } from "../lib/l
 import { ALLOWED_NETWORK_CALLS, PRIVACY_PROMISE } from "../lib/network-policy";
 import CollectionPanel from "./CollectionPanel";
 import DiscoveryPanel from "./DiscoveryPanel";
+import MapPanel from "./MapPanel";
 import ModelSettings, { useLocalModel } from "./ModelSettings";
 
 type View = { status: "checking" } | LoadResult;
@@ -128,6 +129,13 @@ export default function LiteShell() {
         </section>
       ) : null}
 
+      {resetting ? null : (
+        <section aria-labelledby="map-heading">
+          <h2 id="map-heading">Build a map from a paper</h2>
+          <MapPanel model={model.judge} />
+        </section>
+      )}
+
       {resetting ? null : <DiscoveryPanel model={model.judge} />}
 
       <ModelSettings model={model} />
@@ -136,7 +144,7 @@ export default function LiteShell() {
         <h2 id="edition-heading">Lite and the full edition</h2>
         <p className="muted">
           Lite is a separate edition. It ships no papers, sample maps or database, and it shares no data with the full
-          ClaimAtlas server edition. Building maps from your papers arrives in the next updates.
+          ClaimAtlas server edition. Export, map files and example papers arrive in later updates.
         </p>
       </section>
     </main>

@@ -444,6 +444,8 @@ export class PaperCollection {
       title: outcome.title,
       pageCount: outcome.pageCount,
       textLength: outcome.text.length,
+      claims: outcome.claims ?? [],
+      claimsSource: outcome.claimsSource ?? null,
       processedAt: this.now().toISOString(),
     };
     const saved = await this.persist(() => this.store.savePaperWithText(done, outcome.text));

@@ -1,3 +1,4 @@
+import type { Claim } from "./records";
 import type { SearchPaper } from "../model/discovery";
 
 // Read the retained collection from the PDF-processing slice. Discovery has no
@@ -34,6 +35,15 @@ function hasFields<Key extends string>(value: unknown, fields: readonly Key[]): 
   return !!value && typeof value === "object" && fields.every((field) => field in value);
 }
 
+/** The stored claims of a paper row: only plain {id, text} entries are accepted. */
+function claimsOf(row: Record<string, unknown>): Claim[] {
+  if (!Array.isArray(row.claims)) return [];
+  return row.claims.flatMap((entry) => {
+    const claim = entry as Record<string, unknown> | null;
+    return claim && typeof claim.id === "string" && typeof claim.text === "string" ? [{ id: claim.id, text: claim.text }] : [];
+  });
+}
+
 export async function readSearchPapers(): Promise<SearchPaper[]> {
   const database = await openExistingCollection();
   if (!database) return [];
@@ -57,7 +67,18 @@ export async function readSearchPapers(): Promise<SearchPaper[]> {
       }
       const text = textById.get(row.id);
       const title = typeof row.title === "string" && row.title.trim() ? row.title : row.fileName;
-      return text?.trim() && typeof title === "string" ? [{ id: row.id, title, text }] : [];
+      if (!text?.trim() || typeof title !== "string") return [];
+      const plain = row as unknown as Record<string, unknown>;
+      const source = plain.claimsSource;
+      return [
+        {
+          id: row.id,
+          title,
+          text,
+          claims: claimsOf(plain),
+          claimsSource: source === "typeset" || source === "text" ? source : null,
+        },
+      ];
     });
   } finally {
     database.close();

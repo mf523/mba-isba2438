@@ -128,6 +128,20 @@ export function textPdf(
   );
 }
 
+/**
+ * A readable paper with explicit one-line sections (headings, sentences and
+ * blank lines exactly as given, unwrapped), like a paper whose abstract and
+ * introduction are recognisably headed. Keep `lines` short enough to fit one
+ * page (a line every 16 points, first line at 740).
+ */
+export function sectionedPdf(title: string, lines: string[]): Uint8Array<ArrayBuffer> {
+  const all = [title, "", ...lines];
+  const ops = all
+    .map((line, i) => `BT /F1 ${i === 0 ? 18 : 10} Tf 60 ${740 - i * 16} Td (${escapePdfString(line)}) Tj ET`)
+    .join("\n");
+  return document([{ content: ops, resources: FONT_RESOURCES }], { title });
+}
+
 /** Pages that contain only a picture, like a scanned paper without a text layer. */
 export function scannedPdf(pages = 2): Uint8Array<ArrayBuffer> {
   const pixels = new Uint8Array(16 * 16).map((_, i) => (i * 37) % 256);
@@ -153,4 +167,66 @@ export function blankPdf(pages = 1): Uint8Array<ArrayBuffer> {
 /** Bytes that only look like a PDF by name. */
 export function brokenPdf(): Uint8Array<ArrayBuffer> {
   return encoder.encode("%PDF-1.7\nthis file was cut off while downloading");
+}
+
+// ---- a generator with typesetting (per-line fonts and sizes) ----------------
+
+/** The four fonts the typeset generator offers, under distinct pdf.js font identities. */
+export type TypesetFont = "regular" | "bold" | "times" | "timesBold";
+
+const TYPESET_FONT_BY_NAME: Record<TypesetFont, string> = {
+  regular: "F1",
+  bold: "F2",
+  times: "F3",
+  timesBold: "F4",
+};
+
+const TYPESET_FONT_RESOURCES =
+  "<< /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> " +
+  "/F2 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >> " +
+  "/F3 << /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >> " +
+  "/F4 << /Type /Font /Subtype /Type1 /BaseFont /Times-Bold >> >> >>";
+
+/** One run of text on a typeset line, in its own font and size. */
+export type TypesetPiece = { text: string; font?: TypesetFont; size?: number };
+/** One visual line: all its pieces sit on the same baseline, starting at `x` (default 60). */
+export type TypesetLineSpec = { x?: number; y?: number; pieces: TypesetPiece[] };
+
+/**
+ * Builds a paper whose lines are typeset explicitly: each line is a list of
+ * pieces, each drawn in a chosen font and size (fonts "regular", "bold",
+ * "times", "timesBold"; default 10 points). Pieces on one line run left to
+ * right, so a small-caps heading can be built as pieces of different sizes on
+ * one baseline. Keep the number of lines to a page (a line every 16 points,
+ * the first line at 740); a `y` places a line on that baseline itself, so two
+ * lines can share it (columns). `stamp`, when given, is written as one
+ * rotated run set up the page's left side, as repositories stamp arXiv PDFs.
+ */
+export function typesetPdf(
+  lines: readonly TypesetLineSpec[],
+  opts: { title?: string; stamp?: string } = {},
+): Uint8Array<ArrayBuffer> {
+  const step = 16;
+  let y = 740;
+  const ops: string[] = [];
+  if (opts.title) {
+    ops.push(`BT /F1 18 Tf 60 ${y} Td (${escapePdfString(opts.title)}) Tj ET`);
+    y -= step;
+  }
+  for (const line of lines) {
+    const fontAndSize = line.pieces.filter((piece) => piece.text);
+    let x = line.x ?? 60;
+    const baseline = line.y ?? y;
+    for (const piece of fontAndSize) {
+      const font = TYPESET_FONT_BY_NAME[piece.font ?? "regular"];
+      const size = piece.size ?? 10;
+      ops.push(`BT /${font} ${size} Tf ${+x.toFixed(2)} ${baseline} Td (${escapePdfString(piece.text)}) Tj ET`);
+      // An approximate advance so the next piece lands just after this one;
+      // the space rule in `lines.ts` reacts to a glyph gap, not to this sum.
+      x += size * 0.6 * piece.text.length;
+    }
+    if (line.y === undefined) y -= step;
+  }
+  if (opts.stamp) ops.push(`BT /F1 20 Tf 0 20 -20 0 20 400 Tm (${escapePdfString(opts.stamp)}) Tj ET`);
+  return document([{ content: ops.join("\n"), resources: TYPESET_FONT_RESOURCES }], opts.title ? { title: opts.title } : undefined);
 }

@@ -1,6 +1,19 @@
 import type { Judgment } from "./judgment";
+import type { Claim, ClaimsSource } from "../collection/records";
 
-export type SearchPaper = { id: string; title: string; text: string };
+/**
+ * A paper as the search and map panels see it: its stored title and text, and
+ * — when it was read on a build that stores claims — the claims it offers for
+ * a map with how they were read. `claims`/`claimsSource` are absent for papers
+ * saved before claims were stored.
+ */
+export type SearchPaper = {
+  id: string;
+  title: string;
+  text: string;
+  claims?: Claim[];
+  claimsSource?: ClaimsSource;
+};
 export type RelatedLink = { kind: "related"; paperId: string; title: string; passage: string };
 export type EvidenceLink = RelatedLink | (Omit<RelatedLink, "kind"> & Extract<Judgment, { kind: "judged" }>);
 
@@ -53,8 +66,9 @@ export async function judgeRelated(
   candidates: readonly RelatedLink[],
   judge: (claim: string, passage: string, signal: AbortSignal) => Promise<Judgment>,
   signal: AbortSignal,
-): Promise<{ links: EvidenceLink[]; unverified: number }> {
+): Promise<{ links: EvidenceLink[]; unverified: number; quoteMismatches: RelatedLink[] }> {
   const links: EvidenceLink[] = [];
+  const quoteMismatches: RelatedLink[] = [];
   let unverified = 0;
 
   for (const candidate of candidates) {
@@ -72,10 +86,15 @@ export async function judgeRelated(
     if (result.kind === "judged" && result.quote.trim() && candidate.passage.includes(result.quote)) {
       links.push({ ...candidate, ...result });
     } else if (result.kind !== "unrelated") {
+      // The candidate keeps its keyword association (Related, not judged). A
+      // fresh judgment whose quote the parser could not verify is reported
+      // separately so the map can record the mismatch; only the sanitized
+      // code arrives here, never the unsupported relation, quote or reason.
       links.push(candidate);
+      if (result.kind === "unverified" && result.reason === "quote-not-found") quoteMismatches.push(candidate);
       unverified++;
     }
   }
 
-  return { links, unverified };
+  return { links, unverified, quoteMismatches };
 }
