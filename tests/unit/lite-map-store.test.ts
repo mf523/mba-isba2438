@@ -397,8 +397,11 @@ describe("Lite map store: what another tab did while a check ran", () => {
       expect(claimsToCheck(saved, { claims, selected: [C0], edits: [tick, untick] })).toEqual([C0]);
       // A claim that the browser refused to take off the saved map does not come back, unless it is ticked again.
       const takenOff: MapEdit = { kind: "remove-claim", claimId: C1 };
+      const again: MapEdit = { kind: "selection", claimId: C1, selected: true };
+      expect(withPendingEdit<MapEdit>([takenOff], again, false)).toEqual([again]);
+      expect(withPendingEdit<MapEdit>([takenOff], again, true)).toEqual([]);
       expect(claimsToCheck(saved, { claims, selected: [], edits: [takenOff] })).toEqual([]);
-      expect(claimsToCheck(saved, { claims, selected: [C1], edits: [takenOff, { kind: "selection", claimId: C1, selected: true }] })).toEqual([C1]);
+      expect(claimsToCheck(saved, { claims, selected: [C1], edits: [again] })).toEqual([C1]);
     });
 
     it("are this tab's own when the saved map has another reading of the paper", () => {

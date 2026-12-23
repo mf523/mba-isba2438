@@ -1229,12 +1229,25 @@ test("a claim that could not be taken off the saved map is taken off by the next
   const removeButton = page.getByRole("button", { name: `Remove claim: ${REMOVED_CLAIM}` });
   const claimId = await paperMap(page).locator(".map-claim").filter({ has: removeButton }).getByTestId("map-link").first().getAttribute("data-claim");
   await paperMap(page).locator(`[data-claim="${claimId}"]`).first().getByRole("button", { name: /^Agree/ }).click();
-  await allowSaving(page, false);
-  await removeButton.click();
-  await expect(paperMap(page).getByTestId("map-problem")).toBeVisible();
-  await allowSaving(page, true);
-  await paperMap(page).getByRole("button", { name: "Find evidence" }).click();
-  await expect(paperMap(page).getByTestId("map-status")).toContainText("evidence links for");
+  const removeUnsaved = async () => {
+    await allowSaving(page, false);
+    await removeButton.click();
+    await expect(paperMap(page).getByTestId("map-problem")).toBeVisible();
+    await expect(removeButton).toHaveCount(0);
+    await allowSaving(page, true);
+  };
+  const findEvidence = async () => {
+    await paperMap(page).getByRole("button", { name: "Find evidence" }).click();
+    await expect(paperMap(page).getByTestId("map-status")).toContainText("evidence links for");
+  };
+  // Ticked again before the check: the claim stays.
+  await removeUnsaved();
+  await paperMap(page).getByRole("checkbox", { name: REMOVED_CLAIM }).check();
+  await findEvidence();
+  await expect(removeButton).toBeVisible();
+
+  await removeUnsaved();
+  await findEvidence();
   await expect(paperMap(page).getByTestId("map-problem")).toHaveCount(0);
   await expect(removeButton).toHaveCount(0);
   const [map] = JSON.parse((await storedState(page))!).state.maps;

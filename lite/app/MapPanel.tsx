@@ -400,6 +400,10 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
         return;
       }
       const textById = new Map(fresh.map((candidate) => [candidate.id, candidate.text]));
+      if (mapRef.current && selectSavedMap(root.id)) {
+        // A claim that could not be taken off the saved map goes first, with its links and choices.
+        for (const edit of pendingEdits.current) if (edit.kind === "remove-claim") saveEdit(edit, mapRef.current);
+      }
       // What this re-check builds on is the map as it is saved in storage
       // right now, removals and reviews included: another tab's edits since
       // this tab's last refresh are already in it, so a link that tab removed
@@ -413,10 +417,6 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
       // removals and failures come over, but its claim list must not replace
       // this tab's offered claims — the selected ids would name nothing and
       // the user's choice would vanish from the list.
-      if (mapRef.current && selectSavedMap(root.id)) {
-        // A claim that could not be taken off the saved map goes first, with its links and choices.
-        for (const edit of pendingEdits.current) if (edit.kind === "remove-claim") saveEdit(edit, mapRef.current);
-      }
       const editsBefore = pendingEdits.current;
       const savedNow = selectSavedMap(root.id);
       const ownClaims = claims.length ? claims : undefined;

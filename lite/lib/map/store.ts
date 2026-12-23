@@ -332,10 +332,10 @@ function withChangesSince(base: PaperMap, current: PaperMap, result: PaperMap): 
 /**
  * The claims a check looks for: the ones selected in the saved map now, with
  * what the user ticked, unticked and took off in this tab on top (`edits`, as
- * far as the saved map does not have them yet). A claim that is ticked here only because
- * this tab read the map before another tab removed the claim is left out. A
- * claim the saved map does not know was never removed from it, so the tab's
- * own tick counts.
+ * far as the saved map does not have them yet). A claim that is ticked here
+ * only because this tab read the map before another tab removed the claim is
+ * left out. A claim the saved map does not know was never removed from it, so
+ * the tab's own tick counts.
  */
 export function claimsToCheck(
   saved: PaperMap,
@@ -356,7 +356,8 @@ export function withPendingEdit<Edit extends MapEdit>(edits: readonly Edit[], ed
     if (edit.kind === "remove-claim") {
       return "claimId" in other ? other.claimId === edit.claimId : "key" in other && splitKey(other.key)?.claimId === edit.claimId;
     }
-    if (edit.kind === "selection") return other.kind === "selection" && other.claimId === edit.claimId;
+    // Also a claim that could not be taken off: ticking it again is what the user wants now.
+    if (edit.kind === "selection") return "claimId" in other && other.claimId === edit.claimId;
     // A review of a link that the user removed after it means nothing any more.
     return "key" in other && other.key === edit.key && (edit.kind === "remove" || other.kind === edit.kind);
   };
