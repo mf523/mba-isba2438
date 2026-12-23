@@ -80,7 +80,7 @@ async function useTestFolder(page: Page) {
   }
 }
 
-/** A model whose judgments all quote the carbon report: only that paper gets a judged link. */
+/** A model whose judgments all quote the carbon report: only that paper gets a judged link. `judgeAs` changes the relation. */
 async function fakeModel(context: BrowserContext, delayMs = 0) {
   await context.addInitScript(({ quote, delay }) => {
     Object.defineProperty(navigator, "gpu", { value: { requestAdapter: async () => ({ features: new Set(["shader-f16"]) }) } });
@@ -92,7 +92,7 @@ async function fakeModel(context: BrowserContext, delayMs = 0) {
           postMessage({ id, kind }: { id: number; kind: string }) {
             const data = kind === "load"
               ? { id, kind: "ready" }
-              : { id, kind: "judgment", judgment: { kind: "judged", relation: "Supports", quote, reason: "It reports retention." } };
+              : { id, kind: "judgment", judgment: { kind: "judged", relation: (window as { relation?: string }).relation ?? "Supports", quote, reason: "It reports retention." } };
             setTimeout(() => events.dispatchEvent(new MessageEvent("message", { data })), kind === "load" ? 0 : delay);
           },
           terminate() {},
@@ -101,6 +101,19 @@ async function fakeModel(context: BrowserContext, delayMs = 0) {
     });
   }, { quote: QUOTE, delay: delayMs });
 }
+
+const judgeAs = (page: Page, relation: string) => page.evaluate((next) => { (window as { relation?: string }).relation = next; }, relation);
+
+/** Lets the browser refuse to save the workspace, or allows it again. */
+const allowSaving = (page: Page, allowed: boolean) => page.evaluate(([key, ok]) => {
+  const page = window as unknown as { setItem?: typeof Storage.prototype.setItem };
+  page.setItem ??= Storage.prototype.setItem;
+  const original = page.setItem;
+  Storage.prototype.setItem = ok ? original : function setItem(this: Storage, name: string, value: string) {
+    if (name === key) throw new DOMException("Full.", "QuotaExceededError");
+    return original.call(this, name, value);
+  };
+}, [STATE_KEY, allowed] as const);
 
 async function enableModel(page: Page) {
   await page.getByRole("button", { name: "Enable local judging" }).click();
@@ -895,15 +908,7 @@ test("choices on links that the browser could not save stay on the page, and are
   await buildMap(page);
   await addFiles(page, ["review.pdf"]);
   await expectReady(page, 3);
-  const allow = (allowed: boolean) => page.evaluate(([key, ok]) => {
-    const page = window as unknown as { setItem?: typeof Storage.prototype.setItem };
-    page.setItem ??= Storage.prototype.setItem;
-    const original = page.setItem;
-    Storage.prototype.setItem = ok ? original : function setItem(this: Storage, name: string, value: string) {
-      if (name === key) throw new DOMException("Full.", "QuotaExceededError");
-      return original.call(this, name, value);
-    };
-  }, [STATE_KEY, allowed] as const);
+  const allow = (allowed: boolean) => allowSaving(page, allowed);
   const findEvidence = paperMap(page).getByRole("button", { name: "Find evidence" });
   await allow(false);
   await findEvidence.click();
@@ -928,4 +933,132 @@ test("choices on links that the browser could not save stay on the page, and are
   await page.reload();
   await maps(page).getByRole("button", { name: `Open: ${ROOT}` }).click();
   await expectKept();
+});
+
+test("a map whose title and claims are a short paper's whole text is not saved to a file, and stays as it is", async ({ page }) => {
+  const title = "Marsh notes";
+  const sentences = [
+    "Coastal wetlands retain carbon in their soils for many centuries of slow deposition.",
+    "Restored marshes accumulate that carbon again within a few years of careful rewetting.",
+    "Drained fields lose most of the same carbon within a single dry season of farming.",
+  ];
+  const short = (lines: string[]) => ({ name: "short.pdf", mimeType: "application/pdf", buffer: Buffer.from(sectionedPdf(title, lines)) });
+  await page.goto(".");
+  await addFiles(page, ["report.pdf"]);
+  await page.getByTestId("pick-files-input").setInputFiles(short(["Abstract", ...sentences]));
+  await expectReady(page, 2);
+  await paperMap(page).getByLabel("Start from a paper").selectOption({ label: title });
+  await paperMap(page).getByRole("button", { name: "Build evidence map" }).click();
+  await expect(links(page)).not.toHaveCount(0);
+  await links(page).first().getByRole("button", { name: /^Agree/ }).click();
+  const before = await storedState(page);
+  const count = await links(page).count();
+
+  const downloads: string[] = [];
+  page.on("download", (download) => downloads.push(download.suggestedFilename()));
+  await maps(page).getByRole("button", { name: `Save map to file: ${title}` }).click();
+  await expect(maps(page).getByTestId("maps-problem")).toContainText(`With the paper titles and the claims, the file would repeat the whole text of “${title}”.`);
+  await expect(maps(page).getByTestId("maps-problem")).toContainText("no map file can keep everything this map needs without repeating that paper");
+  await expect(maps(page).getByTestId("maps-status")).toHaveCount(0);
+  expect(await storedState(page)).toBe(before);
+  await page.reload();
+  await maps(page).getByRole("button", { name: `Open: ${title}` }).click();
+  await expect(links(page)).toHaveCount(count);
+  await expect(links(page).first().getByTestId("review-state")).toHaveText("You agree with this link.");
+  // The Markdown export is not a map file, and is still there. It is the only download.
+  await Promise.all([page.waitForEvent("download"), maps(page).getByRole("button", { name: /^Export Markdown/ }).click()]);
+  expect(downloads).toEqual([`${title.replace(" ", "-")}.md`]);
+});
+
+test("a choice made on a judgment that another tab has replaced is not saved, and the page shows the new judgment", async ({ context, page }) => {
+  test.setTimeout(90_000);
+  await fakeModel(context);
+  await page.goto(".");
+  await enableModel(page);
+  await addFiles(page);
+  await expectReady(page, 3);
+  await buildMap(page);
+  await buildClaimMap(page);
+  const other = await context.newPage();
+  await other.goto(".");
+  await expect(other.getByText("The local model is ready.")).toBeVisible();
+  await maps(other).getByRole("button", { name: `Open: ${ROOT}` }).click();
+  await maps(other).getByRole("button", { name: `Open: ${OWN_CLAIM}` }).click();
+
+  const kinds = [
+    { panel: paperMap, link: "map-link", status: "map-status", busy: "map-busy" },
+    { panel: claimMap, link: "claim-map-link", status: "claim-status", busy: "claim-busy" },
+  ];
+  for (const { panel, link, status, busy } of kinds) {
+    const to = (tab: Page, title: string) => panel(tab).getByTestId(link).filter({ has: tab.getByText(title, { exact: true }) });
+    const relation = (tab: Page) => to(tab, REPORT).first().getByTestId("link-relation");
+    const state = (tab: Page, title: string) => to(tab, title).first().getByTestId("review-state");
+    const findEvidence = async (tab: Page) => {
+      await panel(tab).getByRole("button", { name: "Find evidence" }).click();
+      await expect(panel(tab).getByTestId(busy)).toBeHidden();
+      await expect(panel(tab).getByTestId(status)).toContainText("evidence links for");
+    };
+    await expect(relation(other)).toHaveText("Supports");
+    const count = await to(other, REPORT).count();
+
+    // The browser refused to save this choice: it is on this page only.
+    await allowSaving(other, false);
+    await to(other, REVIEW).first().getByRole("button", { name: /^Agree/ }).click();
+    await expect(state(other, REVIEW)).toHaveText("You agree with this link.");
+    await allowSaving(other, true);
+
+    for (const [action, next] of [[/^Agree/, "Contradicts"], [/^Remove the link/, "Extends"]] as const) {
+      await judgeAs(page, next);
+      await findEvidence(page);
+      await expect(relation(page)).toHaveText(next);
+      const before = await storedState(page);
+      await expect(relation(other)).not.toHaveText(next);
+      await to(other, REPORT).first().getByRole("button", { name: action }).click();
+      await expect(panel(other).getByTestId(status)).toContainText("changed in another tab, so your choice was not saved");
+      await expect(relation(other)).toHaveText(next);
+      await expect(to(other, REPORT)).toHaveCount(count);
+      await expect(state(other, REPORT)).toHaveText("");
+      await expect(state(other, REVIEW)).toHaveText("You agree with this link.");
+      expect(await storedState(page)).toBe(before);
+    }
+
+    // On the judgment that is there now, the choice is saved, and the next check saves the one that was refused.
+    await to(other, REPORT).first().getByRole("button", { name: /^Disagree/ }).click();
+    await expect(panel(other).getByTestId(status)).toHaveText("You disagree with this link.");
+    await judgeAs(other, "Extends");
+    await findEvidence(other);
+    await other.reload();
+    await maps(other).getByRole("button", { name: `Open: ${panel === paperMap ? ROOT : OWN_CLAIM}` }).click();
+    await expect(state(other, REPORT)).toHaveText("You disagree with this link.");
+    await expect(state(other, REVIEW)).toHaveText("You agree with this link.");
+    await expect(other.getByText("The local model is ready.")).toBeVisible();
+    await maps(other).getByRole("button", { name: `Open: ${OWN_CLAIM}` }).click();
+  }
+});
+
+test("a choice on a replaced judgment stops the check that is running in its tab, and says so", async ({ context, page }) => {
+  await fakeModel(context, 700);
+  await page.goto(".");
+  await enableModel(page);
+  await addFiles(page, ["root.pdf", "report.pdf"]);
+  await expectReady(page, 2);
+  await paperMap(page).getByLabel("Start from a paper").selectOption({ label: ROOT });
+  await paperMap(page).getByRole("button", { name: "Build evidence map" }).click();
+  await expect(links(page)).not.toHaveCount(0, { timeout: 15_000 });
+  const other = await context.newPage();
+  await other.goto(".");
+  await expect(other.getByText("The local model is ready.")).toBeVisible();
+  await maps(other).getByRole("button", { name: `Open: ${ROOT}` }).click();
+  await expect(links(other)).not.toHaveCount(0);
+  await judgeAs(page, "Contradicts");
+  await paperMap(page).getByRole("button", { name: "Find evidence" }).click();
+  await expect(links(page).first().getByTestId("link-relation")).toHaveText("Contradicts", { timeout: 15_000 });
+
+  await paperMap(other).getByRole("button", { name: "Find evidence" }).click();
+  await expect(paperMap(other).getByTestId("map-busy")).toBeVisible();
+  await links(other).first().getByRole("button", { name: /^Agree/ }).click();
+  await expect(paperMap(other).getByTestId("map-status")).toContainText("The check that was running was stopped.");
+  await expect(links(other).first().getByTestId("link-relation")).toHaveText("Contradicts");
+  await expect(links(other).first().getByTestId("review-state")).toHaveText("");
+  await expect(paperMap(other).getByRole("button", { name: "Find evidence" })).toBeEnabled();
 });
