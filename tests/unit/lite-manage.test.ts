@@ -1,0 +1,364 @@
+import { describe, expect, it, vi } from "vitest";
+import { onChange, type Change } from "../../lite/lib/changes";
+import { eraseAll } from "../../lite/lib/erase";
+import { PaperCollection } from "../../lite/lib/collection/collection";
+import type { Extract } from "../../lite/lib/collection/extractor";
+import { newPaperRecord } from "../../lite/lib/collection/records";
+import { deletePaperDatabase, MemoryPaperStore } from "../../lite/lib/collection/store";
+import type { ExtractionOutcome } from "../../lite/lib/collection/failures";
+import { DRAFTS_KEY, saveSavedDraft } from "../../lite/lib/drafts/store";
+import { STATE_KEY, type StateStorage } from "../../lite/lib/local-state";
+import type { ClaimMap } from "../../lite/lib/map/claim-map";
+import { mapTitle, missingPapers, type SavedMap } from "../../lite/lib/map/content";
+import {
+  addOpenedMap,
+  deleteMap,
+  deletePaper,
+  effectOfDeleting,
+  findPapersOfMaps,
+  readSavedMaps,
+  removePaperFromMaps,
+  renameMap,
+} from "../../lite/lib/map/manage";
+import type { MapLink, PaperMap } from "../../lite/lib/map/map";
+import { saveMap } from "../../lite/lib/map/store";
+import { textPdf } from "../../lite/test-support/pdfs";
+
+const NOW = "2026-12-23T00:00:00.000Z";
+const hash = (letter: string) => `sha256:${letter.repeat(64)}`;
+
+function link(claimId: string, paperId: string, extra: object = {}): MapLink {
+  return {
+    kind: "judged", key: `${claimId}|${paperId}`, claimId, paperId, title: `Paper ${paperId}`,
+    relation: "Supports", quote: "A quote.", reason: "A reason.", ...extra,
+  } as MapLink;
+}
+
+function paperMap(root: string, sources: string[], extra: Partial<PaperMap> = {}): PaperMap {
+  return {
+    schemaVersion: 1, id: `map-${root}`, rootPaperId: root, rootTitle: `Paper ${root}`,
+    claims: [{ id: "c1", text: "Claim one." }, { id: "c2", text: "Claim two." }], claimIds: ["c1", "c2"],
+    links: sources.flatMap((id) => [link("c1", id), link("c2", id)]),
+    reviews: Object.fromEntries(sources.map((id) => [`c1|${id}`, "agree" as const])),
+    removed: [], failures: [], builtAt: NOW, ...extra,
+  };
+}
+
+function claimMap(sources: string[], extra: Partial<ClaimMap> = {}): ClaimMap {
+  return {
+    schemaVersion: 1, id: "map-claim", claimId: "own", claimText: "My own claim.",
+    links: sources.map((id) => link("own", id)), reviews: {}, removed: [], failures: [], builtAt: NOW, ...extra,
+  };
+}
+
+type FakeStorage = StateStorage & { values: Map<string, string>; full: boolean };
+
+function storageWith(maps: unknown[], raw?: string): FakeStorage {
+  const values = new Map([[STATE_KEY, raw ?? JSON.stringify({
+    schemaVersion: 1, savedAt: NOW, state: { createdAt: NOW, papers: [], maps, drafts: [], settings: { theme: "dark" } },
+  })]]);
+  return {
+    values,
+    full: false,
+    getItem: (key) => values.get(key) ?? null,
+    setItem(key, value) {
+      if (this.full) throw new Error("The storage is full.");
+      values.set(key, value);
+    },
+    removeItem: (key) => void values.delete(key),
+    get length() { return values.size; },
+    key: (index) => [...values.keys()][index] ?? null,
+  };
+}
+
+const storedMaps = (storage: FakeStorage) => (JSON.parse(storage.values.get(STATE_KEY)!) as { state: { maps: SavedMap[] } }).state.maps;
+
+function changesDuring<T>(run: () => T): { result: T; changes: Change[] } {
+  const changes: Change[] = [];
+  const stop = onChange((change) => changes.push(change));
+  try {
+    return { result: run(), changes };
+  } finally {
+    stop();
+  }
+}
+
+describe("renaming and deleting maps", () => {
+  it("renames one map, and the name survives later edits of the map", () => {
+    const storage = storageWith([paperMap("a", ["x"]), claimMap(["x"])]);
+    expect(renameMap("map-a", "  My review  ", storage)).toBeNull();
+    expect(storedMaps(storage).map(mapTitle)).toEqual(["My review", "My own claim."]);
+    saveMap(paperMap("a", ["x"]), { kind: "review", key: "c1|x", choice: "disagree" }, storage);
+    expect(readSavedMaps(storage).maps.map(mapTitle)).toContain("My review");
+  });
+
+  it("refuses an empty or too long name, and a map that is gone", () => {
+    const storage = storageWith([paperMap("a", [])]);
+    const before = storage.values.get(STATE_KEY);
+    expect(renameMap("map-a", "   ", storage)).toContain("needs a name");
+    expect(renameMap("map-a", "x".repeat(201), storage)).toContain("200");
+    expect(renameMap("other", "Name", storage)).toContain("not saved");
+    expect(storage.values.get(STATE_KEY)).toBe(before);
+  });
+
+  it("deletes only the chosen map, tells the panels, and keeps what it cannot read", () => {
+    const unreadable = { something: "else" };
+    const storage = storageWith([paperMap("a", ["x"]), unreadable, claimMap(["x"])]);
+    const { result, changes } = changesDuring(() => deleteMap("map-a", storage));
+    expect(result).toBeNull();
+    expect(storedMaps(storage)).toEqual([unreadable, claimMap(["x"])]);
+    expect(changes).toContainEqual({ kind: "map-deleted", rootPaperId: "a", claimId: null });
+  });
+
+  it("reports storage that cannot be opened or written, and changes nothing", () => {
+    const damaged = storageWith([], "{not json");
+    expect(deleteMap("map-a", damaged)).toContain("could not be opened");
+    expect(damaged.values.get(STATE_KEY)).toBe("{not json");
+    const full = storageWith([paperMap("a", [])]);
+    full.full = true;
+    const { result, changes } = changesDuring(() => deleteMap("map-a", full));
+    expect(result).toContain("did not let");
+    expect(changes).toEqual([]);
+    expect(storedMaps(full)).toHaveLength(1);
+    expect(deleteMap("map-a", null)).toContain("could not be opened");
+  });
+});
+
+describe("removing a claim", () => {
+  it("takes its links, reviews, removals and failures out, and leaves it on offer", () => {
+    const map = paperMap("a", ["x", "y"], {
+      reviews: { "c1|x": "agree", "c2|x": "disagree" },
+      removed: ["c1|z"],
+      failures: [{ key: "c1|y", claimId: "c1", paperId: "y", reason: "quote-not-found" }],
+    });
+    const storage = storageWith([map]);
+    const { map: saved, problem } = saveMap(map, { kind: "remove-claim", claimId: "c1" }, storage);
+    expect(problem).toBeNull();
+    expect(saved).toEqual({ ...map, claimIds: ["c2"], links: [link("c2", "x"), link("c2", "y")], reviews: { "c2|x": "disagree" }, removed: [], failures: [] });
+    expect(storedMaps(storage)).toEqual([saved]);
+  });
+});
+
+describe("deleting a paper", () => {
+  const maps = () => [
+    paperMap("a", ["x", "y"], { removed: ["c1|z"], failures: [{ key: "c2|x", claimId: "c2", paperId: "x", reason: "quote-not-found" }] }),
+    paperMap("x", ["a"]),
+    claimMap(["x", "y"], { reviews: { "own|x": "agree", "own|y": "agree" }, removed: ["own|x2"] }),
+  ];
+
+  it("takes it out of every map and leaves no reference to it", () => {
+    const storage = storageWith(maps());
+    expect(removePaperFromMaps("x", storage)).toBeNull();
+    const [first, second, ...rest] = storedMaps(storage) as [PaperMap, ClaimMap];
+    expect(rest).toEqual([]);
+    expect(first.links.map(({ key }) => key)).toEqual(["c1|y", "c2|y"]);
+    expect(first).toMatchObject({ reviews: { "c1|y": "agree" }, removed: ["c1|z"], failures: [] });
+    expect(second.links.map(({ key }) => key)).toEqual(["own|y"]);
+    // A paper whose id only begins the same is another paper.
+    expect(second).toMatchObject({ reviews: { "own|y": "agree" }, removed: ["own|x2"] });
+    expect(storage.values.get(STATE_KEY)).not.toMatch(/"x"|\|x"/);
+  });
+
+  it("can say beforehand what goes with it", () => {
+    const { startedFrom, links } = effectOfDeleting("x", maps());
+    expect(startedFrom.map(({ id }) => id)).toEqual(["map-x"]);
+    expect(links).toBe(3);
+  });
+
+  it("deletes nothing when the maps cannot be updated", async () => {
+    const remove = vi.fn(async () => ({ ok: true as const }));
+    expect(await deletePaper("x", remove, storageWith([], "{not json"))).toContain("was not deleted");
+    const full = storageWith(maps());
+    full.full = true;
+    expect(await deletePaper("x", remove, full)).toContain("was not deleted");
+    expect(remove).not.toHaveBeenCalled();
+  });
+
+  it("cleans the maps again, for a check that saved its links while the paper was being deleted", async () => {
+    const storage = storageWith([paperMap("a", ["x", "y"])]);
+    const problem = await deletePaper("x", async () => {
+      saveMap(paperMap("a", ["x", "y"]), { kind: "replace" }, storage);
+      return { ok: true };
+    }, storage);
+    expect(problem).toBeNull();
+    expect(storage.values.get(STATE_KEY)).not.toContain("|x");
+  });
+
+  it("works without browser storage, where no map was ever saved", async () => {
+    expect(await deletePaper("x", async () => ({ ok: true }), null)).toBeNull();
+  });
+});
+
+describe("the collection without a deleted paper", () => {
+  const file = (name: string) => new File([textPdf(name)], `${name}.pdf`, { type: "application/pdf" });
+  const outcome: ExtractionOutcome = { ok: true, text: "Some text.", title: "A title", pageCount: 1 };
+
+  async function open(extract: Extract, store = new MemoryPaperStore()) {
+    const collection = new PaperCollection({ store, extract });
+    await collection.open();
+    return { collection, store };
+  }
+
+  it("has neither its record nor its text, also after it is opened again", async () => {
+    const { collection, store } = await open(async () => outcome);
+    await collection.addFiles([file("one"), file("two")]);
+    await collection.whenIdle();
+    const [one, two] = collection.getSnapshot().papers;
+    expect(await collection.removePaper(one.id)).toEqual({ ok: true });
+    expect(collection.getSnapshot().papers.map(({ id }) => id)).toEqual([two.id]);
+    expect([...store.papers.keys(), ...store.texts.keys()]).toEqual([two.id, two.id]);
+    // The same PDF can be added again, as a new paper.
+    await collection.addFiles([file("one")]);
+    await collection.whenIdle();
+    expect(collection.getSnapshot().progress).toMatchObject({ total: 2, done: 2 });
+    expect(store.papers.has(one.id)).toBe(false);
+  });
+
+  it.each<[string, ExtractionOutcome]>([
+    ["finishes", outcome],
+    ["fails", { ok: false, failure: { code: "crashed", message: "It stopped." } }],
+  ])("does not come back when reading it %s after it was deleted, and the queue goes on", async (_, late) => {
+    let finish!: (value: ExtractionOutcome) => void;
+    let first = true;
+    const { collection, store } = await open(() => {
+      if (!first) return Promise.resolve(outcome);
+      first = false;
+      return new Promise((resolve) => { finish = resolve; });
+    });
+    await collection.addFiles([file("one"), file("two")]);
+    await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
+    const [one, two] = collection.getSnapshot().papers;
+    expect(one.status).toBe("processing");
+    await collection.removePaper(one.id);
+    finish(late);
+    await collection.whenIdle();
+    expect(collection.getSnapshot().papers.map(({ id, status }) => [id, status])).toEqual([[two.id, "done"]]);
+    expect([...store.papers.keys(), ...store.texts.keys()]).toEqual([two.id, two.id]);
+  });
+
+  it("does not take a corrected copy for a paper deleted while the copy was identified", async () => {
+    const { collection, store } = await open(async () => ({ ok: false, failure: { code: "crashed", message: "It stopped." } }));
+    await collection.addFiles([file("one")]);
+    await collection.whenIdle();
+    const [one] = collection.getSnapshot().papers;
+    const retry = collection.retry(one.id, file("fixed"));
+    await collection.removePaper(one.id);
+    expect(await retry).toMatchObject({ ok: false });
+    expect(store.papers.size).toBe(0);
+  });
+
+  it("keeps the paper in the list, with the reason, when the browser refuses to delete it", async () => {
+    const { collection, store } = await open(async () => outcome);
+    await collection.addFiles([file("one")]);
+    await collection.whenIdle();
+    store.deletePaper = async () => { throw new Error("Refused."); };
+    const [one] = collection.getSnapshot().papers;
+    expect(await collection.removePaper(one.id)).toMatchObject({ ok: false, reason: expect.stringContaining("Refused.") });
+    expect(collection.getSnapshot().papers).toEqual([one]);
+  });
+
+  it("drops a paper that another tab deleted", async () => {
+    const store = new MemoryPaperStore();
+    const record = newPaperRecord({ id: "p", file: { name: "p.pdf", size: 1, lastModified: 1 }, fingerprint: hash("a"), origin: { kind: "files" }, now: new Date(NOW) });
+    await store.savePaperWithText({ ...record, status: "done" }, "Text.");
+    const { collection } = await open(async () => outcome, store);
+    collection.forget("p");
+    expect(collection.getSnapshot().papers).toEqual([]);
+  });
+});
+
+describe("opening a map from a file", () => {
+  const sources = [
+    { id: "file-root", title: "Root", fingerprint: hash("a") },
+    { id: "file-x", title: "X", fingerprint: hash("b") },
+    { id: "file-y", title: "Y", fingerprint: null },
+  ];
+  const fromFile = (extra: Partial<PaperMap> = {}) =>
+    paperMap("file-root", ["file-x"], { id: "map-file", links: [link("c1", "file-x", { fromFile: true })], removed: ["c2|file-x"], sources, ...extra });
+  const here = [{ id: "root", fingerprint: hash("a") }, { id: "x", fingerprint: hash("b") }];
+
+  it("finds its papers in this collection by their contents", () => {
+    const storage = storageWith([]);
+    const result = addOpenedMap(fromFile(), here, {}, storage);
+    expect(result).toMatchObject({ status: "saved", map: { rootPaperId: "root", links: [{ key: "c1|x", paperId: "x" }], reviews: { "c1|x": "agree" }, removed: ["c2|x"] } });
+    expect(missingPapers(storedMaps(storage)[0], here)).toEqual([]);
+  });
+
+  it("names the papers that are missing, and finds them once they are added", () => {
+    const storage = storageWith([]);
+    addOpenedMap(fromFile(), [], {}, storage);
+    expect(missingPapers(storedMaps(storage)[0], []).map(({ id }) => id)).toEqual(["file-root", "file-x"]);
+    expect(findPapersOfMaps([here[1]], storage)).toBeNull();
+    expect(missingPapers(storedMaps(storage)[0], [here[1]]).map(({ id }) => id)).toEqual(["file-root"]);
+    expect(findPapersOfMaps(here, storage)).toBeNull();
+    expect(storedMaps(storage)[0]).toMatchObject({ rootPaperId: "root", links: [{ paperId: "x" }] });
+    const settled = storage.values.get(STATE_KEY);
+    findPapersOfMaps(here, storage);
+    expect(storage.values.get(STATE_KEY)).toBe(settled);
+  });
+
+  it("never replaces a map of the same paper without being asked", () => {
+    const mine = paperMap("root", ["x"], { title: "Mine" });
+    const storage = storageWith([mine, claimMap([])]);
+    expect(addOpenedMap(fromFile(), here, {}, storage)).toMatchObject({ status: "exists", existing: { title: "Mine" } });
+    expect(storedMaps(storage)).toEqual([mine, claimMap([])]);
+    expect(addOpenedMap(fromFile(), here, { replace: true }, storage)).toMatchObject({ status: "saved" });
+    expect(storedMaps(storage).map(({ id }) => id)).toEqual(["map-claim", "map-file"]);
+  });
+
+  it("recognises a second file of the same paper while the paper is absent", () => {
+    const storage = storageWith([]);
+    addOpenedMap(fromFile(), [], {}, storage);
+    const again = fromFile({ rootPaperId: "elsewhere", sources: [{ ...sources[0], id: "elsewhere" }, ...sources.slice(1)] });
+    expect(addOpenedMap(again, [], {}, storage)).toMatchObject({ status: "exists" });
+  });
+
+  it("does not give two maps one starting paper", () => {
+    const storage = storageWith([fromFile(), paperMap("root", [])]);
+    findPapersOfMaps(here, storage);
+    expect((storedMaps(storage) as PaperMap[]).map((map) => map.rootPaperId)).toEqual(["file-root", "root"]);
+  });
+
+  it("gives the map another id when its own is taken, and reports storage that is full", () => {
+    const storage = storageWith([claimMap([], { id: "map-file" })]);
+    const result = addOpenedMap(fromFile(), [], {}, storage);
+    expect(result.status === "saved" && result.map.id).not.toBe("map-file");
+    storage.full = true;
+    expect(addOpenedMap(fromFile({ rootPaperId: "file-y" }), [], {}, storage)).toMatchObject({ status: "problem" });
+  });
+});
+
+describe("Delete all my data", () => {
+  it("clears every Lite key, starts an empty workspace, and leaves other data alone", async () => {
+    const storage = storageWith([paperMap("a", ["x"])]);
+    storage.values.set("claimatlas.claimDraft.v1", "full edition");
+    saveSavedDraft("A saved draft.", storage);
+    const deletePapers = vi.fn(async () => {});
+    const changes: string[] = [];
+    const stop = onChange((change) => changes.push(change.kind));
+    const { result, problem } = await eraseAll(storage, deletePapers);
+    stop();
+    expect(problem).toBeNull();
+    expect(result).toMatchObject({ status: "new", state: { maps: [], drafts: [], settings: {} } });
+    expect(deletePapers).toHaveBeenCalledOnce();
+    expect(storage.values.has(DRAFTS_KEY)).toBe(false);
+    expect([...storage.values.keys()].sort()).toEqual(["claimatlas-lite:state", "claimatlas.claimDraft.v1"]);
+    expect(changes).toEqual(["erasing", "erased"]);
+  });
+
+  it("says so when the papers could not be deleted, and still deletes the rest", async () => {
+    const storage = storageWith([paperMap("a", ["x"])]);
+    const { problem } = await eraseAll(storage, async () => { throw new Error("Another tab is open."); });
+    expect(problem).toContain("Another tab is open.");
+    expect(storedMaps(storage)).toEqual([]);
+  });
+
+  it("does not report papers as deleted while another tab keeps the database", async () => {
+    const request = {} as IDBOpenDBRequest;
+    const factory = { deleteDatabase: () => request } as unknown as IDBFactory;
+    await expect(deletePaperDatabase(factory, 5)).rejects.toThrow("Another tab");
+    const waiting = deletePaperDatabase(factory, 1_000);
+    request.onsuccess!(new Event("success"));
+    await expect(waiting).resolves.toBeUndefined();
+  });
+});
