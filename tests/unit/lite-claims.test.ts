@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { claimId, extractClaims, sentencesOf } from "../../lite/lib/collection/claims";
+import { claimId, claimsForPaper, extractClaims, sentencesOf } from "../../lite/lib/collection/claims";
+import { extractPdf } from "../../lite/lib/collection/extract";
+import { typesetPdf } from "../../lite/test-support/pdfs";
 
 const paper = [
   "Coastal wetlands and climate",
@@ -150,4 +152,262 @@ describe("claim extraction", () => {
     expect(extractClaims("Abstract\n1. Introduction\n2. Methods\nResults\nDiscussion").map((c) => c.text)).toEqual([]);
     expect(extractClaims("")).toEqual([]);
   });
+
+  it("still places a mark-less numbered introduction and methods heading", () => {
+    const text = [
+      "Abstract",
+      "Rewetting raises methane flux in boreal peatlands within a single season, our study reports.",
+      "1 Introduction",
+      "Peatland restoration is spreading across northern latitudes and its carbon balance is uncertain.",
+      "2 Methods",
+      "Three towers measured flux for thirty-six months over a raised bog according to protocol.",
+    ].join("\n");
+    expect(extractClaims(text).map((claim) => claim.text)).toEqual([
+      "Rewetting raises methane flux in boreal peatlands within a single season, our study reports.",
+      "Peatland restoration is spreading across northern latitudes and its carbon balance is uncertain.",
+    ]);
+  });
 });
+
+describe("claims read from a PDF's typesetting", () => {
+  const bodyA = "Coastal wetlands retain large amounts of carbon in their soils. We measured soil carbon across 28.4 sites.";
+  const bodyB = "Our results show that restoration increases retention within five years (Vaswani et al., 2017).";
+  const introA = "Restored wetlands are proposed as a natural climate solution. Whether they hold carbon long enough is unclear.";
+  const introB = "This study asks how restoration age changes soil carbon storage across regions.";
+  const methods = "Soil cores were taken at three depths on each site and measured by dry combustion.";
+  const footnote = "1 Support from the wetland institute made the two-season measurement campaign possible this time.";
+
+  /** The expected claims of the paper above, from its abstract and introduction only. */
+  const expected = [
+    "Coastal wetlands retain large amounts of carbon in their soils.",
+    "We measured soil carbon across 28.4 sites.",
+    bodyB,
+    "Restored wetlands are proposed as a natural climate solution.",
+    "Whether they hold carbon long enough is unclear.",
+    introB,
+  ];
+
+  it("reads claims by a heading set larger and bolder than the body, and never splits a decimal or citation", async () => {
+    const pdf = typesetPdf([
+      { pieces: [{ text: "Abstract", font: "bold", size: 12 }] },
+      { pieces: [{ text: bodyA, size: 10 }] },
+      { pieces: [{ text: bodyB, size: 10 }] },
+      { pieces: [{ text: "1. Introduction", font: "bold", size: 12 }] },
+      { pieces: [{ text: introA, size: 10 }] },
+      { pieces: [{ text: introB, size: 10 }] },
+      { pieces: [{ text: "2. Methods", font: "bold", size: 12 }] },
+      { pieces: [{ text: methods, size: 10 }] },
+      // A footnote under the section, set smaller than the main text.
+      { pieces: [{ text: footnote, size: 8 }] },
+    ], { title: "Coastal Wetlands Study" });
+    const result = await extractPdf(pdf, "coastal.pdf");
+    if (!result.ok) throw new Error(result.failure.message);
+    expect(result.claimsSource).toBe("typeset");
+    expect(result.claims?.map((claim) => claim.text)).toEqual(expected);
+  });
+
+  it("recognises a heading set bold at body size and drops a smaller footnote below it", async () => {
+    const pdf = typesetPdf([
+      { pieces: [{ text: "Abstract", font: "bold", size: 10 }] },
+      { pieces: [{ text: "Rewetting raises methane flux within the first season in boreal peatlands, as our study shows.", size: 10 }] },
+      { pieces: [{ text: "1. Introduction", font: "bold", size: 10 }] },
+      { pieces: [{ text: "Peatland restoration is spreading across northern latitudes, and its carbon balance is unclear.", size: 10 }] },
+      { pieces: [{ text: "2. Study area", font: "bold", size: 10 }] },
+      { pieces: [{ text: "The study area holds deep peat soils that formed over eight thousand years of slow accumulation.", size: 10 }] },
+      { pieces: [{ text: "2 Funded by the peatland observatory for the three seasons of tower work described here.", size: 8 }] },
+    ], { title: "Boreal Peatland Fluxes" });
+    const result = await extractPdf(pdf, "peat.pdf");
+    if (!result.ok) throw new Error(result.failure.message);
+    expect(result.claimsSource).toBe("typeset");
+    expect(result.claims?.map((claim) => claim.text)).toEqual([
+      "Rewetting raises methane flux within the first season in boreal peatlands, as our study shows.",
+      "Peatland restoration is spreading across northern latitudes, and its carbon balance is unclear.",
+    ]);
+  });
+
+  it("reads a narrow-column paper whose headings are small capitals typeset letter by letter", async () => {
+    const pdf = typesetPdf([
+      { pieces: [{ text: "A", size: 12 }, { text: "BSTRACT", size: 9 }] },
+      { x: 250, pieces: [{ text: "Estuarine sediments bury carbon", size: 10 }] },
+      { x: 250, pieces: [{ text: "faster than most terrestrial", size: 10 }] },
+      { x: 250, pieces: [{ text: "soils, per twelve dated cores.", size: 10 }] },
+      { pieces: [{ text: "I", size: 12 }, { text: " NTRODUCTION", size: 9 }] },
+      { x: 250, pieces: [{ text: "Coastal burial rates deserve", size: 10 }] },
+      { x: 250, pieces: [{ text: "wider attention in global models,", size: 10 }] },
+      { x: 250, pieces: [{ text: "our twelve-core synthesis argues.", size: 10 }] },
+      { pieces: [{ text: "R", size: 12 }, { text: " ESULTS", size: 9 }] },
+      { x: 250, pieces: [{ text: "Burial differed by a factor of", size: 10 }] },
+      { x: 250, pieces: [{ text: "three between the four estuaries.", size: 10 }] },
+    ], { title: "Estuarine Sediment Burial" });
+    const result = await extractPdf(pdf, "estuary.pdf");
+    if (!result.ok) throw new Error(result.failure.message);
+    expect(result.claimsSource).toBe("typeset");
+    expect(result.claims?.map((claim) => claim.text)).toEqual([
+      "Estuarine sediments bury carbon faster than most terrestrial soils, per twelve dated cores.",
+      "Coastal burial rates deserve wider attention in global models, our twelve-core synthesis argues.",
+    ]);
+  });
+
+  it("reads a two-column page column by column, past a gutter the columns leave open", async () => {
+    // One sentence spans three short lines of its column; the two columns
+    // share every baseline, so interleaving by baseline would garble them.
+    const fragments: { x: number; y: number; text: string }[] = [];
+    const columns: [string[], string[]] = [
+      [
+        "Wetland soils hold carbon",
+        "for many centuries across",
+        "the survey sites.",
+        "Restored bogs refill that",
+        "carbon slowly over the",
+        "first decade of rewetting.",
+        "Our twelve-bog survey",
+        "measures the refill with",
+        "buried peat cores per year.",
+        "Peat cores from twelve bogs",
+        "anchor the refill model",
+        "in measured results.",
+        "The survey covered three",
+        "full seasons of the",
+        "rewetting programme there.",
+      ],
+      [
+        "Restoration programmes",
+        "are spreading, but their",
+        "yearly carbon refill is unclear.",
+        "Earlier surveys stopped",
+        "after one season, which",
+        "was too short a span of time.",
+        "We measured carbon refill",
+        "at twelve bogs for the",
+        "full three study seasons.",
+        "The measured refill",
+        "settles a long debate",
+        "about rewetting in the bogs there.",
+        "Our cores also record how",
+        "the refill varies between",
+        "bog centres and edges.",
+      ],
+    ];
+    for (let k = 0; k < 16; k++) {
+      for (const [side, column] of columns.entries()) {
+        const text = k === 0 ? (side === 0 ? "Abstract" : "1. Introduction") : column[k - 1] ?? "";
+        if (text) fragments.push({ x: side === 0 ? 60 : 330, y: 700 - 16 * k, text });
+      }
+    }
+    const lines = fragments.map((fragment) => ({
+      y: fragment.y,
+      x: fragment.x,
+      pieces:
+        fragment.text === "Abstract" || fragment.text === "1. Introduction"
+          ? [{ text: fragment.text, font: "bold" as const, size: 12 }]
+          : [{ text: fragment.text, size: 10 }],
+    }));
+    const pdf = typesetPdf(lines);
+    const result = await extractPdf(pdf, "twocolumn.pdf");
+    if (!result.ok) throw new Error(result.failure.message);
+    expect(result.claimsSource).toBe("typeset");
+    expect(result.claims?.map((claim) => claim.text)).toEqual([
+      "Wetland soils hold carbon for many centuries across the survey sites.",
+      "Restored bogs refill that carbon slowly over the first decade of rewetting.",
+      "Our twelve-bog survey measures the refill with buried peat cores per year.",
+      "Peat cores from twelve bogs anchor the refill model in measured results.",
+      "The survey covered three full seasons of the rewetting programme there.",
+      "Restoration programmes are spreading, but their yearly carbon refill is unclear.",
+      "Earlier surveys stopped after one season, which was too short a span of time.",
+      "We measured carbon refill at twelve bogs for the full three study seasons.",
+      "The measured refill settles a long debate about rewetting in the bogs there.",
+      "Our cores also record how the refill varies between bog centres and edges.",
+    ]);
+  });
+
+  it("ignores a rotated run set up the page's side, so sections are not cut short", async () => {
+    const lines: { y: number; pieces: { text: string; size: number; font?: "bold" }[] }[] = [
+      { y: 700, pieces: [{ text: "Abstract", size: 12, font: "bold" }] },
+      { y: 684, pieces: [{ text: "Wetland soils hold carbon", size: 10 }] },
+      { y: 668, pieces: [{ text: "for many centuries across the survey sites.", size: 10 }] },
+      { y: 652, pieces: [{ text: "Restored bogs refill that carbon", size: 10 }] },
+      { y: 636, pieces: [{ text: "slowly over the first decade of rewetting.", size: 10 }] },
+      { y: 620, pieces: [{ text: "1. Introduction", size: 12, font: "bold" }] },
+      { y: 604, pieces: [{ text: "Restoration programmes spread, but", size: 10 }] },
+      { y: 588, pieces: [{ text: "their yearly carbon refill is unclear still.", size: 10 }] },
+      { y: 572, pieces: [{ text: "Peat cores from twelve bogs anchor", size: 10 }] },
+      { y: 556, pieces: [{ text: "the refill model in measured results.", size: 10 }] },
+    ];
+    // The stamped copy carries the repository's rotated, oversized run beside
+    // the same lines; the claims must not change because of it.
+    const withStamp = await extractPdf(typesetPdf(lines, { stamp: "arXiv:9999.99999v1 [cs.CC] 1 Jan 2024" }), "stamped.pdf");
+    const withoutStamp = await extractPdf(typesetPdf(lines, { title: "Wetland Refill" }), "plain.pdf");
+    if (!withStamp.ok) throw new Error(withStamp.failure.message);
+    if (!withoutStamp.ok) throw new Error(withoutStamp.failure.message);
+    expect(withStamp.claimsSource).toBe("typeset");
+    expect(withStamp.claims?.map((claim) => claim.text)).toEqual(withoutStamp.claims?.map((claim) => claim.text));
+    expect(withStamp.claims?.map((claim) => claim.text)).toEqual([
+      "Wetland soils hold carbon for many centuries across the survey sites.",
+      "Restored bogs refill that carbon slowly over the first decade of rewetting.",
+      "Restoration programmes spread, but their yearly carbon refill is unclear still.",
+      "Peat cores from twelve bogs anchor the refill model in measured results.",
+    ]);
+  });
+
+  it("falls back to the text rules when a heading is set exactly like the body", async () => {
+    const pdf = typesetPdf([
+      { pieces: [{ text: "Abstract", size: 10 }] },
+      { pieces: [{ text: "Rewetting raises methane flux in boreal peatlands within a single season, our study reports.", size: 10 }] },
+      { pieces: [{ text: "1 Introduction", size: 10 }] },
+      { pieces: [{ text: "Peatland restoration is spreading across northern latitudes and its carbon balance is uncertain.", size: 10 }] },
+      { pieces: [{ text: "2 Methods", size: 10 }] },
+      { pieces: [{ text: "Three towers measured flux for thirty-six months over a raised bog according to protocol.", size: 10 }] },
+    ], { title: "Boreal Fluxes Revisited" });
+    const result = await extractPdf(pdf, "flat.pdf");
+    if (!result.ok) throw new Error(result.failure.message);
+    // Read, but by the fallback: the stored marker says the text rules did it.
+    expect(result.claimsSource).toBe("text");
+    expect(result.claims?.map((claim) => claim.text)).toEqual([
+      "Rewetting raises methane flux in boreal peatlands within a single season, our study reports.",
+      "Peatland restoration is spreading across northern latitudes and its carbon balance is uncertain.",
+    ]);
+  });
+
+  it("reports a read that found no claims differently from a paper never read this way", async () => {
+    const claims = typesetPdf([
+      { pieces: [{ text: "Abstract", font: "bold", size: 12 }] },
+      { pieces: [{ text: "Kelp forests were surveyed here.", size: 10 }] },
+      { pieces: [{ text: "1. Introduction", font: "bold", size: 12 }] },
+      { pieces: [{ text: "Two divers counted fronds. A second survey followed. ", size: 10 }] },
+      { pieces: [{ text: "2. Methods", font: "bold", size: 12 }] },
+      { pieces: [{ text: "Transects were placed at fixed depths so that the same reef could be resurveyed every single year.", size: 10 }] },
+      { pieces: [{ text: "Fronds were also weighed after drying, and the drying shed kept the samples at forty degrees.", size: 10 }] },
+      { pieces: [{ text: "Each diver carried the same slates, the same scales and the same small boat between the three reefs.", size: 10 }] },
+    ]);
+    const without = typesetPdf([
+      { pieces: [{ text: "Results", font: "bold", size: 12 }] },
+      { pieces: [{ text: "Retention differed between restored and natural marshes across whole coastlines. The difference is large enough to matter for national inventories this decade.", size: 10 }] },
+      { pieces: [{ text: "Discussion", font: "bold", size: 12 }] },
+      { pieces: [{ text: "Carbon burial in the restored marshes doubled the natural rate over the studied decades of observations.", size: 10 }] },
+    ]);
+    const read = await extractPdf(claims, "kelp.pdf");
+    const unread = await extractPdf(without, "marsh.pdf");
+    if (!read.ok) throw new Error(read.failure.message);
+    if (!unread.ok) throw new Error(unread.failure.message);
+    // Read by the typesetting, but nothing in its regions passed the claim rules.
+    expect(read.claimsSource).toBe("typeset");
+    expect(read.claims).toEqual([]);
+    // The typesetting placed no abstract or introduction, so the text rules read it.
+    expect(unread.claimsSource).toBe("text");
+    expect(unread.claims).toEqual([]);
+  });
+});
+
+describe("claims for a stored paper", () => {
+  it("returns the stored claims of a paper read by the typesetting or the text rules", () => {
+    const stored = { id: "claim-1", text: "Stored claim sentence that stands for an offered claim here." };
+    expect(claimsForPaper({ claims: [stored], claimsSource: "typeset", text: "Different text entirely." })).toEqual([stored]);
+    expect(claimsForPaper({ claims: [stored], claimsSource: "text", text: "Different text entirely." })).toEqual([stored]);
+  });
+
+  it("re-reads the text when a paper was saved before claims were stored", () => {
+    const text = "Abstract\nRewetting raises methane flux in boreal peatlands within a single season.";
+    expect(claimsForPaper({ claimsSource: null, text })).toEqual(extractClaims(text));
+  });
+});
+

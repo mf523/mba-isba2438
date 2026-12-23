@@ -20,6 +20,9 @@ export type PaperOrigin =
 export type Claim = { id: string; text: string };
 export type Quote = { id: string; text: string; claimId: string | null };
 
+/** How a paper's stored claims were read: from the PDF's typesetting, or by the text rules. `null` for a paper read before claims were stored. */
+export type ClaimsSource = "typeset" | "text" | null;
+
 export type PaperRecord = {
   id: string;
   /**
@@ -45,6 +48,8 @@ export type PaperRecord = {
   textLength: number | null;
   claims: Claim[];
   quotes: Quote[];
+  /** How the stored `claims` were read; `null` for a paper read before claims were stored (its claims, if any, come from the text rules). */
+  claimsSource: ClaimsSource;
   processedAt: string | null;
 };
 
@@ -65,6 +70,7 @@ export const RETAINED_PAPER_FIELDS = [
   "textLength",
   "claims",
   "quotes",
+  "claimsSource",
   "processedAt",
 ] as const satisfies readonly (keyof PaperRecord)[];
 
@@ -168,6 +174,7 @@ export function newPaperRecord(input: {
     textLength: null,
     claims: [],
     quotes: [],
+    claimsSource: null,
     processedAt: null,
   };
 }

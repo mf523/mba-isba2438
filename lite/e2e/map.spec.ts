@@ -51,9 +51,18 @@ const methodSentence = "Cores were taken at three depths and analysed by dry com
 
 const mapRegion = (page: Page) => page.getByRole("region", { name: "Build a map from a paper" });
 
-type Seeded = { id: string; title: string; text: string };
+type Seeded = { id: string; title: string; text: string; claims?: string[]; claimsSource?: string | null };
+type SeededPaper = { id: string; title: string; text: string; claims: { id: string; text: string }[]; claimsSource: string | null };
 
 async function seedPapers(page: Page, papers: Seeded[]) {
+  // Claim ids are computed in the test (the callback runs in the browser).
+  const input: SeededPaper[] = papers.map((paper) => ({
+    id: paper.id,
+    title: paper.title,
+    text: paper.text,
+    claims: paper.claims?.map((text) => ({ id: claimId(text), text })) ?? [],
+    claimsSource: paper.claims ? "typeset" : paper.claimsSource ?? null,
+  }));
   await page.evaluate((input) => new Promise<void>((resolve, reject) => {
     const request = indexedDB.open("claimatlas-lite", 1);
     request.onupgradeneeded = () => {
@@ -68,13 +77,14 @@ async function seedPapers(page: Page, papers: Seeded[]) {
       const database = request.result;
       const tx = database.transaction(["papers", "paperText"], "readwrite");
       for (const paper of input) {
-        tx.objectStore("papers").put({ id: paper.id, title: paper.title, fileName: `${paper.id}.pdf`, status: "done" });
+        const record: Record<string, unknown> = { id: paper.id, title: paper.title, fileName: `${paper.id}.pdf`, status: "done", claims: paper.claims, claimsSource: paper.claimsSource };
+        tx.objectStore("papers").put(record);
         tx.objectStore("paperText").put({ id: paper.id, text: paper.text });
       }
       tx.oncomplete = () => { database.close(); resolve(); };
       tx.onerror = () => { database.close(); reject(tx.error); };
     };
-  }), papers);
+  }), input);
 }
 
 function fakeGpu(context: BrowserContext, available: boolean) {
@@ -473,6 +483,81 @@ test("two tabs editing the same map keep a removal made in the other tab", async
   await expect(after.getByTestId("map-evidence")).toBeVisible();
   await expect(after.getByTestId("map-link")).toHaveCount(2);
   await expect(after.getByTestId("map-link").first()).toContainText("You agree with this link.");
+});
+
+test("a link another tab removed stays gone and frees a slot when this tab re-checks the map", async ({ context, page }) => {
+  await fakeGpu(context, false);
+  await page.goto(".");
+  // Nine papers match the root's abstract claim, but a re-check offers at
+  // most eight links for one claim, so "Source 09 of nine" is crowded out at
+  // first. The abstract ends at "2. Methods", so the map has one claim.
+  const match = "Retention of carbon keeps the coastal wetland soils full of it.";
+  const oneTerm = "A later note that mentions carbon.";
+  await seedPapers(page, [
+    {
+      id: rootId,
+      title: rootTitle,
+      text: ["Soil carbon in coastal wetlands", "", "Abstract", "Coastal wetlands retain carbon in their soils for many centuries.", "", "2. Methods", "Cores were taken at three depths."].join("\n"),
+    },
+    ...Array.from({ length: 9 }, (unused, n) => ({
+      id: `src-${String(n + 1).padStart(2, "0")}`,
+      title: `Source ${String(n + 1).padStart(2, "0")} of nine`,
+      text: n === 8 ? oneTerm : match,
+    })),
+  ]);
+  await page.reload();
+
+  const region = mapRegion(page);
+  await buildMap(page, region);
+  await expect(region.getByTestId("map-link")).toHaveCount(8);
+  await expect(region.locator(`[data-testid="map-link"][data-source="src-09"]`)).toHaveCount(0);
+
+  // A second tab opens the saved map; the first tab then removes a link.
+  const other = await context.newPage();
+  await other.goto(".");
+  const otherRegion = mapRegion(other);
+  await otherRegion.getByLabel("Start from a paper").selectOption(rootTitle);
+  await expect(otherRegion.getByTestId("map-evidence")).toBeVisible();
+  await expect(otherRegion.getByTestId("map-link")).toHaveCount(8);
+
+  await region.getByTestId("map-link").first().getByRole("button", { name: /^Remove the link/ }).click();
+  await expect(region.getByTestId("map-link")).toHaveCount(7);
+
+  // Tab B still shows all eight links (its snapshot), and re-checks the map
+  // with Find evidence. The removal must be read from storage before the
+  // ranking runs: the freed slot refills with the ninth paper, and the
+  // removed link never comes back.
+  await otherRegion.getByRole("button", { name: "Find evidence" }).click();
+  await expect(otherRegion.getByTestId("map-busy")).toBeHidden();
+  await expect(otherRegion.getByTestId("map-link")).toHaveCount(8);
+  await expect(otherRegion.locator(`[data-testid="map-link"][data-source="src-09"]`)).toHaveCount(1);
+  await expect(otherRegion.locator(`[data-testid="map-link"][data-source="src-01"]`)).toHaveCount(0);
+});
+
+test("a processed paper offers the claims stored with it, without re-reading the text", async ({ context, page }) => {
+  await fakeGpu(context, false);
+  await page.goto(".");
+  // The stored text has no heading the text rules could recognise, so the
+  // offered claims can only come from the paper record, as stored at read
+  // time (its PDF had typeset headings that the text does not preserve).
+  const headline = "Coastal wetlands retain carbon in their soils for many centuries.";
+  const followUp = "Restored marshes accumulate that carbon within a few years of rewetting.";
+  await seedPapers(page, [
+    { id: rootId, title: rootTitle, text: `Soil survey report\n\n${headline}\n${followUp}\n\nCores were taken at three depths.`, claims: [headline, followUp] },
+    { id: "src", title: sourceTitle, text: sourceText },
+  ]);
+  await page.reload();
+
+  const region = mapRegion(page);
+  await region.getByLabel("Start from a paper").selectOption(rootTitle);
+  await expect(region.getByTestId("claim-list")).toBeVisible();
+  await expect(region.getByText(headline)).toBeVisible();
+  await expect(region.getByText(followUp)).toBeVisible();
+
+  await region.getByRole("button", { name: "Build evidence map" }).click();
+  await expect(region.getByTestId("map-evidence")).toBeVisible();
+  await expect(region.getByTestId("map-link")).toHaveCount(2);
+  await expect(region.getByText("Related, not judged", { exact: true }).first()).toBeVisible();
 });
 
 test("two tabs editing maps from different roots keep both maps' edits", async ({ context, page }) => {

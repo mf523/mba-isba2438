@@ -1,6 +1,19 @@
 import type { Judgment } from "./judgment";
+import type { Claim, ClaimsSource } from "../collection/records";
 
-export type SearchPaper = { id: string; title: string; text: string };
+/**
+ * A paper as the search and map panels see it: its stored title and text, and
+ * — when it was read on a build that stores claims — the claims it offers for
+ * a map with how they were read. `claims`/`claimsSource` are absent for papers
+ * saved before claims were stored.
+ */
+export type SearchPaper = {
+  id: string;
+  title: string;
+  text: string;
+  claims?: Claim[];
+  claimsSource?: ClaimsSource;
+};
 export type RelatedLink = { kind: "related"; paperId: string; title: string; passage: string };
 export type EvidenceLink = RelatedLink | (Omit<RelatedLink, "kind"> & Extract<Judgment, { kind: "judged" }>);
 

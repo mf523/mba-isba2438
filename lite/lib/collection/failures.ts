@@ -46,7 +46,18 @@ export const FAILURE_MESSAGES: Record<FailureCode, string> = {
   "not-saved": "The text was read but this browser did not let ClaimAtlas Lite save it (storage may be full or blocked).",
 };
 
-export type ExtractionSuccess = { ok: true; title: string; text: string; pageCount: number };
+import type { Claim, ClaimsSource } from "./records";
+
+export type ExtractionSuccess = {
+  ok: true;
+  title: string;
+  text: string;
+  pageCount: number;
+  /** The claims read for this paper while it was read; empty when none were found. */
+  claims?: Claim[];
+  /** How `claims` were read: the PDF's typesetting, or the text rules. Absent in older callers. */
+  claimsSource?: ClaimsSource;
+};
 export type ExtractionFailure = { ok: false; failure: Failure };
 export type ExtractionOutcome = ExtractionSuccess | ExtractionFailure;
 

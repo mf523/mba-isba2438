@@ -8,6 +8,9 @@
  * The PDF bytes are only read here; nothing in this module stores them.
  */
 import { extractText, getDocumentProxy, getResolvedPDFJS } from "unpdf";
+import { claimsFromTypesetLines, extractClaims } from "./claims";
+import { typesetLines, type LineItem, type TypesetLine } from "./lines";
+import type { Claim, ClaimsSource } from "./records";
 import { failure, MAX_PDF_BYTES, type ExtractionOutcome, type FailureCode } from "./failures";
 
 export { MAX_PDF_BYTES };
@@ -81,9 +84,65 @@ async function pagesWithPictures(pdf: PdfDocument): Promise<number> {
   return count;
 }
 
+/** Maps one pdf.js text-content item to the line reader's input, or null for items it cannot use. */
+function toLineItem(item: unknown): LineItem | null {
+  if (!item || typeof item !== "object") return null;
+  const run = item as { str?: unknown; transform?: unknown; width?: unknown; fontName?: unknown };
+  if (typeof run.str !== "string" || !Array.isArray(run.transform) || run.transform.length < 6) return null;
+  const size = Math.hypot(Number(run.transform[2]) || 0, Number(run.transform[3]) || 0);
+  // A run written at an angle (an arXiv stamp set up the page's side, a
+  // vertical label) shares a baseline with the body lines it crosses but is
+  // page furniture, not reading text: it would make those lines look larger
+  // than the body and cut sections short. Only level text is read — a level
+  // run's text matrix has no skew terms.
+  if (Math.abs(Number(run.transform[1]) || 0) > size * 0.01) return null;
+  return {
+    str: run.str,
+    size,
+    font: typeof run.fontName === "string" ? run.fontName : "",
+    x: Number(run.transform[4]) || 0,
+    width: Number(run.width) || 0,
+    y: Number(run.transform[5]) || 0,
+  };
+}
+
 /**
- * Extracts title and text from PDF bytes. Never throws: every problem comes
- * back as a failure with a specific reason.
+ * The typeset lines of the whole document, page by page, in reading order.
+ * Line grouping is per page: pages are not joined by baseline, and a page's
+ * own lines are read top to bottom.
+ */
+async function typesetPages(pdf: PdfDocument): Promise<TypesetLine[]> {
+  const lines: TypesetLine[] = [];
+  for (let n = 1; n <= pdf.numPages; n++) {
+    const page = await pdf.getPage(n);
+    const content = await page.getTextContent();
+    const items: LineItem[] = [];
+    for (const item of content.items) {
+      const line = toLineItem(item);
+      if (line) items.push(line);
+    }
+    lines.push(...typesetLines(items));
+    page.cleanup();
+  }
+  return lines;
+}
+
+/** The claims of a paper, read while the PDF is read. */
+function claimsOf(pdf: PdfDocument, text: string): Promise<{ claims: Claim[]; claimsSource: ClaimsSource }> {
+  return (async () => {
+    try {
+      const typeset = claimsFromTypesetLines(await typesetPages(pdf));
+      if (typeset !== null) return { claims: typeset, claimsSource: "typeset" as const };
+    } catch {
+      // A page whose typesetting cannot be read still has its text; the text rules then read the claims.
+    }
+    return { claims: extractClaims(text), claimsSource: "text" as const };
+  })();
+}
+
+/**
+ * Extracts title, text and claims from PDF bytes. Never throws: every problem
+ * comes back as a failure with a specific reason.
  */
 export async function extractPdf(bytes: Uint8Array, fileName: string): Promise<ExtractionOutcome> {
   if (bytes.byteLength === 0) return failure("empty-file");
@@ -117,7 +176,9 @@ export async function extractPdf(bytes: Uint8Array, fileName: string): Promise<E
     }
     title ??= titleFromText(text) ?? (fileName.replace(/\.pdf$/i, "").trim() || "Untitled paper");
 
-    return { ok: true, title, text, pageCount: pdf.numPages };
+    const { claims, claimsSource } = await claimsOf(pdf, text);
+
+    return { ok: true, title, text, pageCount: pdf.numPages, claims, claimsSource };
   } catch (error) {
     return failure("damaged", errorMessage(error));
   } finally {

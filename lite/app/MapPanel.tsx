@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { extractClaims, MAX_OFFERED_CLAIMS } from "../lib/collection/claims";
+import { claimsForPaper, MAX_OFFERED_CLAIMS } from "../lib/collection/claims";
 import { readSearchPapers } from "../lib/collection/search-papers";
 import type { Claim } from "../lib/collection/records";
 import type { LocalJudge } from "../lib/model/client";
@@ -40,15 +40,28 @@ function samePapers(current: readonly SearchPaper[], next: readonly SearchPaper[
     current.length === next.length &&
     current.every((paper, index) => {
       const other = next[index];
-      return paper.id === other.id && paper.title === other.title && paper.text === other.text;
+      return (
+        paper.id === other.id &&
+        paper.title === other.title &&
+        paper.text === other.text &&
+        // A paper that is processed again (fixing a file, say) can gain claims
+        // that were never stored for it, so they are part of the comparison.
+        sameClaims(paper, other)
+      );
     })
   );
+}
+
+function sameClaims(a: SearchPaper, b: SearchPaper): boolean {
+  const left = a.claims ?? [];
+  const right = b.claims ?? [];
+  if (left.length !== right.length) return false;
+  return left.every((claim, i) => claim.id === right[i]?.id && claim.text === right[i]?.text);
 }
 
 export default function MapPanel({ model }: { model: LocalJudge | null }) {
   const [papers, setPapers] = useState<SearchPaper[] | null>(null);
   const [opening, setOpening] = useState(true);
-  const [savedMaps, setSavedMaps] = useState<PaperMap[]>([]);
   const [rootId, setRootId] = useState("");
   const [claims, setClaims] = useState<Claim[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -75,7 +88,6 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
         const stored = readMaps();
         if (controller.signal.aborted) return;
         setPapers(found);
-        setSavedMaps(stored.maps);
         if (!stored.available) {
           setProblem(
             "Your saved Lite data could not be opened, so map choices are not kept in this browser. You can still build a map now.",
@@ -108,6 +120,13 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
     return () => clearInterval(timer);
   }, []);
 
+  function selectSavedMap(nextId: string): PaperMap | null {
+    // Read from storage now, not from when the panel opened: a map saved or
+    // edited by another tab since then is what this tab continues.
+    const stored = readMaps();
+    return stored.maps.find((candidate) => candidate.rootPaperId === nextId) ?? null;
+  }
+
   function chooseRoot(nextId: string) {
     active.current?.abort();
     // The panel now belongs to this switching operation; the operation it
@@ -124,11 +143,14 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
       showMap(null);
       return;
     }
-    const stored = savedMaps.find((candidate) => candidate.rootPaperId === nextId);
+    const stored = selectSavedMap(nextId);
     if (!stored) {
       setProblem("");
       const paper = papers.find((candidate) => candidate.id === nextId);
-      const offered = paper ? extractClaims(paper.text) : [];
+      // The claims stored with the paper are offered; a paper saved before
+      // claims were stored, or one whose PDF had no usable typesetting, gets
+      // its claims read from its text by the rules for stored text.
+      const offered = paper ? claimsForPaper(paper) : [];
       setClaims(offered);
       setSelected(new Set(offered.slice(0, PRESELECTED_CLAIMS).map((claim) => claim.id)));
       showMap(null);
@@ -198,8 +220,6 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
     // review or bring a link the other tab removed back.
     const stored = saveMap(updated, edit);
     setProblem(stored.problem ?? "");
-    const refreshed = readMaps();
-    if (refreshed.available) setSavedMaps(refreshed.maps);
     return stored.map;
   }
 
@@ -221,7 +241,14 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
         return;
       }
       const textById = new Map(fresh.map((candidate) => [candidate.id, candidate.text]));
-      const base: PaperMap = mapRef.current ?? {
+      // What this re-check builds on is the map as it is saved in storage
+      // right now, removals and reviews included: another tab's edits since
+      // this tab's last refresh are already in it, so a link that tab removed
+      // is not ranked again, and a review it made is not overwritten. This
+      // tab's own snapshot is only the fallback, for when storage cannot be
+      // read; the new-map shape carries this tab's claim list and selection.
+      const savedNow = selectSavedMap(root.id);
+      const base: PaperMap = savedNow ?? mapRef.current ?? {
         schemaVersion: 1,
         id: NEW_MAP_ID(),
         rootPaperId: root.id,
