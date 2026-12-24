@@ -11,9 +11,21 @@
  * Storage that is damaged or unwritable is never guessed at and never erased:
  * reads return what is valid, writes report a problem the page can show.
  */
+import { announce } from "../changes";
 import { browserStorage, loadState, saveState, type StateStorage } from "../local-state";
 import { isClaimMap, type ClaimMap } from "./claim-map";
-import { isPaperMap, mergeFailures, type Review } from "./map";
+import { isPaperMap, mergeFailures } from "./map";
+import {
+  DATA_ERASED,
+  erasedSince,
+  goneNote,
+  mapGoneSince,
+  refusalOf,
+  withoutWaitingRemovals,
+  withWaiting,
+  type LinkEdit,
+  type Refusal,
+} from "./store";
 
 export type ClaimMapsRead = { maps: ClaimMap[]; available: boolean };
 
@@ -36,40 +48,46 @@ export function readClaimMaps(storage: StateStorage | null | undefined = browser
  * The one change a tab makes to a claim map. Only the action taken is applied
  * to the claim map currently in storage, so a tab whose view is stale cannot
  * overwrite another tab's review or bring a link the other tab removed back.
- * A re-check rebuilds the links wholesale; that is "replace".
+ * A re-check rebuilds the links wholesale; that is "replace", with the saved
+ * map and the workspace it began with, and the choices that waited for it (see
+ * `MapEdit`).
  */
-export type ClaimMapEdit =
-  | { kind: "review"; key: string; choice: Review }
-  | { kind: "remove"; key: string }
-  | { kind: "replace" };
+export type ClaimMapEdit = LinkEdit | { kind: "replace"; base?: ClaimMap | null; workspace?: string | null; waiting?: readonly LinkEdit[] };
 
-export type ClaimMapSave = { map: ClaimMap; problem: string | null };
+export type ClaimMapSave = { map: ClaimMap; problem: string | null } & Refusal;
 
 /**
  * Saves one edit of a claim map: the edit is applied to the claim maps
  * currently in storage, not to the editing tab's snapshot. Review choices
  * made in another tab are preserved and removals never resurrect. Returns the
  * map as it is now in storage, and a problem message when nothing could be
- * kept.
+ * kept: also when the map that a check began with, or all data, was deleted or
+ * replaced while it ran, or a map was opened from a file during a first check.
  */
 export function saveClaimMap(
   updated: ClaimMap,
   edit: ClaimMapEdit,
   storage: StateStorage | null | undefined = browserStorage(),
 ): ClaimMapSave {
+  const check = edit.kind === "replace" ? edit : {};
+  const notSaved = () => withWaiting(updated, null, check, withClaimMapEdits);
   if (!storage) {
-    return { map: updated, problem: "This browser has no local storage available, so your claim map was not kept." };
+    return { map: notSaved(), problem: "This browser has no local storage available, so your claim map was not kept." };
   }
+  if (erasedSince(check, storage)) return { map: notSaved(), problem: DATA_ERASED };
   const load = loadState(storage);
   if (load.status !== "new" && load.status !== "loaded" && load.status !== "migrated") {
     return {
-      map: updated,
+      map: notSaved(),
       problem: `Your saved Lite data could not be opened, so your claim map was not kept in this browser. ${load.reason}`,
     };
   }
   const current = load.state.maps.filter(isClaimMap);
   const same = current.find((candidate) => candidate.claimId === updated.claimId);
-  const merged = same ? applyEdit(same, updated, edit) : updated;
+  if (mapGoneSince(check, same)) return { map: notSaved(), problem: goneNote(check) };
+  const refusal = same && refusalOf(same, edit);
+  if (refusal) return { map: same, problem: null, ...refusal };
+  const merged = withWaiting(same ? applyEdit(same, withoutWaitingRemovals(updated, check), edit) : updated, same ?? null, check, withClaimMapEdits);
   // The maps built from a paper are kept as they are.
   const paperMaps = load.state.maps.filter(isPaperMap);
   const next: unknown[] = [
@@ -79,7 +97,13 @@ export function saveClaimMap(
   ];
   const saved = saveState(storage, { ...load.state, maps: next });
   if (!saved.ok) return { map: merged, problem: saved.reason };
+  announce({ kind: "maps-saved" });
   return { map: merged, problem: null };
+}
+
+/** A claim map with choices that could not be saved. */
+export function withClaimMapEdits(map: ClaimMap, edits: readonly ClaimMapEdit[]): ClaimMap {
+  return edits.reduce((result, edit) => (edit.kind === "replace" ? result : applyEdit(result, result, edit)), map);
 }
 
 /** Applies one action to the current saved claim map; unrelated stored state is left as it is. */

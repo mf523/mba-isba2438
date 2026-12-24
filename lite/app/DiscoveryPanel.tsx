@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { onChange } from "../lib/changes";
 import { readSearchPapers } from "../lib/collection/search-papers";
 import type { LocalJudge } from "../lib/model/client";
 import {
@@ -25,6 +26,18 @@ export default function DiscoveryPanel({ model }: { model: LocalJudge | null }) 
   const active = useRef<AbortController | null>(null);
 
   useEffect(() => () => active.current?.abort(), []);
+
+  useEffect(
+    () =>
+      onChange((change) => {
+        if (change.kind !== "paper-deleted") return;
+        // The results may name the deleted paper, and a running search still reads it.
+        active.current?.abort();
+        setResults(null);
+        setLoading(false);
+      }),
+    [],
+  );
 
   async function search(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

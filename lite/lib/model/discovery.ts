@@ -13,6 +13,8 @@ export type SearchPaper = {
   text: string;
   claims?: Claim[];
   claimsSource?: ClaimsSource;
+  /** The hash of the PDF's contents, which finds the paper of a map file again. */
+  fingerprint?: string | null;
 };
 export type RelatedLink = { kind: "related"; paperId: string; title: string; passage: string };
 export type EvidenceLink = RelatedLink | (Omit<RelatedLink, "kind"> & Extract<Judgment, { kind: "judged" }>);

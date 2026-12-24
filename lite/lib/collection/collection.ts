@@ -18,6 +18,8 @@
  *   it, which takes time while other picks and retries go on, so whether a
  *   PDF is new is decided again, against the papers kept at that moment, just
  *   before it is added or given to a paper.
+ * - A deleted paper is gone at once. Work that was going on for it (reading,
+ *   identifying its file) finishes on its own, and nothing it brings is saved.
  * - A PDF over the size limit is never read, not even to identify it: it is
  *   kept as failed with that reason.
  */
@@ -282,7 +284,8 @@ export class PaperCollection {
       } catch (error) {
         return { ok: false, reason: `That file could not be read: ${errorMessage(error)}` };
       }
-      // Checked again now that the file is read: the paper may have been retried meanwhile.
+      // Checked again now that the file is read: the paper may have been deleted or retried meanwhile.
+      if (!this.isKept(paper)) return { ok: false, reason: "This paper was deleted." };
       if (paper.status !== "failed" && paper.status !== "waiting") return { ok: false, reason: "This paper is already being read." };
       const other = this.keptWith(fingerprint, id);
       if (other) {
@@ -298,13 +301,55 @@ export class PaperCollection {
     if (need === "file") return { ok: false, reason: "Pick this PDF again to retry it." };
 
     Object.assign(paper, { status: "waiting", failure: null });
-    await this.persist(() => this.store.savePaper(paper));
+    await this.savePaper(paper);
     this.emit();
     this.pump();
     return { ok: true };
   }
 
+  /**
+   * Deletes a paper: its record, its text and any file held for it. The PDF on
+   * the user's computer is not touched. Its links in maps are the caller's to
+   * remove (`deletePaper` in lib/map/manage.ts).
+   */
+  async removePaper(id: string): Promise<{ ok: true } | { ok: false; reason: string }> {
+    const paper = this.papers.get(id);
+    // Out of the list first: from here on nothing saves the paper again.
+    this.papers.delete(id);
+    this.emit();
+    try {
+      await this.store.deletePaper(id);
+    } catch (error) {
+      if (paper) {
+        // It is still stored, so it is still in the list. If it was being read, that starts over.
+        if (paper.status === "processing") paper.status = "waiting";
+        this.papers.set(id, paper);
+        this.emit();
+        this.pump();
+      }
+      return { ok: false, reason: `This browser did not let ClaimAtlas Lite delete the paper: ${errorMessage(error)}` };
+    }
+    this.files.delete(id);
+    return { ok: true };
+  }
+
+  /** Drops a paper that another tab deleted. */
+  forget(id: string) {
+    if (!this.papers.delete(id)) return;
+    this.files.delete(id);
+    this.emit();
+  }
+
   // ---- internals -----------------------------------------------------------
+
+  /** False once the paper was deleted: work that is still going on for it must not save it again. */
+  private isKept(paper: PaperRecord): boolean {
+    return this.papers.get(paper.id) === paper;
+  }
+
+  private async savePaper(paper: PaperRecord): Promise<boolean> {
+    return this.isKept(paper) && this.persist(() => this.store.savePaper(paper));
+  }
 
   private async scanRememberedFolder(source: AddSummary["source"]): Promise<AddSummary | null> {
     const folder = this.folder!;
@@ -351,7 +396,7 @@ export class PaperCollection {
       this.papers.set(paper.id, paper);
       saves.push(paper);
     }
-    for (const paper of saves) await this.persist(() => this.store.savePaper(paper));
+    for (const paper of saves) await this.savePaper(paper);
 
     const summary: AddSummary = {
       source,
@@ -403,7 +448,7 @@ export class PaperCollection {
   private async process(paper: PaperRecord) {
     Object.assign(paper, { status: "processing", attempts: paper.attempts + 1, failure: null });
     this.emit();
-    await this.persist(() => this.store.savePaper(paper));
+    await this.savePaper(paper);
 
     let file: File | undefined;
     if (this.readsFromFolder(paper) && paper.origin.kind === "folder") {
@@ -434,7 +479,7 @@ export class PaperCollection {
     if (isTooLarge(file)) return this.fail(paper, makeFailure("too-large").failure);
 
     const outcome = await this.extract(file);
-    if (this.closed) return;
+    if (this.closed || !this.isKept(paper)) return;
     if (!outcome.ok) return this.fail(paper, outcome.failure);
 
     // The paper stays in processing until its record and text are saved together; only then is it done.
@@ -457,8 +502,9 @@ export class PaperCollection {
   }
 
   private async fail(paper: PaperRecord, failure: Failure) {
+    if (!this.isKept(paper)) return;
     Object.assign(paper, { status: "failed", failure, title: null, pageCount: null, textLength: null, processedAt: null });
-    await this.persist(() => this.store.savePaper(paper));
+    await this.savePaper(paper);
     this.emit();
   }
 

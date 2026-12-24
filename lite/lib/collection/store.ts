@@ -25,6 +25,8 @@ export interface PaperStore {
   savePaper(paper: PaperRecord): Promise<void>;
   /** Saves a finished paper and its text together. */
   savePaperWithText(paper: PaperRecord, text: string): Promise<void>;
+  /** Deletes a paper's record and its text together. */
+  deletePaper(id: string): Promise<void>;
   loadText(id: string): Promise<string | null>;
   loadFolder(): Promise<RememberedFolder | null>;
   saveFolder(folder: RememberedFolder): Promise<void>;
@@ -47,6 +49,10 @@ export class MemoryPaperStore implements PaperStore {
     const stored = toStoredText(paper.id, text);
     this.papers.set(paper.id, toStoredPaper(paper));
     this.texts.set(stored.id, stored.text);
+  }
+  async deletePaper(id: string) {
+    this.papers.delete(id);
+    this.texts.delete(id);
   }
   async loadText(id: string) {
     return this.texts.get(id) ?? null;
@@ -123,6 +129,13 @@ export class IndexedDbPaperStore implements PaperStore {
     await done(tx);
   }
 
+  async deletePaper(id: string) {
+    const tx = this.db.transaction([PAPERS, TEXTS], "readwrite");
+    tx.objectStore(PAPERS).delete(id);
+    tx.objectStore(TEXTS).delete(id);
+    await done(tx);
+  }
+
   async loadText(id: string) {
     const tx = this.db.transaction(TEXTS, "readonly");
     const row = (await request(tx.objectStore(TEXTS).get(id))) as { text?: unknown } | undefined;
@@ -150,14 +163,33 @@ export class IndexedDbPaperStore implements PaperStore {
   }
 }
 
-/** Deletes the whole Lite collection database (used by "Reset Lite data in this browser"). */
-export function deletePaperDatabase(factory: IDBFactory | undefined = globalThis.indexedDB): Promise<void> {
+/** How long a deletion waits for another tab that is still using the database. */
+const DELETE_WAIT_MS = 10_000;
+
+/**
+ * Deletes the whole Lite collection database: papers, their text and the
+ * remembered folder. Every Lite tab closes its connection when it is asked to,
+ * so waiting is short. Rejects when the database is still there afterwards,
+ * so nobody is told that papers were deleted when they were not.
+ */
+export function deletePaperDatabase(
+  factory: IDBFactory | undefined = globalThis.indexedDB,
+  waitMs: number = DELETE_WAIT_MS,
+): Promise<void> {
   if (!factory) return Promise.resolve();
   return new Promise((resolve, reject) => {
+    const timer = setTimeout(
+      () => reject(new Error("Another tab is still using the papers. Close the other ClaimAtlas Lite tabs, then try again.")),
+      waitMs,
+    );
     const req = factory.deleteDatabase(PAPER_DATABASE);
-    req.onsuccess = () => resolve();
-    req.onerror = () => reject(req.error);
-    // Another tab still has it open; the browser deletes it once that tab closes.
-    req.onblocked = () => resolve();
+    req.onsuccess = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    req.onerror = () => {
+      clearTimeout(timer);
+      reject(req.error);
+    };
   });
 }
