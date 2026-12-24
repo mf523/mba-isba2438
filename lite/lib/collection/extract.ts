@@ -62,12 +62,29 @@ function usableTitle(value: unknown): string | null {
 /**
  * Front matter that opens a PDF's text: repository stamps, review headers,
  * licence text (often set in larger type than the paper behind it, so size
- * alone does not give it away as a notice), and conference notices ("Published
- * as a conference paper at ICLR 2015", "Accepted as a conference paper at
- * ICML 2026"). A copyright match takes only a symbol or a year after the
- * word: a paper's title may itself start with "Copyright".
+ * alone does not give it away as a notice), and recognisable publication
+ * notices ("Published as a conference paper at ICLR 2015", "Accepted as a
+ * conference paper at ICML 2026", "Accepted to NeurIPS 2026"). A copyright
+ * match takes only a symbol or a year after the word: a paper's title may
+ * itself start with "Copyright". Ordinary titles that merely begin with
+ * "Accepted" or "Published" are notices only when a publication preposition
+ * follows, and are otherwise kept.
  */
-const FRONT_MATTER = /^(?:arxiv\b|\d{4}\.\d{4,5}(?:v\d+)?\b|preprint\b|submitted\b|published\b|accepted\b|under review\b|copyright\b(?=\s*(?:©|\(c\)|\d{2,4}\b))|©|proceedings\b|https?:\/\/)/i;
+const FRONT_MATTER = /^(?:arxiv\b|\d{4}\.\d{4,5}(?:v\d+)?\b|preprint\b|submitted\b|(?:published|accepted)\s+(?:as|to|for|at|in|under)\b|under review\b|copyright\b(?=\s*(?:©|\(c\)|\d{2,4}\b))|©|proceedings\b|https?:\/\/)/i;
+
+/**
+ * A recognisable permission block: the reuse notice arXiv papers carry above
+ * the title ("Provided proper attribution is provided, Google hereby grants
+ * permission to reproduce this paper") and the publishers' reuse notices
+ * ("Personal use of this material is permitted … All rights reserved"). Such
+ * a block is excluded before any title is ranked, whether it is set smaller
+ * or larger than the title behind it.
+ */
+const PERMISSION_NOTICE = /(proper attribution is provided|grants? permission|permission to (?:reproduce|distribute|use|copy)|all rights reserved|personal use of this material)/i;
+
+function isFrontMatter(text: string): boolean {
+  return FRONT_MATTER.test(text) || PERMISSION_NOTICE.test(text);
+}
 
 /**
  * The top lines of a paper's first page that are considered for the title.
@@ -76,18 +93,37 @@ const FRONT_MATTER = /^(?:arxiv\b|\d{4}\.\d{4,5}(?:v\d+)?\b|preprint\b|submitted
 const TITLE_LINES_LIMIT = 20;
 
 /**
- * The title of a paper from the first page's typeset lines: papers set their
- * title in type larger than the body, and a notice or conference line above
- * it (an arXiv licence note, the ICLR header) is set like the body or
- * smaller. So the first lines set like the largest type over the body are the
- * title. The title block runs to its own boundary — the first line set
- * differently from the title, which is the body below it or a byline at the
- * same size in another font — and not to a count of lines, so a title set
- * over more than one line comes out whole.
+ * Lines join one title block while they sit within this multiple of the
+ * title's size of the block's last line: the line spacing of a title block,
+ * where a wrapped title line or a subtitle lands.
+ */
+const TITLE_GROUP_RATIO = 1.7;
+
+/**
+ * A line at the title's size in another font joins the block only when it is
+ * set on wider spacing (a subtitle's own leading). A line at the single tight
+ * leading is a byline, however its size and font compare, and ends the block.
+ */
+const SUBTITLE_GROUP_RATIO = 1.05;
+
+/**
+ * The title of a paper from the first page's typeset lines: the title is
+ * seen by the typesetting, set larger than the body or — when nothing on the
+ * page is set larger — in another font at the body's own size, the way a bold
+ * lead stands in otherwise regular text. A notice or permission block above
+ * the title is excluded before any candidate is ranked, so a notice set in
+ * larger type still loses.
+ *
+ * The block is read as the title lines visibly hold together from their
+ * first line: lines join while they are set at the title's size, do not
+ * carry the body's typing, and sit no lower than the block's spacing. So a
+ * title set over more lines comes out whole; a subtitle that only changes
+ * the weight stays in the block, while a byline below the block's larger gap
+ * — or at the tight single leading, in any font — is left out.
  *
  * Returns `null` when the typesetting cannot tell a title from the body —
- * nothing on the first page is set larger than the body — and the title is
- * then read from the text instead.
+ * nothing on the first page is set larger than the body and nothing is set
+ * in another font at its size — and the title is then read from the text.
  */
 export function titleFromTypesetLines(lines: readonly TypesetLine[]): string | null {
   if (lines.length === 0) return null;
@@ -96,20 +132,27 @@ export function titleFromTypesetLines(lines: readonly TypesetLine[]): string | n
   const window = lines.slice(0, TITLE_LINES_LIMIT);
   const abstract = window.findIndex((line) => /^abstract\b/i.test(line.text));
   const before = (abstract < 0 ? window : window.slice(0, abstract)).filter(
-    (line) => line.text && !FRONT_MATTER.test(line.text),
+    (line) => line.text && !isFrontMatter(line.text),
   );
   const largest = Math.max(...before.map((line) => line.size), 0);
-  if (largest <= body.size + SIZE_EPSILON) return null;
-  // The title's own typesetting, from its first line: the block ends at the
-  // first line set differently, so a same-size byline in another font (the
-  // sizes match, the type does not) is not appended to the title.
-  const titleFont = before.find((line) => sameSize(line.size, largest))?.font;
-  const titleLines: string[] = [];
-  for (const line of before) {
-    if (sameSize(line.size, largest)) {
-      if (titleFont !== undefined && line.font !== titleFont) break;
-      titleLines.push(line.text.replace(/[∗*†‡]+$/, "").trim());
-    } else if (titleLines.length) break;
+  const start =
+    largest > body.size + SIZE_EPSILON
+      ? before.findIndex((line) => sameSize(line.size, largest))
+      : before.findIndex((line) => line.font !== body.font && sameSize(line.size, body.size));
+  if (start < 0) return null;
+  const titleStart = before[start];
+  const titleLines: string[] = [titleStart.text.replace(/[∗*†‡]+$/, "").trim()];
+  let blockY = titleStart.y;
+  for (const line of before.slice(start + 1)) {
+    if (!sameSize(line.size, titleStart.size)) break;
+    // A line set exactly like the body is the prose below, even at the
+    // title's size.
+    if (line.runs.every((run) => sameSize(run.size, body.size) && run.font === body.font)) break;
+    const ratio = (blockY - line.y) / Math.max(titleStart.size, 1);
+    if (!(ratio > 0) || ratio > TITLE_GROUP_RATIO) break;
+    if (line.font !== titleStart.font && ratio < SUBTITLE_GROUP_RATIO) break;
+    titleLines.push(line.text.replace(/[∗*†‡]+$/, "").trim());
+    blockY = line.y;
   }
   return usableTitle(titleLines.join(" "));
 }
@@ -117,10 +160,10 @@ export function titleFromTypesetLines(lines: readonly TypesetLine[]): string | n
 function titleFromText(text: string): string | null {
   for (const line of text.split("\n").slice(0, 15)) {
     const title = usableTitle(line);
-    // The same front matter as the typeset lines: when the title is set like
-    // the body, a conference notice above it is the first usable text line
-    // and must not win here either.
-    if (title && !FRONT_MATTER.test(title) && !/^abstract\b/i.test(title) && !/^\d/.test(title)) return title;
+    // The same notices as the typeset lines: when the title is set like the
+    // body, a conference notice or permission block above it is the first
+    // usable text line and must not win here either.
+    if (title && !isFrontMatter(title) && !/^abstract\b/i.test(title) && !/^\d/.test(title)) return title;
   }
   return null;
 }

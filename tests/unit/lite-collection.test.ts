@@ -556,6 +556,74 @@ describe("failure reasons", () => {
     expect(result.title).toBe(expected);
   });
 
+  /** Ten 10pt body lines with explicit baselines, so a title's layout can place them. */
+  const placedBody = (fromY: number): TypesetLineSpec[] =>
+    Array.from({ length: 10 }, (_, i) => ({
+      y: fromY - i * 16,
+      pieces: [{ text: `We study claim ${i}: grounding a statement in a verbatim quotation from its source reduces error.` }],
+    }));
+  const placed = (titleLines: TypesetLineSpec[], fromY: number): TypesetLineSpec[] => [...titleLines, ...placedBody(fromY)];
+
+  /** The second review's cases for this commit, as generated papers read by `extractPdf`. */
+  it.each([
+    [
+      "an ordinary title beginning with “Accepted”",
+      [
+        { pieces: [{ text: "Accepted Wisdom and the Limits of Evidence", font: "bold", size: 18 }] },
+        { pieces: [{ text: "Jane Smith and Sam Lee", size: 12 }] },
+      ],
+      "Accepted Wisdom and the Limits of Evidence",
+    ],
+    [
+      "an ordinary title beginning with “Published” (the plain-text fallback)",
+      [
+        { pieces: [{ text: "Published Research and the Replication Crisis" }] },
+        { pieces: [{ text: "Jane Smith and Sam Lee" }] },
+      ],
+      "Published Research and the Replication Crisis",
+    ],
+    [
+      "an oversized permission notice above the title",
+      [
+        { pieces: [{ text: "Provided proper attribution is provided,", size: 20 }] },
+        { pieces: [{ text: "Google hereby grants permission to reproduce this paper.", size: 20 }] },
+        { pieces: [{ text: "A Study of Research Evidence", font: "bold", size: 18 }] },
+      ],
+      "A Study of Research Evidence",
+    ],
+    [
+      "a subtitle in another weight on the title’s leading",
+      [
+        { y: 740, pieces: [{ text: "Measuring Evidence in Science", font: "bold", size: 18 }] },
+        { y: 720, pieces: [{ text: "A Study of Replication Across Disciplines", size: 18 }] },
+      ],
+      "Measuring Evidence in Science A Study of Replication Across Disciplines",
+    ],
+    [
+      "a body-sized bold title over two lines",
+      [
+        { y: 740, pieces: [{ text: "Measuring Evidence in Science, a Study", font: "bold" }] },
+        { y: 724, pieces: [{ text: "of Replication Across Disciplines", font: "bold" }] },
+      ],
+      "Measuring Evidence in Science, a Study of Replication Across Disciplines",
+    ],
+    [
+      "a same-font byline below a larger gap",
+      [
+        { y: 740, pieces: [{ text: "Measuring Evidence in Science and", font: "bold", size: 16 }] },
+        { y: 720, pieces: [{ text: "Replication Across Disciplines", font: "bold", size: 16 }] },
+        { y: 670, pieces: [{ text: "Jane Smith and Sam Lee", font: "bold", size: 16 }] },
+      ],
+      "Measuring Evidence in Science and Replication Across Disciplines",
+      654,
+    ],
+  ])("a second review case passes: %s", async (_label, titleLines, expected, fromY = 700) => {
+    const result = await extract(typesetPdf(placed(titleLines as TypesetLineSpec[], fromY)));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.title).toBe(expected);
+  });
+
   it.each([
     ["scanned (pictures, no text layer)", scannedPdf(), "scanned"],
     ["textless (blank pages)", blankPdf(2), "no-text"],
