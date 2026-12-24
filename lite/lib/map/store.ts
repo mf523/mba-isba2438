@@ -43,8 +43,9 @@ export function readMaps(): MapsRead {
  * null when there was none): what another tab changed since then is kept, a
  * removed claim above all. When that map was deleted or replaced since, a map
  * was opened from a file since, or all data was deleted (`workspace` is the one
- * the check began in, `currentWorkspace`), the result is not saved. `waiting` are the choices that the browser refused
- * to save before: the ones that still count are saved with the result.
+ * the check began in, `currentWorkspace`), the result is not saved. `waiting`
+ * are the choices that the browser refused to save before: the ones that still
+ * count are saved with the result.
  */
 export type MapEdit =
   | { kind: "selection"; claimId: string; selected: boolean }
