@@ -18,7 +18,7 @@ import { isPaperMap, mergeFailures } from "./map";
 import {
   DATA_ERASED,
   erasedSince,
-  MAP_GONE,
+  goneNote,
   mapGoneSince,
   refusalOf,
   withoutWaitingRemovals,
@@ -62,7 +62,7 @@ export type ClaimMapSave = { map: ClaimMap; problem: string | null } & Refusal;
  * made in another tab are preserved and removals never resurrect. Returns the
  * map as it is now in storage, and a problem message when nothing could be
  * kept: also when the map that a check began with, or all data, was deleted or
- * replaced while it ran.
+ * replaced while it ran, or a map was opened from a file during a first check.
  */
 export function saveClaimMap(
   updated: ClaimMap,
@@ -84,7 +84,7 @@ export function saveClaimMap(
   }
   const current = load.state.maps.filter(isClaimMap);
   const same = current.find((candidate) => candidate.claimId === updated.claimId);
-  if (mapGoneSince(check, same)) return { map: notSaved(), problem: MAP_GONE };
+  if (mapGoneSince(check, same)) return { map: notSaved(), problem: goneNote(check) };
   const refusal = same && refusalOf(same, edit);
   if (refusal) return { map: same, problem: null, ...refusal };
   const merged = withWaiting(same ? applyEdit(same, withoutWaitingRemovals(updated, check), edit) : updated, same ?? null, check, withClaimMapEdits);

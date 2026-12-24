@@ -23,7 +23,8 @@ import {
   renameMap,
 } from "../../lite/lib/map/manage";
 import type { MapLink, PaperMap } from "../../lite/lib/map/map";
-import { saveMap } from "../../lite/lib/map/store";
+import { encodeMapFile } from "../../lite/lib/map/map-file";
+import { saveMap, stopNote } from "../../lite/lib/map/store";
 import { textPdf } from "../../lite/test-support/pdfs";
 
 const NOW = "2026-12-23T00:00:00.000Z";
@@ -432,6 +433,91 @@ describe("a check that ends after its map or all data was deleted", () => {
     const before = raw(storage);
     expect(saveMap(root, { kind: "replace", base: root }, storage).problem).toContain("deleted or replaced");
     expect(raw(storage)).toBe(before);
+  });
+
+  /** Both kinds of map: one that is saved, and what a check makes of it. */
+  const kinds = [
+    { kind: "claim", map: own, save: (edit: object, storage: FakeStorage) => saveClaimMap(checked, { kind: "replace", ...edit }, storage) },
+    { kind: "paper", map: paperMap("a", ["x"]), save: (edit: object, storage: FakeStorage) => saveMap(paperMap("a", ["x", "y"]), { kind: "replace", ...edit }, storage) },
+  ];
+  const savedMap = (storage: FakeStorage) => storedMaps(storage)[0];
+
+  it.each(kinds)("does not write over a $kind map that was deleted and opened again from its own file", ({ map, save }) => {
+    const storage = storageWith([]);
+    for (let round = 0; round < 2; round++) {
+      // The second time, the map that is deleted came from the file too.
+      addOpenedMap(map, [], {}, storage);
+      const base = savedMap(storage);
+      deleteMap(map.id, storage);
+      addOpenedMap(map, [], {}, storage);
+      expect(savedMap(storage).id).toBe(map.id);
+      const before = raw(storage);
+      expect(save({ base }, storage).problem).toContain("deleted or replaced");
+      expect(save({ base: map }, storage).problem).toContain("deleted or replaced");
+      expect(raw(storage)).toBe(before);
+      deleteMap(map.id, storage);
+    }
+  });
+
+  it.each(kinds)("a first check does not write over a $kind map that was opened from a file meanwhile", ({ map, save }) => {
+    const storage = storageWith([]);
+    addOpenedMap(map, [], {}, storage);
+    // Also when the opened map was changed since: it is still the opened one.
+    for (const title of [null, "My map"]) {
+      if (title) renameMap(map.id, title, storage);
+      const before = raw(storage);
+      expect(save({ base: null, workspace: NOW }, storage).problem).toContain("A map was opened from a file while this check was running");
+      expect(raw(storage)).toBe(before);
+    }
+  });
+
+  it.each(kinds)("saves the later one of two first checks of a $kind map", ({ map, save }) => {
+    const storage = storageWith([map]);
+    expect(stopNote({ base: null, workspace: NOW }, savedMap(storage), storage)).toBeNull();
+    expect(save({ base: null, workspace: NOW }, storage).problem).toBeNull();
+    expect(savedMap(storage).links.some(({ paperId }) => paperId === "y")).toBe(true);
+  });
+
+  it.each(kinds)("saves a check that began with an opened $kind map, which stays the opened one", ({ map, save }) => {
+    const storage = storageWith([]);
+    addOpenedMap(map, [], {}, storage);
+    const base = savedMap(storage);
+    expect(base.opened).toEqual(expect.any(String));
+    expect(save({ base, workspace: NOW }, storage).problem).toBeNull();
+    expect(savedMap(storage).links.some(({ paperId }) => paperId === "y")).toBe(true);
+    expect(savedMap(storage).opened).toBe(base.opened);
+    expect(save({ base: null, workspace: NOW }, storage).problem).toContain("opened from a file");
+  });
+
+  it.each(kinds)("a $kind map that was opened from a file is saved to a file without that mark", async ({ map }) => {
+    const storage = storageWith([]);
+    addOpenedMap(map, [], {}, storage);
+    const { opened, ...rest } = savedMap(storage);
+    const now = new Date(NOW);
+    const file = (await encodeMapFile(savedMap(storage), [], now)).contents;
+    expect(file).not.toContain(opened!);
+    expect(file).not.toContain("opened");
+    expect(file).toBe((await encodeMapFile(rest as SavedMap, [], now)).contents);
+  });
+
+  it.each(kinds)("stops once the papers are read, when the $kind map it began with is not the saved one", async ({ map }) => {
+    const storage = storageWith([map]);
+    const start = { base: map, workspace: NOW };
+    const first = { base: null, workspace: NOW };
+    expect(stopNote(start, savedMap(storage), storage)).toBeNull();
+    addOpenedMap(map, [], { replace: true }, storage);
+    expect(stopNote(start, savedMap(storage), storage)).toContain("deleted or replaced");
+    expect(stopNote(first, savedMap(storage), storage)).toContain("opened from a file");
+    expect(stopNote(start, null, storage)).toContain("deleted or replaced");
+    expect(stopNote(first, null, storage)).toBeNull();
+    // Data that cannot be opened now was not deleted: the save says what is wrong.
+    const saved = raw(storage)!;
+    storage.values.set(STATE_KEY, "{not json");
+    expect(stopNote(start, null, storage)).toBeNull();
+    expect(stopNote(start, null, null)).toBeNull();
+    storage.values.set(STATE_KEY, saved);
+    await eraseAll(storage, async () => {});
+    expect(stopNote(start, null, storage)).toContain("Your data was deleted");
   });
 
   it("saves no map into the workspace that follows after all data was deleted", async () => {

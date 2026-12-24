@@ -26,6 +26,7 @@ import {
   removalsFor,
   savedUnder,
   saveMap,
+  stopNote,
   withEdits,
   withoutWaiting,
   withPendingEdit,
@@ -386,7 +387,7 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
     const controller = new AbortController();
     active.current = controller;
     const seq = ++opSeq.current;
-    // What is saved now. If the map or all data is deleted before the check is over, its result is not saved.
+    // What is saved now. If that is deleted or replaced before the check is over, its result is not saved.
     const workspace = currentWorkspace();
     const savedAtStart = selectSavedMap(rootId);
     running.current = "build";
@@ -401,6 +402,13 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
       const root = fresh.find((candidate) => candidate.id === rootId);
       if (!root) {
         setStatus("That paper is not ready in this browser any more.");
+        return;
+      }
+      // Before anything is taken to the saved map: it can be another one by now.
+      const stop = stopNote({ base: savedAtStart, workspace }, selectSavedMap(root.id));
+      if (stop) {
+        setStatus("");
+        setProblem(stop);
         return;
       }
       const textById = new Map(fresh.map((candidate) => [candidate.id, candidate.text]));
@@ -490,7 +498,7 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
       // takes the result when the user is still looking at that root. What the
       // panel shows is the map as it is now in storage: its links carry the
       // removals, and its review choices come from the freshest tab.
-      const stored = saveEdit({ kind: "replace", base: savedNow ?? savedAtStart, workspace, waiting }, result).map;
+      const stored = saveEdit({ kind: "replace", base: savedNow, workspace, waiting }, result).map;
       if (!rootInView) {
         setStatus("");
         return;

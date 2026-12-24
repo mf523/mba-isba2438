@@ -43,6 +43,8 @@ export type ClaimMap = {
   title?: string;
   /** The papers of a map that was opened from a file. */
   sources?: MapSource[];
+  /** Set when the map was opened from a file, as on a `PaperMap`. */
+  opened?: string;
   /** The id of the user's own claim, which is the root of this map. */
   claimId: string;
   /** The claim as the user wrote it. */

@@ -101,6 +101,12 @@ export type PaperMap = {
   title?: string;
   /** The papers of a map that was opened from a file. */
   sources?: MapSource[];
+  /**
+   * Set when the map was opened from a file, afresh each time and in this
+   * browser only: a check that began earlier tells by it that the saved map is
+   * not the one it began with (`mapGoneSince`). No map file holds it.
+   */
+  opened?: string;
   rootPaperId: string;
   rootTitle: string;
   /** All claims offered for this paper, so the checkboxes keep their labels across reloads. */
@@ -462,10 +468,11 @@ export function mergeFailures(current: readonly MapFailure[], updated: readonly 
   return merged.length > MAX_FAILURES ? merged.slice(merged.length - MAX_FAILURES) : merged;
 }
 
-/** The optional fields of a map: its name, and the papers of a map from a file. */
+/** The optional fields of a map: its name, and what a map from a file has besides: its papers and its mark. */
 export function hasValidExtras(map: Record<string, unknown>): boolean {
   return (
     (map.title === undefined || typeof map.title === "string") &&
+    (map.opened === undefined || typeof map.opened === "string") &&
     (map.sources === undefined ||
       (Array.isArray(map.sources) &&
         map.sources.every(

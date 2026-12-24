@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { expect, test, type BrowserContext, type Download, type Page } from "@playwright/test";
+import { expect, test, type BrowserContext, type Download, type Locator, type Page } from "@playwright/test";
 import { DRAFTS_KEY } from "../lib/drafts/store";
 import { STATE_KEY } from "../lib/local-state";
 import { MODEL_ASSETS } from "../lib/model/assets.mjs";
@@ -645,6 +645,184 @@ for (const moment of ["the model judges", "the papers are read"] as const) {
       expect(await savedMaps(page)).toEqual(deleted);
       await other.close();
     }
+  });
+}
+
+const FIRST_CHECK_REFUSED = "A map was opened from a file while this check was running, so the result was not saved. The opened map is under Your maps.";
+
+/** The two panels in a tab, for tests that hold for both kinds of map. */
+const panelFor = (tab: Page, kind: "claim" | "paper") => kind === "claim"
+  ? {
+      title: OWN_CLAIM,
+      shown: claimMap(tab).getByTestId("claim-map-link"),
+      busy: tab.getByTestId("claim-busy"),
+      problem: tab.getByTestId("claim-problem"),
+      check: tab.getByTestId("claim-build-button"),
+      start: () => tab.getByTestId("claim-input").fill(OWN_CLAIM),
+    }
+  : {
+      title: ROOT,
+      shown: links(tab),
+      busy: paperMap(tab).getByTestId("map-busy"),
+      problem: paperMap(tab).getByTestId("map-problem"),
+      check: paperMap(tab).getByRole("button", { name: /^(Build evidence map|Find evidence)$/ }),
+      start: () => paperMap(tab).getByLabel("Start from a paper").selectOption({ label: ROOT }),
+    };
+
+/** Deletes a map in a tab, after the user confirmed it. */
+async function deleteMapIn(page: Page, title: string) {
+  await maps(page).getByRole("button", { name: `Delete map: ${title}` }).click();
+  await confirm(page, "Delete map");
+  await expect(maps(page).getByTestId("maps-status")).toHaveText("Map deleted.");
+}
+
+const moments = ["the papers are read", "the model judges"] as const;
+/** Starts a check that stops at a moment, until `finishCheck`. */
+async function startCheck(tab: Page, check: Locator, moment: (typeof moments)[number]) {
+  const reading = moment === "the papers are read";
+  await (reading ? holdPaperReads(tab) : holdJudgments(tab, true));
+  await check.click();
+  await expect.poll(() => (reading ? paperReadsWaiting(tab) : heldJudgments(tab))).toBeGreaterThan(0);
+}
+const finishCheck = (tab: Page, moment: (typeof moments)[number]) =>
+  moment === "the papers are read" ? finishPaperReads(tab) : holdJudgments(tab, false);
+
+for (const how of ["replaces the map", "follows its deletion", "is the first map"] as const) {
+  for (const moment of moments) {
+    test(`a map file that ${how} while ${moment} for a check in another tab stays as it was opened`, async ({ context, page }) => {
+      test.setTimeout(60_000);
+      await fakeModel(context);
+      await page.goto(".");
+      await enableModel(page);
+      await addFiles(page);
+      await expectReady(page, 3);
+      await buildMap(page);
+      await buildClaimMap(page);
+
+      for (const kind of ["claim", "paper"] as const) {
+        const { title } = panelFor(page, kind);
+        const file = await saveFile(page, title);
+        expect(file.text).toContain('"Supports"');
+        if (how === "is the first map") await deleteMapIn(page, title);
+        const other = await tabWithHeldMessages(context);
+        const { shown, busy, problem, check, start } = panelFor(other, kind);
+        if (how === "is the first map") {
+          // Nothing is held back here: the other tab hears of the opened map at once.
+          await start();
+        } else {
+          await maps(other).getByRole("button", { name: `Open: ${title}` }).click();
+          await expect(shown).not.toHaveCount(0);
+          await expect(busy).toBeHidden();
+          await holdMessages(other);
+        }
+        await judgeAs(other, "Contradicts");
+        await startCheck(other, check, moment);
+
+        if (how === "follows its deletion") await deleteMapIn(page, title);
+        await openFile(page, file.text);
+        if (how === "replaces the map") await confirm(page, "Replace my map");
+        await expect(maps(page).getByTestId("maps-status")).toHaveText(`Opened “${title}”.`);
+        const opened = await savedMaps(page);
+        expect(opened).toHaveLength(2);
+
+        await finishCheck(other, moment);
+        await expect(problem).toHaveText(how === "is the first map" ? FIRST_CHECK_REFUSED : CHECK_REFUSED);
+        await expect(busy).toBeHidden();
+        expect(await savedMaps(page)).toEqual(opened);
+
+        if (how !== "is the first map") {
+          await deliverMessages(other);
+          await expect(shown.getByTestId("link-relation").first()).toHaveText("Supports");
+          await expect(busy).toBeHidden();
+        }
+        await other.reload();
+        await expectReady(other, 3);
+        await maps(other).getByRole("button", { name: `Open: ${title}` }).click();
+        await expect(shown.getByTestId("link-relation").first()).toHaveText("Supports");
+        await expect(shown.getByText("Contradicts", { exact: true })).toHaveCount(0);
+        expect(await savedMaps(page)).toEqual(opened);
+
+        // A check that starts now works on the opened map, as on any other.
+        await check.click();
+        await expect.poll(async () => JSON.stringify(await savedMaps(page))).not.toBe(JSON.stringify(opened));
+        await expect(busy).toBeHidden();
+        await expect(problem).toHaveCount(0);
+        await other.close();
+      }
+    });
+  }
+}
+
+test("a claim removal that waits to be saved does not reach a map that replaced its map from a file", async ({ context, page }) => {
+  await fakeModel(context);
+  await page.goto(".");
+  await enableModel(page);
+  await addFiles(page);
+  await expectReady(page, 3);
+  await buildMap(page);
+  const file = await saveFile(page, ROOT);
+  const other = await tabWithHeldMessages(context);
+  const { shown, busy, problem, check } = panelFor(other, "paper");
+  await maps(other).getByRole("button", { name: `Open: ${ROOT}` }).click();
+  await expect(shown).not.toHaveCount(0);
+  await expect(busy).toBeHidden();
+  await allowSaving(other, false);
+  await paperMap(other).getByRole("button", { name: /^Remove claim/ }).first().click();
+  await expect(problem).toBeVisible();
+  await allowSaving(other, true);
+
+  await holdMessages(other);
+  await startCheck(other, check, "the papers are read");
+  await openFile(page, file.text);
+  await confirm(page, "Replace my map");
+  await expect(maps(page).getByTestId("maps-status")).toHaveText(`Opened “${ROOT}”.`);
+  const opened = await savedMaps(page);
+  await finishPaperReads(other);
+  await expect(problem).toHaveText(CHECK_REFUSED);
+  expect(await savedMaps(page)).toEqual(opened);
+  await deliverMessages(other);
+  await expect(shown).toHaveCount(await links(page).count());
+  await other.reload();
+  expect(await savedMaps(page)).toEqual(opened);
+});
+
+for (const moment of moments) {
+  test(`of two first checks in two tabs the later one is saved, also when the first ends while ${moment}`, async ({ context, page }) => {
+    await fakeModel(context);
+    await page.goto(".");
+    await enableModel(page);
+    await addFiles(page);
+    await expectReady(page, 3);
+    const other = await tabWithHeldMessages(context);
+    await judgeAs(other, "Contradicts");
+
+    for (const kind of ["claim", "paper"] as const) {
+      const mine = panelFor(page, kind);
+      const late = panelFor(other, kind);
+      await late.start();
+      await startCheck(other, late.check, moment);
+      await mine.start();
+      await mine.check.click();
+      await expect(mine.shown).not.toHaveCount(0);
+      await expect(mine.busy).toBeHidden();
+      const first = (await savedMaps(page)).at(-1) as { id: string; builtAt: string };
+
+      await finishCheck(other, moment);
+      await expect(late.shown).not.toHaveCount(0);
+      await expect(late.busy).toBeHidden();
+      await expect(late.problem).toHaveCount(0);
+      const saved = (await savedMaps(page)).at(-1) as { id: string; builtAt: string };
+      expect(saved.id).toBe(first.id);
+      expect(saved.builtAt).not.toBe(first.builtAt);
+      expect(JSON.stringify(first)).toContain('"relation":"Supports"');
+      expect(JSON.stringify(saved)).toContain('"relation":"Contradicts"');
+      await expect(late.shown.getByTestId("link-relation").first()).toHaveText("Contradicts");
+    }
+    const both = await savedMaps(page);
+    expect(both).toHaveLength(2);
+    await other.reload();
+    await expectReady(other, 3);
+    expect(await savedMaps(page)).toEqual(both);
   });
 }
 

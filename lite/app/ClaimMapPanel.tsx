@@ -29,6 +29,7 @@ import {
   LINK_GONE,
   removalsFor,
   savedUnder,
+  stopNote,
   withoutWaiting,
   withPendingEdit,
   type LinkEdit,
@@ -395,7 +396,7 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
     const controller = new AbortController();
     active.current = controller;
     const seq = ++opSeq.current;
-    // What is saved now. If the map or all data is deleted before the check is over, its result is not saved.
+    // What is saved now. If that is deleted or replaced before the check is over, its result is not saved.
     const workspace = currentWorkspace();
     const savedAtStart = readClaimMaps().maps.find((candidate) => candidate.claimId === claimOf(text).id) ?? null;
     opening.current = null;
@@ -421,6 +422,12 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
       const stored = readClaimMaps();
       const id = claimOf(text).id;
       const savedNow = stored.maps.find((candidate) => candidate.claimId === id) ?? null;
+      const stop = stopNote({ base: savedAtStart, workspace }, savedNow);
+      if (stop) {
+        setStatus("");
+        setProblem(stop);
+        return;
+      }
       const own = mapRef.current;
       // The choices that wait to be saved are not on it, but for the removals:
       // the save below adds them to the result, if their links still say there
@@ -455,7 +462,7 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
       const current = mapRef.current;
       const waiting = waitingFor();
       const reconciled = current && current.claimId === id ? mergeClaimEdits(checked, withoutWaiting(current, waiting)) : checked;
-      const saved = saveClaimMap(reconciled, { kind: "replace", base: savedNow ?? savedAtStart, workspace, waiting });
+      const saved = saveClaimMap(reconciled, { kind: "replace", base: savedNow, workspace, waiting });
       if (saved.problem) setProblem(saved.problem);
       // What the page shows is the map it verified with the edits the user
       // made, also when the map could not be written.

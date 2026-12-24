@@ -41,9 +41,9 @@ export function readMaps(): MapsRead {
  * A re-check or saved-map verification rebuilds the links wholesale; that is
  * "replace". It takes time, so it names the saved map it began with (`base`,
  * null when there was none): what another tab changed since then is kept, a
- * removed claim above all. When that map was deleted or replaced since, or all
- * data was (`workspace` is the one the check began in, `currentWorkspace`),
- * the result is not saved. `waiting` are the choices that the browser refused
+ * removed claim above all. When that map was deleted or replaced since, a map
+ * was opened from a file since, or all data was deleted (`workspace` is the one
+ * the check began in, `currentWorkspace`), the result is not saved. `waiting` are the choices that the browser refused
  * to save before: the ones that still count are saved with the result.
  */
 export type MapEdit =
@@ -141,6 +141,8 @@ type CheckEdit = { base?: SavedMap | null; workspace?: string | null; waiting?: 
 
 /** Said instead of saving the result of a check whose map is not the one that is saved now. */
 export const MAP_GONE = "This map was deleted or replaced while it was being checked, so the result was not saved.";
+/** Said when the check began without a saved map, and one from a file is saved now. */
+export const MAP_OPENED = "A map was opened from a file while this check was running, so the result was not saved. The opened map is under Your maps.";
 /** Said instead of saving the result of a check that began before all data was deleted. */
 export const DATA_ERASED = "Your data was deleted while this map was being checked, so the result was not saved.";
 
@@ -153,9 +155,27 @@ export function erasedSince({ workspace }: CheckEdit, storage: StateStorage): bo
   return workspace !== undefined && "state" in loadState(storage, undefined, { create: false }) && currentWorkspace(storage) !== workspace;
 }
 
-/** True when the saved map that the check began with was deleted or replaced since. */
-export function mapGoneSince({ base }: CheckEdit, saved: SavedMap | undefined): boolean {
-  return !!base && saved?.id !== base.id;
+/**
+ * True when the saved map is not the one the check began with: that one was
+ * deleted or replaced since, or there was none and a map was opened from a file
+ * since. A first map that another tab's check saved meanwhile does not count.
+ */
+export function mapGoneSince({ base }: CheckEdit, saved: SavedMap | null | undefined): boolean {
+  if (base === undefined) return false;
+  return base ? saved?.id !== base.id || saved.opened !== base.opened : !!saved?.opened;
+}
+
+/** What to say then. */
+export const goneNote = ({ base }: CheckEdit) => (base ? MAP_GONE : MAP_OPENED);
+
+/**
+ * Why a check that has read the papers must stop, or null when it can go on:
+ * what it would build on is not the map it began with. While the saved data
+ * cannot be opened that is not known, and the save says what is wrong.
+ */
+export function stopNote(check: CheckEdit, saved: SavedMap | null, storage: StateStorage | null | undefined = browserStorage()): string | null {
+  if (!storage || !("state" in loadState(storage, undefined, { create: false })) || !mapGoneSince(check, saved)) return null;
+  return erasedSince(check, storage) ? DATA_ERASED : goneNote(check);
 }
 
 /**
@@ -244,7 +264,7 @@ export function saveMap(
   }
   const current = load.state.maps.filter(isPaperMap);
   const same = current.find((candidate) => candidate.rootPaperId === updated.rootPaperId);
-  if (mapGoneSince(check, same)) return { map: notSaved(), problem: MAP_GONE };
+  if (mapGoneSince(check, same)) return { map: notSaved(), problem: goneNote(check) };
   const refusal = same && refusalOf(same, edit);
   if (refusal) return { map: same, problem: null, ...refusal };
   const merged = withWaiting(same ? applyEdit(same, withoutWaitingRemovals(updated, check), edit) : updated, same ?? null, check, withEdits);

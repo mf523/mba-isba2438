@@ -205,9 +205,9 @@ export type OpenedMap =
  * or claim is replaced only when asked. Reading a file takes time: `workspace`
  * is the one that was saved when the user picked it (`currentWorkspace`), and
  * a map is never added to another, because all data was deleted in between,
- * here or in another tab. A map that replaces another never has its id, also
- * when it comes from a file of that map: a check that is still running for the
- * other one tells by the id that it is late.
+ * here or in another tab. A map that replaces another never has its id. Every
+ * map that is added gets a new mark (`opened`), also when no map was replaced:
+ * a check that is still running tells by it that it is late.
  */
 export function addOpenedMap(
   opened: SavedMap,
@@ -225,7 +225,8 @@ export function addOpenedMap(
     existing = maps.filter((map) => sameStart(map, found, papers));
     if (existing.length && !replace) return maps;
     const others = maps.filter((map) => !existing.includes(map));
-    if (maps.some((map) => map.id === found.id)) result = { ...found, id: NEW_MAP_ID() };
+    const id = maps.some((map) => map.id === found.id) ? NEW_MAP_ID() : found.id;
+    result = { ...found, id, opened: NEW_MAP_ID() };
     return [...others, result];
   });
   if (problem) return { status: "problem", reason: problem };
