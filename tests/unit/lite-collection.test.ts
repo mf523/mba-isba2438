@@ -505,6 +505,57 @@ describe("failure reasons", () => {
     expect(result.title).toBe(expected);
   });
 
+  /** The four review cases for this commit, as generated papers read by `extractPdf`. */
+  it.each([
+    [
+      "an oversized Accepted-as banner above an 18pt title",
+      [
+        { pieces: [{ text: "Accepted as a conference paper at ICML 2026", size: 20 }] },
+        { pieces: [{ text: "Learning to Map the Claims of a Research Paper", font: "timesBold", size: 18 }] },
+      ],
+      "Learning to Map the Claims of a Research Paper",
+    ],
+    [
+      "a Published-as banner above a title set like the body (the plain-text fallback)",
+      [
+        { pieces: [{ text: "Published as a conference paper at ICLR 2026" }] },
+        { pieces: [{ text: "A Study of Evidence Blocks in Claim Maps" }] },
+      ],
+      "A Study of Evidence Blocks in Claim Maps",
+    ],
+    [
+      "a title set over four lines",
+      [
+        { pieces: [{ text: "Mapping the Evidence of Science, the Claims of", font: "timesBold", size: 18 }] },
+        { pieces: [{ text: "Its Papers and the Sources Behind Them, a", font: "timesBold", size: 18 }] },
+        { pieces: [{ text: "Reading Kept Whole Across the Whole Layout", font: "timesBold", size: 18 }] },
+        { pieces: [{ text: "Block and Its Writers and Research Communities", font: "timesBold", size: 18 }] },
+      ],
+      "Mapping the Evidence of Science, the Claims of Its Papers and the Sources Behind Them, a Reading Kept Whole Across the Whole Layout Block and Its Writers and Research Communities",
+    ],
+    [
+      "a same-size byline set in another font",
+      [
+        { pieces: [{ text: "A Study of Research Evidence", font: "timesBold", size: 16 }] },
+        { pieces: [{ text: "Jane Smith and Sam Lee", size: 16 }] },
+      ],
+      "A Study of Research Evidence",
+    ],
+    [
+      "a title that begins with “Copyright”",
+      [
+        { pieces: [{ text: "Copyright and the Cost of Scientific Discovery", font: "timesBold", size: 18 }] },
+        { pieces: [{ text: "Jane Smith and Sam Lee", size: 12 }] },
+      ],
+      "Copyright and the Cost of Scientific Discovery",
+    ],
+  ])("a review case passes: %s", async (_label, titleLines, expected) => {
+    const result = await extract(typesetPdf([...(titleLines as TypesetLineSpec[]), ...body]));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.title).toBe(expected);
+  });
+
   it.each([
     ["scanned (pictures, no text layer)", scannedPdf(), "scanned"],
     ["textless (blank pages)", blankPdf(2), "no-text"],

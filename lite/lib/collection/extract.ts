@@ -62,25 +62,28 @@ function usableTitle(value: unknown): string | null {
 /**
  * Front matter that opens a PDF's text: repository stamps, review headers,
  * licence text (often set in larger type than the paper behind it, so size
- * alone does not give it away as a notice).
+ * alone does not give it away as a notice), and conference notices ("Published
+ * as a conference paper at ICLR 2015", "Accepted as a conference paper at
+ * ICML 2026"). A copyright match takes only a symbol or a year after the
+ * word: a paper's title may itself start with "Copyright".
  */
-const FRONT_MATTER = /^(?:arxiv\b|\d{4}\.\d{4,5}(?:v\d+)?\b|preprint\b|submitted\b|published\b|under review\b|copyright\b|©|proceedings\b|https?:\/\/)/i;
+const FRONT_MATTER = /^(?:arxiv\b|\d{4}\.\d{4,5}(?:v\d+)?\b|preprint\b|submitted\b|published\b|accepted\b|under review\b|copyright\b(?=\s*(?:©|\(c\)|\d{2,4}\b))|©|proceedings\b|https?:\/\/)/i;
 
 /**
  * The top lines of a paper's first page that are considered for the title.
  * Titles stand above this window's end; authors, abstract and body follow.
  */
 const TITLE_LINES_LIMIT = 20;
-/** Lines joined into one title, when a title is set over more than one line. */
-const TITLE_LINE_LIMIT = 3;
 
 /**
  * The title of a paper from the first page's typeset lines: papers set their
  * title in type larger than the body, and a notice or conference line above
  * it (an arXiv licence note, the ICLR header) is set like the body or
  * smaller. So the first lines set like the largest type over the body are the
- * title; consecutive lines of that size are joined, so a title set over more
- * than one line comes out whole.
+ * title. The title block runs to its own boundary — the first line set
+ * differently from the title, which is the body below it or a byline at the
+ * same size in another font — and not to a count of lines, so a title set
+ * over more than one line comes out whole.
  *
  * Returns `null` when the typesetting cannot tell a title from the body —
  * nothing on the first page is set larger than the body — and the title is
@@ -97,11 +100,15 @@ export function titleFromTypesetLines(lines: readonly TypesetLine[]): string | n
   );
   const largest = Math.max(...before.map((line) => line.size), 0);
   if (largest <= body.size + SIZE_EPSILON) return null;
+  // The title's own typesetting, from its first line: the block ends at the
+  // first line set differently, so a same-size byline in another font (the
+  // sizes match, the type does not) is not appended to the title.
+  const titleFont = before.find((line) => sameSize(line.size, largest))?.font;
   const titleLines: string[] = [];
   for (const line of before) {
     if (sameSize(line.size, largest)) {
+      if (titleFont !== undefined && line.font !== titleFont) break;
       titleLines.push(line.text.replace(/[∗*†‡]+$/, "").trim());
-      if (titleLines.length >= TITLE_LINE_LIMIT) break;
     } else if (titleLines.length) break;
   }
   return usableTitle(titleLines.join(" "));
@@ -110,7 +117,10 @@ export function titleFromTypesetLines(lines: readonly TypesetLine[]): string | n
 function titleFromText(text: string): string | null {
   for (const line of text.split("\n").slice(0, 15)) {
     const title = usableTitle(line);
-    if (title && !/^(arxiv|preprint|abstract)\b/i.test(title) && !/^\d/.test(title)) return title;
+    // The same front matter as the typeset lines: when the title is set like
+    // the body, a conference notice above it is the first usable text line
+    // and must not win here either.
+    if (title && !FRONT_MATTER.test(title) && !/^abstract\b/i.test(title) && !/^\d/.test(title)) return title;
   }
   return null;
 }
