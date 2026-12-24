@@ -567,11 +567,15 @@ async function tabWithHeldMessages(context: BrowserContext) {
 }
 const holdMessages = (page: Page) => page.evaluate(() => { (window as { messages?: unknown[] }).messages = []; });
 const heldMessages = (page: Page) => page.evaluate(() => (window as { messages?: unknown[] }).messages?.length ?? 0);
-const deliverMessages = (page: Page) => page.evaluate(() => {
+/** Gives the tab what was kept back, one message at a time: while all data is deleted, the page is drawn between two. */
+const deliverMessages = (page: Page) => page.evaluate(async () => {
   const held = window as { messages?: (() => void)[] };
   const messages = held.messages ?? [];
   held.messages = undefined;
-  for (const message of messages) message();
+  for (const message of messages) {
+    message();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
 });
 
 /** Makes the next reads of the papers wait until `finishPaperReads`. */
