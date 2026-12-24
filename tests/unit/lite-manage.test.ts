@@ -18,6 +18,7 @@ import {
   deletePaper,
   effectOfDeleting,
   findPapersOfMaps,
+  followPaperDeletion,
   readSavedMaps,
   removePaperFromMaps,
   renameMap,
@@ -232,6 +233,56 @@ describe("deleting a paper", () => {
     }, storage);
     expect(problem).toBeNull();
     expect(storage.values.get(STATE_KEY)).not.toContain("|x");
+  });
+
+  it("names the maps from files that were saved then, also the one that is deleted with its paper", async () => {
+    const storage = storageWith([paperMap("x", ["y"], { opened: "m1" }), paperMap("a", ["x"]), claimMap(["y"], { opened: "m2" })]);
+    const changes: Change[] = [];
+    const stop = onChange((change) => changes.push(change));
+    expect(await deletePaper("x", async () => ({ ok: true }), storage)).toBeNull();
+    stop();
+    expect(changes).toContainEqual({ kind: "paper-deleted", paperId: "x", opened: ["m1", "m2"] });
+  });
+
+  describe("in a tab that hears of it", () => {
+    const gone = async () => new Set(["y"]);
+    const from = (opened?: string) => [paperMap("a", ["x", "y"], { opened }), paperMap("x", ["y"], { opened }), claimMap(["x", "y"], { opened })];
+
+    it.each<[string, string | undefined, string[] | undefined]>([
+      ["were built here", undefined, undefined],
+      ["were opened before", "m1", ["m0", "m1"]],
+    ])("takes the paper out of maps that %s", async (_, mark, opened) => {
+      const storage = storageWith(from(mark));
+      await followPaperDeletion("x", opened, storage, gone);
+      expect(storedMaps(storage)).toHaveLength(2);
+      expect(storage.values.get(STATE_KEY)).not.toMatch(/"x"|\|x"/);
+    });
+
+    it.each([[undefined], [["m0"]]])("leaves alone the maps that were opened since (marks: %s)", async (opened) => {
+      const storage = storageWith(from("m1"));
+      const before = storage.values.get(STATE_KEY);
+      await followPaperDeletion("x", opened, storage, gone);
+      expect(storage.values.get(STATE_KEY)).toBe(before);
+    });
+
+    it("looks at the maps only after the papers were read", async () => {
+      const storage = storageWith(from());
+      const replaced = storageWith(from("m1")).values.get(STATE_KEY)!;
+      await followPaperDeletion("x", undefined, storage, async () => {
+        storage.values.set(STATE_KEY, replaced);
+        return gone();
+      });
+      expect(storage.values.get(STATE_KEY)).toBe(replaced);
+    });
+
+    it("cleans the maps also when the papers cannot be read, but not when the paper is there", async () => {
+      const storage = storageWith(from());
+      const before = storage.values.get(STATE_KEY);
+      await followPaperDeletion("x", undefined, storage, async () => new Set(["x"]));
+      expect(storage.values.get(STATE_KEY)).toBe(before);
+      await followPaperDeletion("x", undefined, storage, () => Promise.reject(new Error("No database.")));
+      expect(storage.values.get(STATE_KEY)).not.toMatch(/"x"|\|x"/);
+    });
   });
 
   it("works without browser storage, where no map was ever saved", async () => {

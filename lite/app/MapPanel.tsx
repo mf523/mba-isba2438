@@ -8,7 +8,7 @@ import type { Claim } from "../lib/collection/records";
 import type { LocalJudge } from "../lib/model/client";
 import { RELATED_LABEL, type SearchPaper } from "../lib/model/discovery";
 import { asSaved, isFromPaper, mapTitle, missingPapers, showsOtherJudgments, withoutClaim, withoutPaper } from "../lib/map/content";
-import { currentWorkspace, findPapersOfMaps, removePaperFromMaps } from "../lib/map/manage";
+import { currentWorkspace, findPapersOfMaps, followPaperDeletion, openedAfter } from "../lib/map/manage";
 import { PRESELECTED_CLAIMS, recheckMap, verifySavedMap, type MapLink, type PaperMap, type Review } from "../lib/map/map";
 import {
   changedSince,
@@ -180,19 +180,24 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
       chooseRoot(inCollection || replaced ? change.rootPaperId : "", replaced ? saying(note) : null);
       if (!replaced) setStatus("This map was deleted.");
     } else if (change.kind === "paper-deleted") {
-      // The maps are clean already, unless a check in this tab saved links to the paper at the very
-      // moment another tab deleted it. From here on no check saves them: it is stopped below.
-      removePaperFromMaps(change.paperId);
+      // From here on no check saves links to the paper: it is stopped below.
+      const followed = followPaperDeletion(change.paperId, change.opened);
+      const shown = mapRef.current ?? selectSavedMap(rootRef.current);
+      const keepsPaper = !!shown && openedAfter(shown, change.opened);
       if (papersRef.current) {
         papersRef.current = papersRef.current.filter((paper) => paper.id !== change.paperId);
         setPapers(papersRef.current);
       }
-      if (rootRef.current === change.paperId) {
+      if (rootRef.current === change.paperId && !keepsPaper) {
         chooseRoot("");
         setStatus("This paper was deleted, with the map that started from it.");
       } else if (running.current === "verify") {
-        // The saved map no longer holds the paper's links: it is read again.
-        chooseRoot(rootRef.current, saying(unsaid.current));
+        // The saved map is read again once it no longer holds the paper's links. Until then the page
+        // stays as it is, and what was read before is not shown or saved.
+        const seq = ++opSeq.current;
+        void followed.then(() => {
+          if (opSeq.current === seq) chooseRoot(rootRef.current, saying(unsaid.current));
+        });
       } else {
         if (running.current === "build") {
           active.current?.abort();
@@ -201,7 +206,7 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
           setBusy(false);
           setStatus("A paper was deleted, so the check was stopped. You can start it again.");
         }
-        if (mapRef.current) showMap(withoutPaper(mapRef.current, change.paperId));
+        if (mapRef.current && !keepsPaper) showMap(withoutPaper(mapRef.current, change.paperId));
       }
     }
   }

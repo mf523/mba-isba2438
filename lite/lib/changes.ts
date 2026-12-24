@@ -12,7 +12,11 @@ import type { SavedMap } from "./map/content";
 
 /** A deletion, which every open Lite tab has to follow. */
 export type Deletion =
-  | { kind: "paper-deleted"; paperId: string }
+  /**
+   * `opened`: the marks of the maps from files that were saved when the paper was deleted, if there
+   * were any. A tab can hear of it late: a map with another mark was opened after the deletion.
+   */
+  | { kind: "paper-deleted"; paperId: string; opened?: string[] }
   | { kind: "map-deleted"; rootPaperId: string | null; claimId: string | null }
   /** Everything is being deleted: let go of the data and write nothing. */
   | { kind: "erasing" }
@@ -37,10 +41,11 @@ function isDeletion(value: unknown): value is Deletion {
   if (!value || typeof value !== "object") return false;
   const change = value as Record<string, unknown>;
   const idOrNull = (id: unknown) => id === null || typeof id === "string";
+  const idsOrNone = (ids: unknown) => ids === undefined || (Array.isArray(ids) && ids.every((id) => typeof id === "string"));
   return (
     change.kind === "erasing" ||
     change.kind === "erased" ||
-    (change.kind === "paper-deleted" && typeof change.paperId === "string") ||
+    (change.kind === "paper-deleted" && typeof change.paperId === "string" && idsOrNone(change.opened)) ||
     (change.kind === "map-deleted" && idOrNull(change.rootPaperId) && idOrNull(change.claimId))
   );
 }

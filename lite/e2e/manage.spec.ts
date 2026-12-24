@@ -949,6 +949,162 @@ for (const kind of ["claim", "paper"] as const) {
   });
 }
 
+/** Gives the tab all that was kept back in one go, before the page is drawn again. */
+const deliverTogether = (page: Page) => page.evaluate(() => {
+  const held = window as { messages?: (() => void)[] };
+  const messages = held.messages ?? [];
+  held.messages = undefined;
+  for (const message of messages) message();
+});
+
+/** Deletes a paper in a tab, after the user confirmed it. */
+async function deletePaperIn(page: Page, title: string) {
+  const button = region(page, "Your papers").getByRole("button", { name: `Delete paper: ${title}` });
+  await button.click();
+  await confirm(page, "Delete paper");
+  await expect(button).toHaveCount(0);
+}
+
+/**
+ * A check in the other tab saves links to a paper at the moment this tab deletes it: the check asked
+ * which papers are there just before, and saves before its tab hears of the deletion.
+ */
+async function saveCheckWhileDeleting(page: Page, other: Page, kind: "claim" | "paper", title: string) {
+  await holdMessages(other);
+  await startCheck(other, panelFor(other, kind).check, "the model judges");
+  await other.evaluate(() => {
+    const original = IDBObjectStore.prototype.getAllKeys;
+    IDBObjectStore.prototype.getAllKeys = function (this: IDBObjectStore) {
+      IDBObjectStore.prototype.getAllKeys = original;
+      const real = original.call(this);
+      const late = { result: undefined as unknown, error: null, onsuccess: null as null | (() => void), onerror: null };
+      real.onsuccess = () => {
+        late.result = real.result;
+        Object.assign(window, { answer: () => late.onsuccess?.() });
+      };
+      return late as unknown as IDBRequest<IDBValidKey[]>;
+    };
+  });
+  await finishCheck(other, "the model judges");
+  await other.waitForFunction(() => "answer" in window);
+  await deletePaperIn(page, title);
+  await other.evaluate(() => (window as unknown as { answer: () => void }).answer());
+  await expect(panelFor(other, kind).busy).toBeHidden();
+  // Until the other tab hears of it, the links are there: this is what the message is needed for.
+  await expect.poll(async () => JSON.stringify(await savedMaps(page))).toContain(title);
+}
+
+for (const kind of ["claim", "paper"] as const) {
+  for (const running of [false, true]) {
+    test(`a ${kind} map opened after a paper was deleted keeps its links when another tab hears of the deletion late${running ? ", during a check" : ""}`, async ({ context, page }) => {
+      await withBothMaps(context, page);
+      const { title } = panelFor(page, kind);
+      const file = await saveFile(page, title);
+      const other = await otherTabShowing(context, kind);
+      const { check, busy, shown } = panelFor(other, kind);
+      await holdMessages(other);
+      if (running) await startCheck(other, check, "the model judges");
+      await deletePaperIn(page, REVIEW);
+      await replaceFromFile(page, title, file.text);
+      await expect.poll(() => heldMessages(other)).toBe(2);
+      const opened = await savedMaps(page);
+      expect(JSON.stringify(opened)).toContain(REVIEW);
+      await deliverMessages(other);
+      if (running) await finishCheck(other, "the model judges");
+      await expect(busy).toBeHidden();
+      await other.waitForTimeout(1_500);
+      expect(await savedMaps(page)).toEqual(opened);
+      await expect(shown.filter({ has: other.getByText(REVIEW, { exact: true }) })).not.toHaveCount(0);
+    });
+  }
+
+  test(`a ${kind} map that a tab opened itself keeps its links there when the tab hears late that a paper was deleted before`, async ({ context, page }) => {
+    await withBothMaps(context, page);
+    const { title } = panelFor(page, kind);
+    const file = await saveFile(page, title);
+    const other = await otherTabShowing(context, kind);
+    const { busy, shown } = panelFor(other, kind);
+    const reviews = shown.filter({ has: other.getByText(REVIEW, { exact: true }) });
+    await holdMessages(other);
+    await deletePaperIn(page, REVIEW);
+    await replaceFromFile(other, title, file.text);
+    await expect(busy).toBeHidden();
+    await expect(reviews).not.toHaveCount(0);
+    const opened = await savedMaps(page);
+    await deliverMessages(other);
+    await expect(region(other, "Your papers").getByText(REVIEW, { exact: true })).toHaveCount(0);
+    await other.waitForTimeout(1_500);
+    expect(await savedMaps(page)).toEqual(opened);
+    await expect(reviews).not.toHaveCount(0);
+  });
+
+  test(`a ${kind} map replaced and a paper deleted in another tab, heard together, still says that the result was not saved`, async ({ context, page }) => {
+    await withBothMaps(context, page);
+    const { title } = panelFor(page, kind);
+    const file = await saveFile(page, title);
+    const other = await otherTabShowing(context, kind);
+    await holdMessages(other);
+    await startCheck(other, panelFor(other, kind).check, "the model judges");
+    await replaceFromFile(page, title, file.text);
+    await deletePaperIn(page, REVIEW);
+    await expect.poll(() => heldMessages(other)).toBe(2);
+    const opened = await savedMaps(page);
+    await deliverTogether(other);
+    await finishCheck(other, "the model judges");
+    await expectNotice(other, kind);
+    expect(await savedMaps(page)).toEqual(opened);
+  });
+
+  for (const fromFile of [false, true]) {
+    test(`a check of a ${kind} map${fromFile ? " from a file" : ""} that saves at the moment another tab deletes a paper leaves nothing of that paper`, async ({ context, page }) => {
+      await withBothMaps(context, page);
+      const { title } = panelFor(page, kind);
+      if (fromFile) await replaceFromFile(page, title, (await saveFile(page, title)).text);
+      const other = await otherTabShowing(context, kind);
+      await saveCheckWhileDeleting(page, other, kind, REVIEW);
+      await deliverMessages(other);
+      await expect.poll(async () => JSON.stringify(await savedMaps(page))).not.toContain(REVIEW);
+      expect(JSON.stringify(await savedMaps(page))).toContain('"Contradicts"');
+      await expect(panelFor(other, kind).shown.filter({ hasText: REVIEW })).toHaveCount(0);
+    });
+
+    test(`the same for a ${kind} map${fromFile ? " from a file" : ""} whose quotes are being checked when the message comes`, async ({ context, page }) => {
+      await withBothMaps(context, page);
+      const { title } = panelFor(page, kind);
+      if (fromFile) await replaceFromFile(page, title, (await saveFile(page, title)).text);
+      const other = await otherTabShowing(context, kind);
+      const { busy, shown } = panelFor(other, kind);
+      await saveCheckWhileDeleting(page, other, kind, REVIEW);
+      await holdPaperReads(other);
+      await maps(other).getByRole("button", { name: `Open: ${title}` }).click();
+      await expect.poll(() => paperReadsWaiting(other)).toBeGreaterThan(0);
+      await deliverMessages(other);
+      await finishPaperReads(other);
+      await expect.poll(async () => JSON.stringify(await savedMaps(page))).not.toContain(REVIEW);
+      await expect(busy).toBeHidden();
+      await other.waitForTimeout(1_500);
+      await expect(shown).not.toHaveCount(0);
+      await expect(shown.filter({ hasText: REVIEW })).toHaveCount(0);
+      expect(JSON.stringify(await savedMaps(page))).not.toContain(REVIEW);
+    });
+  }
+}
+
+test("a map opened after its own paper was deleted is not deleted when another tab hears of the deletion late", async ({ context, page }) => {
+  await withBothMaps(context, page);
+  const file = await saveFile(page, ROOT);
+  const other = await otherTabShowing(context, "paper");
+  await holdMessages(other);
+  await deletePaperIn(page, ROOT);
+  await openFile(page, file.text);
+  await expect(maps(page).getByTestId("maps-status")).toHaveText(`Opened “${ROOT}”.`);
+  const opened = await savedMaps(page);
+  await expect.poll(() => heldMessages(other)).toBe(1);
+  await deliverMessages(other);
+  await other.waitForTimeout(1_500);
+  expect(await savedMaps(page)).toEqual(opened);
+});
+
 test("Delete all my data empties another tab also when it hears of the start and the end at once", async ({ context, page }) => {
   await withBothMaps(context, page);
   const other = await otherTabShowing(context, "paper");

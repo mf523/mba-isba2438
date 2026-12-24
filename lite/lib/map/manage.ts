@@ -11,6 +11,7 @@
  */
 import { announce } from "../changes";
 import { isContentFingerprint } from "../collection/records";
+import { readPaperIds } from "../collection/search-papers";
 import { browserStorage, loadState, saveState, type LoadResult, type StateStorage } from "../local-state";
 import { isClaimMap } from "./claim-map";
 import { isFromPaper, MAX_TITLE_CHARACTERS, refersTo, withoutPaper, withPaperIds, type SavedMap } from "./content";
@@ -103,13 +104,49 @@ export function effectOfDeleting(paperId: string, maps: readonly SavedMap[]): { 
   return { startedFrom, links };
 }
 
-/** Takes a paper out of every saved map; a map that starts from it is deleted. */
-export function removePaperFromMaps(paperId: string, storage: MaybeStorage = browserStorage()): Problem {
+/** Takes a paper out of every saved map, but for the ones that `stays` names; a map that starts from it is deleted. */
+export function removePaperFromMaps(
+  paperId: string,
+  storage: MaybeStorage = browserStorage(),
+  stays: (map: SavedMap) => boolean = () => false,
+): Problem {
   // Without browser storage no map was ever saved, so there is nothing to take the paper out of.
   if (!storage) return null;
   return changeMaps(storage, (maps) =>
-    maps.flatMap((map) => (refersTo(map, paperId) ? withoutPaper(map, paperId) ?? [] : [map])),
+    maps.flatMap((map) => (refersTo(map, paperId) && !stays(map) ? withoutPaper(map, paperId) ?? [] : [map])),
   );
+}
+
+/** The marks of the saved maps that were opened from a file. */
+function openedMarks(storage: MaybeStorage): string[] {
+  return readSavedMaps(storage).maps.flatMap((map) => map.opened ?? []);
+}
+
+/**
+ * True when a map was opened from a file after a paper was deleted: its mark
+ * is not among the ones that were saved then (`opened` of the message). Such a
+ * map keeps what its file says of the paper.
+ */
+export function openedAfter(map: SavedMap, opened: readonly string[] = []): boolean {
+  return !!map.opened && !opened.includes(map.opened);
+}
+
+/**
+ * What a tab does with the saved maps when it hears that a paper was deleted.
+ * They are clean already, unless a check in this tab saved links to the paper
+ * at that very moment. The message can come late, so a map that was opened
+ * since is left alone. A tab that was busy can still see the maps as they were
+ * before, and would write them back: they are read only after the papers.
+ */
+export async function followPaperDeletion(
+  paperId: string,
+  opened?: readonly string[],
+  storage: MaybeStorage = browserStorage(),
+  paperIds: () => Promise<ReadonlySet<string>> = readPaperIds,
+): Promise<void> {
+  // The papers cannot be read: the message alone says that this one is gone.
+  const kept = await paperIds().catch(() => null);
+  if (!kept?.has(paperId)) removePaperFromMaps(paperId, storage, (map) => openedAfter(map, opened));
 }
 
 /** Why the maps that hold something about a paper could not be saved without it, or null. Changes nothing. */
@@ -141,8 +178,11 @@ export async function deletePaper(
   if (problem) return `The paper was not deleted. ${problem}`;
   const removed = await removeFromCollection();
   if (!removed.ok) return `${removed.reason} Your maps were not changed.`;
+  // Read before the maps change: a map that is deleted now, and that a check in another tab saves
+  // again at this moment, was not opened later.
+  const opened = openedMarks(storage);
   const left = removePaperFromMaps(paperId, storage);
-  announce({ kind: "paper-deleted", paperId });
+  announce({ kind: "paper-deleted", paperId, ...(opened.length ? { opened } : {}) });
   return left && `The paper was deleted, but its links could not be taken out of your maps. ${left}`;
 }
 

@@ -17,7 +17,7 @@ import { RELATED_LABEL } from "../lib/model/discovery";
 import { buildClaimMap, claimOf, mergeClaimEdits, verifyClaimMap, type ClaimMap } from "../lib/map/claim-map";
 import { readClaimMaps, saveClaimMap, withClaimMapEdits } from "../lib/map/claim-store";
 import { asSaved, isFromPaper, missingPapers, showsOtherJudgments, splitKey, withoutPaper } from "../lib/map/content";
-import { currentWorkspace } from "../lib/map/manage";
+import { currentWorkspace, followPaperDeletion, openedAfter } from "../lib/map/manage";
 import type { MapLink, Review } from "../lib/map/map";
 import {
   changedSince,
@@ -299,17 +299,25 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
       }
     } else if (change.kind === "paper-deleted") {
       setReady((current) => current && current.filter((paper) => paper.id !== change.paperId));
+      const followed = followPaperDeletion(change.paperId, change.opened);
       const reopen = opening.current;
-      if (busy) {
+      // Not `busy`, which is what was drawn last: a message just before this one can have stopped the check.
+      if (active.current) {
         cancelRunning();
         setStatus("A paper was deleted, so the check was stopped. You can start it again.");
       }
-      if (mapRef.current) {
+      if (mapRef.current && !openedAfter(mapRef.current, change.opened)) {
         mapRef.current = withoutPaper(mapRef.current, change.paperId);
         setMap((shown) => shown && mapRef.current);
       }
-      // The saved map no longer holds the paper's links: it is read again.
-      if (reopen !== null) void showSavedMap(reopen);
+      // The saved map is read again once it no longer holds the paper's links.
+      if (reopen !== null) {
+        const seq = ++opSeq.current;
+        opening.current = reopen;
+        void followed.then(() => {
+          if (opSeq.current === seq) void showSavedMap(reopen);
+        });
+      }
     } else if (change.kind === "papers-changed") {
       const wasMissing = map && ready ? missingPapers(map, ready).length : 0;
       setReady(change.ready);
