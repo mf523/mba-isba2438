@@ -988,6 +988,8 @@ async function saveCheckWhileDeleting(page: Page, other: Page, kind: "claim" | "
   await finishCheck(other, "the model judges");
   await other.waitForFunction(() => "answer" in window);
   await deletePaperIn(page, title);
+  // This tab looks at the maps once more just after the deletion, and would clean up for the other tab.
+  await page.waitForTimeout(500);
   await other.evaluate(() => (window as unknown as { answer: () => void }).answer());
   await expect(panelFor(other, kind).busy).toBeHidden();
   // Until the other tab hears of it, the links are there: this is what the message is needed for.
