@@ -63,6 +63,8 @@ export type TypesetLine = {
   spans: readonly { start: number; end: number }[];
   /** The baseline the line sits on, so a reader can see the line's vertical spacing. */
   y: number;
+  /** Where the line starts on its baseline, so a reader can see the line's place on the page. */
+  x?: number;
 };
 
 /** Baselines within this distance belong to the same line. */
@@ -211,7 +213,7 @@ function lineOfRuns(runs: readonly LineItem[]): TypesetLine | null {
   let best: { size: number; font: string; chars: number } | null = null;
   for (const entry of byKey.values()) if (!best || entry.chars > best.chars) best = entry;
   if (!best) return null;
-  return { text, size: best.size, font: best.font, runs: runTexts, spans, y: runs[0].y };
+  return { text, size: best.size, font: best.font, runs: runTexts, spans, y: runs[0].y, x: runs[0].x };
 }
 
 /**
