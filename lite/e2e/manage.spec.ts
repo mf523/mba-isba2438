@@ -726,9 +726,9 @@ for (const how of ["replaces the map", "follows its deletion", "is the first map
         expect(opened).toHaveLength(2);
 
         await finishCheck(other, moment);
-        await expect(problem).toHaveText(how === "is the first map" ? FIRST_CHECK_REFUSED : CHECK_REFUSED);
         await expect(busy).toBeHidden();
         expect(await savedMaps(page)).toEqual(opened);
+        await expect(problem).toHaveText(how === "is the first map" ? FIRST_CHECK_REFUSED : CHECK_REFUSED);
 
         if (how !== "is the first map") {
           await deliverMessages(other);
@@ -778,8 +778,9 @@ test("a claim removal that waits to be saved does not reach a map that replaced 
   await expect(maps(page).getByTestId("maps-status")).toHaveText(`Opened “${ROOT}”.`);
   const opened = await savedMaps(page);
   await finishPaperReads(other);
-  await expect(problem).toHaveText(CHECK_REFUSED);
+  await expect(busy).toBeHidden();
   expect(await savedMaps(page)).toEqual(opened);
+  await expect(problem).toHaveText(CHECK_REFUSED);
   await deliverMessages(other);
   await expect(shown).toHaveCount(await links(page).count());
   await other.reload();
