@@ -8,7 +8,7 @@ import type { Claim } from "../lib/collection/records";
 import type { LocalJudge } from "../lib/model/client";
 import { RELATED_LABEL, type SearchPaper } from "../lib/model/discovery";
 import { asSaved, isFromPaper, mapTitle, missingPapers, showsOtherJudgments, withoutClaim, withoutPaper } from "../lib/map/content";
-import { findPapersOfMaps, removePaperFromMaps } from "../lib/map/manage";
+import { currentWorkspace, findPapersOfMaps, removePaperFromMaps } from "../lib/map/manage";
 import { PRESELECTED_CLAIMS, recheckMap, verifySavedMap, type MapLink, type PaperMap, type Review } from "../lib/map/map";
 import {
   changedSince,
@@ -223,6 +223,7 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
       showMap(null);
       return;
     }
+    const workspace = currentWorkspace();
     const stored = selectSavedMap(nextId);
     if (!stored) {
       setProblem("");
@@ -261,7 +262,7 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
         let next = verified.map;
         if (verified.hidden > 0 || verified.restored > 0) {
           setHiddenCount(verified.hidden);
-          next = saveEdit({ kind: "replace", base: stored }, verified.map).map;
+          next = saveEdit({ kind: "replace", base: stored, workspace }, verified.map).map;
           setSelected(new Set(next.claimIds));
         } else {
           setProblem("");
@@ -385,6 +386,9 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
     const controller = new AbortController();
     active.current = controller;
     const seq = ++opSeq.current;
+    // What is saved now. If the map or all data is deleted before the check is over, its result is not saved.
+    const workspace = currentWorkspace();
+    const savedAtStart = selectSavedMap(rootId);
     running.current = "build";
     setBusy(true);
     setProblem("");
@@ -486,7 +490,7 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
       // takes the result when the user is still looking at that root. What the
       // panel shows is the map as it is now in storage: its links carry the
       // removals, and its review choices come from the freshest tab.
-      const stored = saveEdit({ kind: "replace", base: savedNow, waiting }, result).map;
+      const stored = saveEdit({ kind: "replace", base: savedNow ?? savedAtStart, workspace, waiting }, result).map;
       if (!rootInView) {
         setStatus("");
         return;

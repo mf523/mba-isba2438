@@ -15,7 +15,17 @@ import { announce } from "../changes";
 import { browserStorage, loadState, saveState, type StateStorage } from "../local-state";
 import { isClaimMap, type ClaimMap } from "./claim-map";
 import { isPaperMap, mergeFailures } from "./map";
-import { refusalOf, withoutWaitingRemovals, withWaiting, type LinkEdit, type Refusal } from "./store";
+import {
+  DATA_ERASED,
+  erasedSince,
+  MAP_GONE,
+  mapGoneSince,
+  refusalOf,
+  withoutWaitingRemovals,
+  withWaiting,
+  type LinkEdit,
+  type Refusal,
+} from "./store";
 
 export type ClaimMapsRead = { maps: ClaimMap[]; available: boolean };
 
@@ -39,9 +49,10 @@ export function readClaimMaps(storage: StateStorage | null | undefined = browser
  * to the claim map currently in storage, so a tab whose view is stale cannot
  * overwrite another tab's review or bring a link the other tab removed back.
  * A re-check rebuilds the links wholesale; that is "replace", with the saved
- * map it began with and the choices that waited for it (see `MapEdit`).
+ * map and the workspace it began with, and the choices that waited for it (see
+ * `MapEdit`).
  */
-export type ClaimMapEdit = LinkEdit | { kind: "replace"; base?: ClaimMap | null; waiting?: readonly LinkEdit[] };
+export type ClaimMapEdit = LinkEdit | { kind: "replace"; base?: ClaimMap | null; workspace?: string | null; waiting?: readonly LinkEdit[] };
 
 export type ClaimMapSave = { map: ClaimMap; problem: string | null } & Refusal;
 
@@ -50,7 +61,8 @@ export type ClaimMapSave = { map: ClaimMap; problem: string | null } & Refusal;
  * currently in storage, not to the editing tab's snapshot. Review choices
  * made in another tab are preserved and removals never resurrect. Returns the
  * map as it is now in storage, and a problem message when nothing could be
- * kept.
+ * kept: also when the map that a check began with, or all data, was deleted or
+ * replaced while it ran.
  */
 export function saveClaimMap(
   updated: ClaimMap,
@@ -62,6 +74,7 @@ export function saveClaimMap(
   if (!storage) {
     return { map: notSaved(), problem: "This browser has no local storage available, so your claim map was not kept." };
   }
+  if (erasedSince(check, storage)) return { map: notSaved(), problem: DATA_ERASED };
   const load = loadState(storage);
   if (load.status !== "new" && load.status !== "loaded" && load.status !== "migrated") {
     return {
@@ -71,6 +84,7 @@ export function saveClaimMap(
   }
   const current = load.state.maps.filter(isClaimMap);
   const same = current.find((candidate) => candidate.claimId === updated.claimId);
+  if (mapGoneSince(check, same)) return { map: notSaved(), problem: MAP_GONE };
   const refusal = same && refusalOf(same, edit);
   if (refusal) return { map: same, problem: null, ...refusal };
   const merged = withWaiting(same ? applyEdit(same, withoutWaitingRemovals(updated, check), edit) : updated, same ?? null, check, withClaimMapEdits);

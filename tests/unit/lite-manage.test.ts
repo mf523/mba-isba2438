@@ -9,6 +9,7 @@ import type { ExtractionOutcome } from "../../lite/lib/collection/failures";
 import { DRAFTS_KEY, saveSavedDraft } from "../../lite/lib/drafts/store";
 import { STATE_KEY, type StateStorage } from "../../lite/lib/local-state";
 import type { ClaimMap } from "../../lite/lib/map/claim-map";
+import { saveClaimMap } from "../../lite/lib/map/claim-store";
 import { mapTitle, missingPapers, type SavedMap } from "../../lite/lib/map/content";
 import {
   addOpenedMap,
@@ -391,6 +392,74 @@ describe("opening a map from a file", () => {
     expect(result.status === "saved" && result.map.id).not.toBe("map-file");
     storage.full = true;
     expect(addOpenedMap(fromFile({ rootPaperId: "file-y" }), [], {}, storage)).toMatchObject({ status: "problem" });
+  });
+});
+
+describe("a check that ends after its map or all data was deleted", () => {
+  const raw = (storage: FakeStorage) => storage.values.get(STATE_KEY);
+  const own = claimMap(["x"]);
+  const checked = claimMap(["x", "y"], { builtAt: "2026-12-23T01:00:00.000Z" });
+  /** What a check saves: both kinds of map, with what was saved when it began. */
+  const firstChecks = (storage: FakeStorage, workspace: string | null) => [
+    () => saveClaimMap(checked, { kind: "replace", base: null, workspace }, storage),
+    () => saveMap(paperMap("a", ["x"]), { kind: "replace", base: null, workspace }, storage),
+  ];
+
+  it("does not bring back a claim map that was deleted", () => {
+    const storage = storageWith([own, paperMap("a", ["x"])]);
+    expect(saveClaimMap(checked, { kind: "replace", base: own }, storage).problem).toBeNull();
+    expect(deleteMap(own.id, storage)).toBeNull();
+    const before = raw(storage);
+    // A check for evidence passes the workspace and the choices that waited; a check of the quotes does not have any.
+    for (const edit of [{ base: own }, { base: own, workspace: NOW, waiting: [{ kind: "review", key: "own|x", choice: "agree" }] }] as const) {
+      expect(saveClaimMap(checked, { kind: "replace", ...edit }, storage).problem).toContain("deleted or replaced");
+      expect(raw(storage)).toBe(before);
+    }
+  });
+
+  it("does not write over a map that was opened from a file in its place, not even from a file of the same map", () => {
+    for (const id of ["another-map", own.id]) {
+      const storage = storageWith([own]);
+      expect(addOpenedMap(claimMap([], { id }), [], { replace: true }, storage)).toMatchObject({ status: "saved" });
+      const before = raw(storage);
+      expect(saveClaimMap(checked, { kind: "replace", base: own }, storage).problem).toContain("deleted or replaced");
+      expect(raw(storage)).toBe(before);
+    }
+    const root = paperMap("a", ["x"]);
+    const storage = storageWith([root]);
+    addOpenedMap(paperMap("a", []), [], { replace: true }, storage);
+    const before = raw(storage);
+    expect(saveMap(root, { kind: "replace", base: root }, storage).problem).toContain("deleted or replaced");
+    expect(raw(storage)).toBe(before);
+  });
+
+  it("saves no map into the workspace that follows after all data was deleted", async () => {
+    const storage = storageWith([]);
+    const workspace = currentWorkspace(storage);
+    await eraseAll(storage, async () => {});
+    const erased = raw(storage);
+    for (const check of firstChecks(storage, workspace)) {
+      expect(check().problem).toContain("Your data was deleted");
+      expect(raw(storage)).toBe(erased);
+    }
+    // Also when the new workspace could not be written. The refused save does not make one.
+    storage.values.delete(STATE_KEY);
+    for (const check of firstChecks(storage, workspace)) expect(check().problem).toContain("Your data was deleted");
+    expect(storage.values.has(STATE_KEY)).toBe(false);
+    // Data that cannot be opened is still there, and is called that.
+    storage.values.set(STATE_KEY, "{not json");
+    for (const check of firstChecks(storage, workspace)) expect(check().problem).toContain("could not be opened");
+  });
+
+  it("saves a first check while the workspace is the same, also when there was none yet", () => {
+    for (const hasWorkspace of [true, false]) {
+      for (const [at, saved] of [checked, paperMap("a", ["x"])].entries()) {
+        const storage = storageWith([]);
+        if (!hasWorkspace) storage.values.delete(STATE_KEY);
+        expect(firstChecks(storage, currentWorkspace(storage))[at]().problem).toBeNull();
+        expect(storedMaps(storage)).toEqual([saved]);
+      }
+    }
   });
 });
 

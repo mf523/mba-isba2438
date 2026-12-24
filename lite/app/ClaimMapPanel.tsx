@@ -17,6 +17,7 @@ import { RELATED_LABEL } from "../lib/model/discovery";
 import { buildClaimMap, claimOf, mergeClaimEdits, verifyClaimMap, type ClaimMap } from "../lib/map/claim-map";
 import { readClaimMaps, saveClaimMap, withClaimMapEdits } from "../lib/map/claim-store";
 import { asSaved, isFromPaper, missingPapers, showsOtherJudgments, splitKey, withoutPaper } from "../lib/map/content";
+import { currentWorkspace } from "../lib/map/manage";
 import type { MapLink, Review } from "../lib/map/map";
 import {
   changedSince,
@@ -149,6 +150,7 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
     verifying.current = id;
     opening.current = null;
     setVerifyProblem("");
+    const workspace = currentWorkspace();
     const stored = readClaimMaps();
     const found = stored.maps.find((candidate) => candidate.claimId === id);
     if (!found) {
@@ -174,7 +176,7 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
         // The hidden link must not come back, and a quote that a map file had
         // withheld is kept once it is back: the verified map is saved, and
         // what the page shows is the verified map even when the save fails.
-        const saved = saveClaimMap(verified.map, { kind: "replace" });
+        const saved = saveClaimMap(verified.map, { kind: "replace", base: found, workspace });
         if (saved.problem) setProblem(saved.problem);
         shown = saved.map;
       }
@@ -393,6 +395,9 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
     const controller = new AbortController();
     active.current = controller;
     const seq = ++opSeq.current;
+    // What is saved now. If the map or all data is deleted before the check is over, its result is not saved.
+    const workspace = currentWorkspace();
+    const savedAtStart = readClaimMaps().maps.find((candidate) => candidate.claimId === claimOf(text).id) ?? null;
     opening.current = null;
     setBusy(true);
     setProblem("");
@@ -450,7 +455,7 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
       const current = mapRef.current;
       const waiting = waitingFor();
       const reconciled = current && current.claimId === id ? mergeClaimEdits(checked, withoutWaiting(current, waiting)) : checked;
-      const saved = saveClaimMap(reconciled, { kind: "replace", base: savedNow, waiting });
+      const saved = saveClaimMap(reconciled, { kind: "replace", base: savedNow ?? savedAtStart, workspace, waiting });
       if (saved.problem) setProblem(saved.problem);
       // What the page shows is the map it verified with the edits the user
       // made, also when the map could not be written.

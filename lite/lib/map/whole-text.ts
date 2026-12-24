@@ -29,8 +29,9 @@
 const RUN = 12;
 /**
  * The most steps of that search, and fewer when the paper and the texts share so many pieces that a step takes long.
- * Papers that people write take a few. One that repeats the same few words all over can need more: it then counts as
- * held, because a file must never hold a whole paper.
+ * Most papers take a few. More can be needed for one that repeats the same few words all over, and for an ordinary short
+ * one that the file quotes almost completely in many overlapping pieces. It then counts as held, because a file must
+ * never hold a whole paper; but not when the texts have too few of some word, which is asked before the search.
  */
 const MAX_STEPS = 500;
 const MAX_PIECES_SEEN = 1_000_000;
@@ -172,6 +173,8 @@ function sharedRuns(paper: PaperText, text: Letters): Run[] {
  */
 export function textsHoldingWhole(paper: PaperText, texts: readonly Letters[]): number[] | null {
   const search = coverSearch(paper, texts);
+  // Asked first, because the search below can run out of steps before it finds this out.
+  if (search.lackingWords([])) return null;
   let steps = 0;
   const attempt = (decisions: readonly Decision[]): Piece[] | Failure => {
     const pieces = search.cover(decisions);
@@ -285,6 +288,7 @@ function coverSearch(paper: PaperText, texts: readonly Letters[]) {
 
   /** What to say when these words cannot all be covered: the decisions that keep a piece from one of them. */
   function failure(lacking: readonly number[], decisions: readonly Decision[]): Failure {
+    if (!decisions.length) return { because: new Set() };
     const pieces = new Set(lacking.flatMap((i) => piecesAt[i]));
     return { because: new Set(decisions.filter((decision) => [...pieces].some((piece) => bars(decision, piece)))) };
   }
@@ -388,7 +392,8 @@ function coverSearch(paper: PaperText, texts: readonly Letters[]) {
           places.add(firstLetter[part.text] + from);
         }
       }
-      return places;
+      // Not the set itself: for a text of thousands of the same words, the sets of all words do not fit in memory.
+      return Uint32Array.from(places);
     });
     for (const i of words.keys()) {
       if (!placesFor[i]) continue;

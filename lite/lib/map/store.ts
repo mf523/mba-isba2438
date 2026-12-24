@@ -11,6 +11,7 @@ import type { Claim } from "../collection/records";
 import { browserStorage, loadState, saveState, type StateStorage } from "../local-state";
 import { isClaimMap } from "./claim-map";
 import { isFromPaper, splitKey, withoutClaim, type SavedMap } from "./content";
+import { currentWorkspace } from "./manage";
 import { isPaperMap, mergeFailures, sameJudgment, type MapFailure, type MapLink, type PaperMap, type Review } from "./map";
 
 export type MapsRead = { maps: PaperMap[]; available: boolean };
@@ -40,14 +41,16 @@ export function readMaps(): MapsRead {
  * A re-check or saved-map verification rebuilds the links wholesale; that is
  * "replace". It takes time, so it names the saved map it began with (`base`,
  * null when there was none): what another tab changed since then is kept, a
- * removed claim above all. `waiting` are the choices that the browser refused
+ * removed claim above all. When that map was deleted or replaced since, or all
+ * data was (`workspace` is the one the check began in, `currentWorkspace`),
+ * the result is not saved. `waiting` are the choices that the browser refused
  * to save before: the ones that still count are saved with the result.
  */
 export type MapEdit =
   | { kind: "selection"; claimId: string; selected: boolean }
   | LinkEdit
   | { kind: "remove-claim"; claimId: string }
-  | { kind: "replace"; base?: PaperMap | null; waiting?: readonly LinkEdit[] };
+  | { kind: "replace"; base?: PaperMap | null; workspace?: string | null; waiting?: readonly LinkEdit[] };
 
 /**
  * A review or a removal. It names the link the user saw (`seen`), because
@@ -133,8 +136,27 @@ function stillCounts(map: SavedMap, saved: SavedMap | null, edit: LinkEdit): boo
   return now.link ? !edit.seen || sameJudgment(edit.seen, now.link) : onSeen;
 }
 
-/** What a check that is saved builds on: the saved map it began with, and the choices that waited for it. */
-type CheckEdit = { base?: SavedMap | null; waiting?: readonly LinkEdit[] };
+/** What a check that is saved builds on: the saved map and the workspace it began with, and the choices that waited for it. */
+type CheckEdit = { base?: SavedMap | null; workspace?: string | null; waiting?: readonly LinkEdit[] };
+
+/** Said instead of saving the result of a check whose map is not the one that is saved now. */
+export const MAP_GONE = "This map was deleted or replaced while it was being checked, so the result was not saved.";
+/** Said instead of saving the result of a check that began before all data was deleted. */
+export const DATA_ERASED = "Your data was deleted while this map was being checked, so the result was not saved.";
+
+/**
+ * True when all data was deleted since the check began, here or in another tab.
+ * To be asked before the workspace is loaded for a save, which creates a missing
+ * one. Data that cannot be opened was not deleted: the save says what is wrong.
+ */
+export function erasedSince({ workspace }: CheckEdit, storage: StateStorage): boolean {
+  return workspace !== undefined && "state" in loadState(storage, undefined, { create: false }) && currentWorkspace(storage) !== workspace;
+}
+
+/** True when the saved map that the check began with was deleted or replaced since. */
+export function mapGoneSince({ base }: CheckEdit, saved: SavedMap | undefined): boolean {
+  return !!base && saved?.id !== base.id;
+}
 
 /**
  * The result of a check without the removals that wait to be saved. The check
@@ -212,6 +234,7 @@ export function saveMap(
   if (!storage) {
     return { map: notSaved(), problem: "This browser has no local storage available, so map choices were not kept." };
   }
+  if (erasedSince(check, storage)) return { map: notSaved(), problem: DATA_ERASED };
   const load = loadState(storage);
   if (load.status !== "new" && load.status !== "loaded" && load.status !== "migrated") {
     return {
@@ -221,9 +244,7 @@ export function saveMap(
   }
   const current = load.state.maps.filter(isPaperMap);
   const same = current.find((candidate) => candidate.rootPaperId === updated.rootPaperId);
-  if (edit.kind === "replace" && edit.base && same?.id !== edit.base.id) {
-    return { map: notSaved(), problem: "This map was deleted or replaced while it was being checked, so the result was not saved." };
-  }
+  if (mapGoneSince(check, same)) return { map: notSaved(), problem: MAP_GONE };
   const refusal = same && refusalOf(same, edit);
   if (refusal) return { map: same, problem: null, ...refusal };
   const merged = withWaiting(same ? applyEdit(same, withoutWaitingRemovals(updated, check), edit) : updated, same ?? null, check, withEdits);
