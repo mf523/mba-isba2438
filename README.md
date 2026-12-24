@@ -23,7 +23,8 @@ Next.js 16 (App Router, TypeScript) · Prisma 7 + PostgreSQL 16 · worker contai
 Prerequisites: Node 22, Docker with Compose, npm.
 
 ```sh
-cp .env.example .env        # values are optional; see the table below
+cp .env.example .env        # see the table below
+echo "AUTH_SECRET=$(openssl rand -hex 32)" >> .env   # required; generates your own secret
 npm ci
 docker compose up --build   # postgres → migrate (migrations + seed) → web → worker
 ```
@@ -48,7 +49,7 @@ Safe example values — all of these live in `.env` (git-ignored); [.env.example
 | `TEST_DATABASE_URL` | `postgresql://claimatlas:claimatlas@localhost:5433/claimatlas` | integration tests | must point at the compose test DB (:5433), never the main DB |
 | `OLLAMA_BASE_URL` | `http://127.0.0.1:11434` | worker, web | the Ollama server on this machine; defaults there, refuses any non-local host |
 | `OLLAMA_DOCKER_BASE_URL` | `http://host.docker.internal:11434` | compose | what the containers use to reach the host's Ollama |
-| `AUTH_SECRET` | `dev-only-change-me` (set a real random string outside dev) | web | HMAC key for the signed session + OAuth-state cookies |
+| `AUTH_SECRET` | none; generate with `openssl rand -hex 32` | web | required, Compose will not start without it; HMAC key for the signed session cookie |
 | `STORAGE_PATH` | `/data/uploads` | web (defined) | reserved for file storage; current code extracts PDF text in-memory and does not write files |
 
 ## Workflow 1 — start from a paper (upload → map → verify → export)
