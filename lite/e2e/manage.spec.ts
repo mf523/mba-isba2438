@@ -543,6 +543,136 @@ test("a deleted map stays deleted, also when another tab still shows it or is ch
   await expectReady(page, 3);
 });
 
+/** Opens a tab in which `holdMessages` can keep back what other tabs say, as in a tab that is busy. */
+async function tabWithHeldMessages(context: BrowserContext) {
+  const tab = await context.newPage();
+  await tab.addInitScript(() => {
+    const { get, set } = Object.getOwnPropertyDescriptor(BroadcastChannel.prototype, "onmessage")!;
+    Object.defineProperty(BroadcastChannel.prototype, "onmessage", {
+      configurable: true,
+      get,
+      set(this: BroadcastChannel, handler: (event: MessageEvent) => void) {
+        set!.call(this, (event: MessageEvent) => {
+          const { messages } = window as { messages?: (() => void)[] };
+          if (messages) messages.push(() => handler.call(this, event));
+          else handler.call(this, event);
+        });
+      },
+    });
+  });
+  await tab.goto(".");
+  await expect(tab.getByText("The local model is ready.")).toBeVisible();
+  await expectReady(tab, 3);
+  return tab;
+}
+const holdMessages = (page: Page) => page.evaluate(() => { (window as { messages?: unknown[] }).messages = []; });
+const heldMessages = (page: Page) => page.evaluate(() => (window as { messages?: unknown[] }).messages?.length ?? 0);
+const deliverMessages = (page: Page) => page.evaluate(() => {
+  const held = window as { messages?: (() => void)[] };
+  const messages = held.messages ?? [];
+  held.messages = undefined;
+  for (const message of messages) message();
+});
+
+/** Makes the next reads of the papers wait until `finishPaperReads`. */
+const holdPaperReads = (page: Page) => page.evaluate(() => {
+  const open = IDBFactory.prototype.open;
+  const waiting: (() => void)[] = [];
+  IDBFactory.prototype.open = function (this: IDBFactory, ...args: Parameters<typeof open>) {
+    const request = open.apply(this, args);
+    let answer: IDBOpenDBRequest["onsuccess"] = null;
+    Object.defineProperty(request, "onsuccess", { set(handler) { answer = handler; } });
+    request.addEventListener("success", (event) => { waiting.push(() => answer?.call(request, event)); });
+    return request;
+  };
+  Object.assign(window, { waiting, finishPaperReads() { IDBFactory.prototype.open = open; for (const next of waiting) next(); } });
+});
+const paperReadsWaiting = (page: Page) => page.evaluate(() => (window as { waiting?: unknown[] }).waiting?.length ?? 0);
+const finishPaperReads = (page: Page) => page.evaluate(() => (window as unknown as { finishPaperReads: () => void }).finishPaperReads());
+
+const savedMaps = async (page: Page) => JSON.parse((await storedState(page))!).state.maps as unknown[];
+const CHECK_REFUSED = "This map was deleted or replaced while it was being checked, so the result was not saved.";
+
+for (const moment of ["the model judges", "the papers are read"] as const) {
+  test(`a map deleted in one tab while ${moment} in another stays deleted, also when the other tab hears of it late`, async ({ context, page }) => {
+    await fakeModel(context);
+    await page.goto(".");
+    await enableModel(page);
+    await addFiles(page);
+    await expectReady(page, 3);
+    await buildMap(page);
+    await buildClaimMap(page);
+
+    for (const kind of ["claim", "paper"] as const) {
+      const title = kind === "claim" ? OWN_CLAIM : ROOT;
+      const other = await tabWithHeldMessages(context);
+      await maps(other).getByRole("button", { name: `Open: ${title}` }).click();
+      const shown = kind === "claim" ? claimMap(other).getByTestId("claim-map-link") : links(other);
+      const busy = kind === "claim" ? other.getByTestId("claim-busy") : paperMap(other).getByTestId("map-busy");
+      await expect(shown).not.toHaveCount(0);
+      await expect(busy).toBeHidden();
+      const before = (await savedMaps(page)).length;
+
+      if (moment === "the model judges") await holdJudgments(other, true);
+      else await holdPaperReads(other);
+      await holdMessages(other);
+      await (kind === "claim" ? other.getByTestId("claim-build-button") : paperMap(other).getByRole("button", { name: "Find evidence" })).click();
+      await expect.poll(() => (moment === "the model judges" ? heldJudgments(other) : paperReadsWaiting(other))).toBeGreaterThan(0);
+
+      await maps(page).getByRole("button", { name: `Delete map: ${title}` }).click();
+      await confirm(page, "Delete map");
+      await expect.poll(() => heldMessages(other)).toBeGreaterThan(0);
+      const deleted = await savedMaps(page);
+      expect(deleted).toHaveLength(before - 1);
+
+      // The check ends first. Its result is not saved, and the page says so.
+      if (moment === "the model judges") await holdJudgments(other, false);
+      else await finishPaperReads(other);
+      await expect(other.getByText(CHECK_REFUSED)).toBeVisible();
+      await expect(busy).toBeHidden();
+      expect(await savedMaps(page)).toEqual(deleted);
+
+      await deliverMessages(other);
+      await expect(shown).toHaveCount(0);
+      await other.reload();
+      await expectReady(other, 3);
+      await expect(maps(other).getByRole("button", { name: `Open: ${title}` })).toHaveCount(0);
+      await expect(shown).toHaveCount(0);
+      expect(await savedMaps(page)).toEqual(deleted);
+      await other.close();
+    }
+  });
+}
+
+test("a first check that ends after all data was deleted in another tab saves no map, also when its tab hears of it late", async ({ context, page }) => {
+  await fakeModel(context);
+  await page.goto(".");
+  await enableModel(page);
+  await addFiles(page);
+  await expectReady(page, 3);
+  const other = await tabWithHeldMessages(context);
+  await holdJudgments(other, true);
+  await holdMessages(other);
+  await other.getByTestId("claim-input").fill(OWN_CLAIM);
+  await other.getByTestId("claim-build-button").click();
+  await expect.poll(() => heldJudgments(other)).toBeGreaterThan(0);
+
+  await page.getByRole("button", { name: "Delete all my data" }).click();
+  await confirm(page, "Delete all my data");
+  await expect(page.getByTestId("erase-result")).toContainText("Your data was deleted");
+  const erased = await storedState(page);
+  await expect.poll(() => heldMessages(other)).toBeGreaterThan(0);
+
+  await holdJudgments(other, false);
+  await expect(other.getByText("Your data was deleted while this map was being checked, so the result was not saved.")).toBeVisible();
+  expect(await storedState(page)).toBe(erased);
+  await deliverMessages(other);
+  await expect(other.getByTestId("claim-input")).toHaveValue("");
+  await other.reload();
+  await expect(other.getByTestId("maps-empty")).toBeVisible();
+  expect(await storedState(page)).toBe(erased);
+});
+
 test("Delete all my data also empties another tab, which writes nothing back", async ({ context, page }) => {
   await fakeModel(context, 300);
   await page.goto(".");

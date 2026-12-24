@@ -405,26 +405,27 @@ describe("a check that ends after its map or all data was deleted", () => {
     () => saveMap(paperMap("a", ["x"]), { kind: "replace", base: null, workspace }, storage),
   ];
 
-  it("does not bring back a claim map that was deleted", () => {
+  it.each([
+    ["for evidence", { base: own, workspace: NOW, waiting: [{ kind: "review", key: "own|x", choice: "agree" }] }],
+    ["of the saved quotes", { base: own, workspace: NOW }],
+  ] as const)("a check %s does not bring back a claim map that was deleted", (_, edit) => {
     const storage = storageWith([own, paperMap("a", ["x"])]);
-    expect(saveClaimMap(checked, { kind: "replace", base: own }, storage).problem).toBeNull();
+    expect(saveClaimMap(checked, { kind: "replace", ...edit }, storage).problem).toBeNull();
     expect(deleteMap(own.id, storage)).toBeNull();
     const before = raw(storage);
-    // A check for evidence passes the workspace and the choices that waited; a check of the quotes does not have any.
-    for (const edit of [{ base: own }, { base: own, workspace: NOW, waiting: [{ kind: "review", key: "own|x", choice: "agree" }] }] as const) {
-      expect(saveClaimMap(checked, { kind: "replace", ...edit }, storage).problem).toContain("deleted or replaced");
-      expect(raw(storage)).toBe(before);
-    }
+    expect(saveClaimMap(checked, { kind: "replace", ...edit }, storage).problem).toContain("deleted or replaced");
+    expect(raw(storage)).toBe(before);
   });
 
-  it("does not write over a map that was opened from a file in its place, not even from a file of the same map", () => {
-    for (const id of ["another-map", own.id]) {
-      const storage = storageWith([own]);
-      expect(addOpenedMap(claimMap([], { id }), [], { replace: true }, storage)).toMatchObject({ status: "saved" });
-      const before = raw(storage);
-      expect(saveClaimMap(checked, { kind: "replace", base: own }, storage).problem).toContain("deleted or replaced");
-      expect(raw(storage)).toBe(before);
-    }
+  it.each(["another-map", own.id])("does not write over a claim map that was opened from a file in its place (%s)", (id) => {
+    const storage = storageWith([own]);
+    expect(addOpenedMap(claimMap([], { id }), [], { replace: true }, storage)).toMatchObject({ status: "saved" });
+    const before = raw(storage);
+    expect(saveClaimMap(checked, { kind: "replace", base: own }, storage).problem).toContain("deleted or replaced");
+    expect(raw(storage)).toBe(before);
+  });
+
+  it("does not write over a map of a paper that was opened from its own file in its place", () => {
     const root = paperMap("a", ["x"]);
     const storage = storageWith([root]);
     addOpenedMap(paperMap("a", []), [], { replace: true }, storage);

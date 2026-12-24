@@ -379,21 +379,28 @@ describe("what counts as the whole text of a paper", () => {
     expect(performance.now() - started).toBeLessThan(10_000);
   });
 
-  it("knows that a file has too few of a word, however often the paper repeats it", async () => {
-    // The search for places runs out of steps on these: the count of the words settles them.
+  describe("a paper that repeats a word more often than the search for places can try", () => {
     const soil = (times: number) => Array(times).fill("soil").join(" ");
-    const claims = (text: string) => ({ claims: [{ id: "c1", text }], claimIds: ["c1"], reviews: {}, removed: [], failures: [] });
     const quoted = (times: number) => save(soil(800), [link("c1", soil(times))]);
-    const required = (times: number) => save("Another text.", [], claims(soil(times)), { root: soil(800) });
-    // The title "Coastal soil survey" is in the file too, and has the word once.
-    for (const times of [450, 798]) expect(await quoted(times)).toMatchObject({ withheld: 0, quotes: [soil(times)] });
-    const saved = await required(740);
-    expect(saved).toMatchObject({ withheld: 0 });
-    expect((JSON.parse((saved as { contents: string }).contents) as { map: { claims: unknown } }).map.claims).toEqual([{ id: "c1", text: soil(740) }]);
-    // All of them are the whole text.
-    expect(await quoted(800)).toMatchObject({ withheld: 1, quotes: [""] });
-    expect(await required(800)).toMatchObject({ blocked: [{ title: "Coastal soil survey", fields: ["claim"] }] });
-  }, 30_000);
+    const required = (times: number) =>
+      save("Another text.", [], { claims: [{ id: "c1", text: soil(times) }], claimIds: ["c1"], reviews: {}, removed: [], failures: [] }, { root: soil(800) });
+
+    it("keeps a quote when the file has too few of the word", async () => {
+      // The title "Coastal soil survey" is in the file too, and has the word once.
+      for (const times of [450, 798]) expect(await quoted(times)).toMatchObject({ withheld: 0, quotes: [soil(times)] });
+    }, 30_000);
+
+    it("saves a claim when the file has too few of the word", async () => {
+      const saved = await required(740);
+      expect(saved).toMatchObject({ withheld: 0 });
+      expect((JSON.parse((saved as { contents: string }).contents) as { map: { claims: unknown } }).map.claims).toEqual([{ id: "c1", text: soil(740) }]);
+    }, 30_000);
+
+    it("withholds the quote, and refuses the claim, that has all of them", async () => {
+      expect(await quoted(800)).toMatchObject({ withheld: 1, quotes: [""] });
+      expect(await required(800)).toMatchObject({ blocked: [{ title: "Coastal soil survey", fields: ["claim"] }] });
+    }, 30_000);
+  });
 
   it("counts long pieces that overlap each other, also when what each adds is short", async () => {
     // Between the two quotes "at every site" is missing. One reason has its first words, the other its last.
