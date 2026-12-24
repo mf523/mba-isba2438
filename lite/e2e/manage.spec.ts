@@ -925,6 +925,30 @@ for (const kind of ["claim", "paper"] as const) {
   });
 }
 
+for (const kind of ["claim", "paper"] as const) {
+  test(`the notice of a refused first check for a ${kind} map does not come back when a file is opened later`, async ({ context, page }) => {
+    await withBothMaps(context, page);
+    const { title } = panelFor(page, kind);
+    const file = await saveFile(page, title);
+    await deleteMapIn(page, title);
+    const other = await tabWithHeldMessages(context);
+    const { start, check, problem, shown, busy } = panelFor(other, kind);
+    await start();
+    await judgeAs(other, "Contradicts");
+    await startCheck(other, check, "the model judges");
+    await openFile(page, file.text);
+    await expect(maps(page).getByTestId("maps-status")).toHaveText(`Opened “${title}”.`);
+    await finishCheck(other, "the model judges");
+    await expect(problem).toHaveText(FIRST_CHECK_REFUSED);
+
+    // No check is running now.
+    await replaceFromFile(other, title, file.text);
+    await expect(shown.getByTestId("link-relation").first()).toHaveText("Supports");
+    await expect(busy).toBeHidden();
+    await expect(noticeIn(other, kind)).toHaveCount(0);
+  });
+}
+
 test("Delete all my data empties another tab also when it hears of the start and the end at once", async ({ context, page }) => {
   await withBothMaps(context, page);
   const other = await otherTabShowing(context, "paper");

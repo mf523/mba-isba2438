@@ -22,7 +22,6 @@ import {
   LINK_GONE,
   linkEdits,
   MAP_GONE,
-  MAP_OPENED,
   NEW_MAP_ID,
   readMaps,
   removalsFor,
@@ -118,8 +117,9 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
   const openId = useRef<string | null>(null);
   const running = useRef<"build" | "verify" | null>(null);
   // What the page has to say when the saved map is shown again: the note of the verification that is
-  // running, or why the last check was refused. More messages can arrive before that, as when a file
-  // replaces the map (it is deleted, then opened), and must not drop it.
+  // running, or that the last check was refused because its map is gone, which a message from the other
+  // tab follows. More messages can arrive before that, as when a file replaces the map (it is deleted,
+  // then opened), and must not drop it.
   const unsaid = useRef("");
   // What the user did here that the saved map does not have: a choice the browser refused to save, an
   // untick that waits for the next check, a tick made before there was a saved map. Anything else this
@@ -349,7 +349,7 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
     const stored = saveMap(updated, edit);
     setProblem(stored.problem ?? "");
     if (edit.kind === "replace") {
-      if (stored.problem === MAP_GONE || stored.problem === MAP_OPENED) unsaid.current = stored.problem;
+      if (stored.problem === MAP_GONE) unsaid.current = MAP_GONE;
       unsaved.current = stored.problem ? { saved: edit.base ?? null } : null;
       const leftOut = leftOutOf(stored.map, edit.waiting ?? []);
       pendingEdits.current = withPendingEdit(pendingEdits.current, edit, !stored.problem).filter((other) => !("key" in other) || !leftOut.includes(other));
@@ -428,7 +428,7 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
       if (stop) {
         setStatus("");
         setProblem(stop);
-        unsaid.current = stop;
+        if (stop === MAP_GONE) unsaid.current = MAP_GONE;
         return;
       }
       const textById = new Map(fresh.map((candidate) => [candidate.id, candidate.text]));
