@@ -144,6 +144,8 @@ type CheckEdit = { base?: SavedMap | null; workspace?: string | null; waiting?: 
 export const MAP_GONE = "This map was deleted or replaced while it was being checked, so the result was not saved.";
 /** Said when the check began without a saved map, and one from a file is saved now. */
 export const MAP_OPENED = "A map was opened from a file while this check was running, so the result was not saved. The opened map is under Your maps.";
+/** Said when a map was opened on this page while a check was running in the panel that shows it. */
+export const STOPPED_BY_OPENING = "A map was opened while a check was running, so the check was stopped and its result was not saved.";
 /** Said instead of saving the result of a check that began before all data was deleted. */
 export const DATA_ERASED = "Your data was deleted while this map was being checked, so the result was not saved.";
 

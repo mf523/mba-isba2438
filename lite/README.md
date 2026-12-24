@@ -131,7 +131,7 @@ A keyword match has no quote. This browser keeps the matching passage, but a fil
 
 **One map per paper or claim.** If you already have a map of the same paper or claim, Lite asks before the file replaces it.
 
-**If Find evidence is still running when you open a map file,** in another tab for example, the opened map stays as it is in the file. The result of that check is not saved, and the page says so. Use **Find evidence** again to check the opened map.
+**If Find evidence is still running when you open a map file,** in another tab for example, the opened map stays as it is in the file. The result of that check is not saved, and the page says so. The same goes when you open another map in the panel where the check runs, from a file or from **Your maps**. Use **Find evidence** again to check the opened map.
 
 **When a file cannot be opened,** the page says why and changes nothing: it is not a map file, it is damaged, or it was saved by a newer version of Lite. Files from older versions are brought up to date as they are opened; one that is too old for that is refused with a message.
 

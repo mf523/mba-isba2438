@@ -753,6 +753,214 @@ for (const how of ["replaces the map", "follows its deletion", "is the first map
   }
 }
 
+const NOT_SAVED = /result was not saved/;
+/** What a panel says of a check whose result it did not save. */
+const noticeIn = (tab: Page, kind: "claim" | "paper") =>
+  (kind === "claim" ? claimMap(tab) : paperMap(tab)).locator('p[role="status"], p[role="alert"]').filter({ hasText: NOT_SAVED });
+
+/** The opened map is shown, and so is the notice, once. It is still there after the panel has read the collection again. */
+async function expectNotice(tab: Page, kind: "claim" | "paper") {
+  const { busy, shown } = panelFor(tab, kind);
+  await expect(shown.getByTestId("link-relation").first()).toHaveText("Supports");
+  await expect(busy).toBeHidden();
+  await tab.waitForTimeout(1_500);
+  await expect(noticeIn(tab, kind)).toHaveCount(1);
+  await expect(shown.getByText("Contradicts", { exact: true })).toHaveCount(0);
+}
+
+async function withBothMaps(context: BrowserContext, page: Page) {
+  await fakeModel(context);
+  await page.goto(".");
+  await enableModel(page);
+  await addFiles(page);
+  await expectReady(page, 3);
+  await buildMap(page);
+  await buildClaimMap(page);
+}
+
+async function replaceFromFile(page: Page, title: string, text: string) {
+  await openFile(page, text);
+  await confirm(page, "Replace my map");
+  await expect(maps(page).getByTestId("maps-status")).toHaveText(`Opened “${title}”.`);
+}
+
+/** A second tab with a saved map on the page and a model that now judges otherwise. */
+async function otherTabShowing(context: BrowserContext, kind: "claim" | "paper") {
+  const other = await tabWithHeldMessages(context);
+  const { title, shown, busy } = panelFor(other, kind);
+  await maps(other).getByRole("button", { name: `Open: ${title}` }).click();
+  await expect(shown).not.toHaveCount(0);
+  await expect(busy).toBeHidden();
+  await judgeAs(other, "Contradicts");
+  return other;
+}
+
+for (const kind of ["claim", "paper"] as const) {
+  for (const how of ["replaced from its file", "opened from its file during a first check"] as const) {
+    test(`a ${kind} map that is ${how} in the same tab stops the check, and the page says so`, async ({ context, page }) => {
+      await withBothMaps(context, page);
+      const { title, check, start } = panelFor(page, kind);
+      const file = await saveFile(page, title);
+      const first = how !== "replaced from its file";
+      if (first) {
+        await deleteMapIn(page, title);
+        await start();
+      }
+      await judgeAs(page, "Contradicts");
+      await startCheck(page, check, "the model judges");
+      if (first) {
+        await openFile(page, file.text);
+        await expect(maps(page).getByTestId("maps-status")).toHaveText(`Opened “${title}”.`);
+      } else await replaceFromFile(page, title, file.text);
+      const opened = await savedMaps(page);
+      await finishCheck(page, "the model judges");
+      await expectNotice(page, kind);
+      expect(await savedMaps(page)).toEqual(opened);
+    });
+  }
+
+  for (const from of ["a file", "Your maps"] as const) {
+    test(`another ${kind} map opened from ${from} in the same tab stops the check, and the page says so`, async ({ context, page }) => {
+      await withBothMaps(context, page);
+      const { title, check, busy, shown } = panelFor(page, kind);
+      const file = await saveFile(page, title);
+      // The check that is stopped is for another claim or paper than the map that is opened.
+      if (kind === "claim") await page.getByTestId("claim-input").fill("Wetlands keep carbon in restored marshes for years.");
+      else await paperMap(page).getByLabel("Start from a paper").selectOption({ label: REVIEW });
+      await check.click();
+      await expect.poll(async () => (await savedMaps(page)).length).toBe(3);
+      await expect(busy).toBeHidden();
+      await expect(shown).not.toHaveCount(0);
+      if (from === "a file") await deleteMapIn(page, title);
+      await judgeAs(page, "Contradicts");
+      await startCheck(page, check, "the model judges");
+      if (from === "a file") {
+        await openFile(page, file.text);
+        await expect(maps(page).getByTestId("maps-status")).toHaveText(`Opened “${title}”.`);
+      } else await maps(page).getByRole("button", { name: `Open: ${title}` }).click();
+      const opened = await savedMaps(page);
+      expect(opened).toHaveLength(3);
+      await finishCheck(page, "the model judges");
+      await expectNotice(page, kind);
+      expect(await savedMaps(page)).toEqual(opened);
+    });
+  }
+
+  for (const moment of moments) {
+    for (const late of [false, true]) {
+      test(`a ${kind} map replaced in another tab while ${moment} ${late ? "refuses the check, and the notice stays when the message comes" : "stops the check at once, and the page says so"}`, async ({ context, page }) => {
+        await withBothMaps(context, page);
+        const { title } = panelFor(page, kind);
+        const file = await saveFile(page, title);
+        const other = await otherTabShowing(context, kind);
+        const { check, problem } = panelFor(other, kind);
+        if (late) await holdMessages(other);
+        await startCheck(other, check, moment);
+        await replaceFromFile(page, title, file.text);
+        const opened = await savedMaps(page);
+        // Heard at once, the check is over before it could end by itself.
+        if (!late && moment === "the model judges") await expectNotice(other, kind);
+        await finishCheck(other, moment);
+        if (late) {
+          await expect(problem).toHaveText(CHECK_REFUSED);
+          await deliverMessages(other);
+        }
+        await expectNotice(other, kind);
+        expect(await savedMaps(page)).toEqual(opened);
+
+        // The next check is an ordinary one: the notice is gone, and does not come back when the map is replaced again.
+        await check.click();
+        await expect(noticeIn(other, kind)).toHaveCount(0);
+        await expect.poll(async () => JSON.stringify(await savedMaps(page))).toContain('"Contradicts"');
+        await expect(panelFor(other, kind).busy).toBeHidden();
+        await replaceFromFile(page, title, file.text);
+        await expect(panelFor(other, kind).shown.getByTestId("link-relation").first()).toHaveText("Supports");
+        await expect(noticeIn(other, kind)).toHaveCount(0);
+      });
+    }
+  }
+
+  test(`the notice of a stopped check on a ${kind} map outlasts what else happens before the opened map is shown`, async ({ context, page }) => {
+    await withBothMaps(context, page);
+    const { title } = panelFor(page, kind);
+    const file = await saveFile(page, title);
+    const other = await otherTabShowing(context, kind);
+    await startCheck(other, panelFor(other, kind).check, "the model judges");
+    // The opened map cannot be shown yet, because its quotes wait for the papers.
+    await holdPaperReads(other);
+    await replaceFromFile(page, title, file.text);
+    await expect.poll(() => paperReadsWaiting(other)).toBeGreaterThan(0);
+    await replaceFromFile(page, title, file.text);
+    await region(page, "Your papers").getByRole("button", { name: `Delete paper: ${REVIEW}` }).click();
+    await confirm(page, "Delete paper");
+    await expect(region(other, "Your papers").getByText(REVIEW, { exact: true })).toHaveCount(0);
+    const opened = await savedMaps(page);
+    await finishPaperReads(other);
+    await finishCheck(other, "the model judges");
+    await expectNotice(other, kind);
+    expect(await savedMaps(page)).toEqual(opened);
+  });
+
+  test(`a ${kind} map that is opened or replaced while no check runs is shown without such a notice`, async ({ context, page }) => {
+    await withBothMaps(context, page);
+    const { title } = panelFor(page, kind);
+    const file = await saveFile(page, title);
+    const other = await otherTabShowing(context, kind);
+    const expectNone = async (tab: Page) => {
+      const { busy, shown } = panelFor(tab, kind);
+      await expect(shown.getByTestId("link-relation").first()).toHaveText("Supports");
+      await expect(busy).toBeHidden();
+      await tab.waitForTimeout(1_500);
+      await expect(noticeIn(tab, kind)).toHaveCount(0);
+    };
+    await replaceFromFile(page, title, file.text);
+    await expectNone(page);
+    await expectNone(other);
+    await maps(page).getByRole("button", { name: `Open: ${title}` }).click();
+    await expectNone(page);
+    await deleteMapIn(page, title);
+    await openFile(page, file.text);
+    await expect(maps(page).getByTestId("maps-status")).toHaveText(`Opened “${title}”.`);
+    await expectNone(page);
+  });
+}
+
+test("Delete all my data empties another tab also when it hears of the start and the end at once", async ({ context, page }) => {
+  await withBothMaps(context, page);
+  const other = await otherTabShowing(context, "paper");
+  await expect(panelFor(other, "claim").shown).not.toHaveCount(0);
+  await holdMessages(other);
+  await page.getByRole("button", { name: "Delete all my data" }).click();
+  await confirm(page, "Delete all my data");
+  await expect(page.getByTestId("erase-result")).toContainText("Your data was deleted");
+  const erased = await storedState(page);
+  await expect.poll(() => heldMessages(other)).toBe(2);
+
+  // Both in one go: the page is not drawn in between.
+  await other.evaluate(() => {
+    const held = window as { messages?: (() => void)[] };
+    const messages = held.messages ?? [];
+    held.messages = undefined;
+    for (const message of messages) message();
+  });
+  await expect(other.getByText("No papers yet.")).toBeVisible();
+  await expect(other.getByTestId("maps-empty")).toBeVisible();
+  await expect(other.getByTestId("map-empty")).toBeVisible();
+  await expect(other.getByTestId("claim-input")).toHaveValue("");
+  await expect(panelFor(other, "claim").shown).toHaveCount(0);
+  await expect(panelFor(other, "paper").shown).toHaveCount(0);
+  await expect(other.getByRole("button", { name: /^Agree/ })).toHaveCount(0);
+  await other.waitForTimeout(1_500);
+  expect(await storedState(page)).toBe(erased);
+  expect(await storedPapers(page)).toEqual({ papers: [], paperText: [], folders: [] });
+
+  // The tab works as a new one.
+  await addFiles(other);
+  await expectReady(other, 3);
+  await buildMap(other);
+  expect(await savedMaps(page)).toHaveLength(1);
+});
+
 test("a claim removal that waits to be saved does not reach a map that replaced its map from a file", async ({ context, page }) => {
   await fakeModel(context);
   await page.goto(".");

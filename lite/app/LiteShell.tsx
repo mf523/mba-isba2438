@@ -96,6 +96,9 @@ export default function LiteShell() {
   const model = useLocalModel();
   const [view, setView] = useState<View>({ status: "checking" });
   const [erasing, setErasing] = useState(false);
+  // Counts the deletions of all data. In another tab both messages can arrive before the page is drawn,
+  // so that `erasing` is never seen: the panels are keyed by this count, and start again then too.
+  const [erasures, setErasures] = useState(0);
   const [erased, setErased] = useState<{ message: string; problem: boolean } | null>(null);
   const [ask, setAsk] = useState<Confirmation | null>(null);
 
@@ -120,6 +123,7 @@ export default function LiteShell() {
         timer = setTimeout(finish, ERASE_WAIT_MS);
         setErased(null);
         setErasing(true);
+        setErasures((count) => count + 1);
         setView({ status: "checking" });
       } else if (change.kind === "erased") {
         finish();
@@ -202,32 +206,32 @@ export default function LiteShell() {
       {view.status === "new" || view.status === "loaded" || view.status === "migrated" ? (
         <section aria-labelledby="papers-heading">
           <h2 id="papers-heading">Your papers</h2>
-          <CollectionPanel />
+          <CollectionPanel key={erasures} />
         </section>
       ) : null}
 
       {erasing ? null : (
         <section aria-labelledby="map-heading">
           <h2 id="map-heading">Build a map from a paper</h2>
-          <MapPanel model={model.judge} />
+          <MapPanel key={erasures} model={model.judge} />
         </section>
       )}
 
       {erasing ? null : (
         <section aria-labelledby="claim-map-heading">
           <h2 id="claim-map-heading">Build a map from your own claim</h2>
-          <ClaimMapPanel model={model.judge} />
+          <ClaimMapPanel key={erasures} model={model.judge} />
         </section>
       )}
 
       {erasing ? null : (
         <section aria-labelledby="maps-heading">
           <h2 id="maps-heading">Your maps</h2>
-          <MapsPanel />
+          <MapsPanel key={erasures} />
         </section>
       )}
 
-      {erasing ? null : <DiscoveryPanel model={model.judge} />}
+      {erasing ? null : <DiscoveryPanel key={erasures} model={model.judge} />}
 
       <ModelSettings model={model} />
 

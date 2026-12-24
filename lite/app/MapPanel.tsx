@@ -21,11 +21,14 @@ import {
   LINK_CHANGED,
   LINK_GONE,
   linkEdits,
+  MAP_GONE,
+  MAP_OPENED,
   NEW_MAP_ID,
   readMaps,
   removalsFor,
   savedUnder,
   saveMap,
+  STOPPED_BY_OPENING,
   stopNote,
   withEdits,
   withoutWaiting,
@@ -114,6 +117,10 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
   // The saved map that is on the screen or being verified for it.
   const openId = useRef<string | null>(null);
   const running = useRef<"build" | "verify" | null>(null);
+  // What the page has to say when the saved map is shown again: the note of the verification that is
+  // running, or why the last check was refused. More messages can arrive before that, as when a file
+  // replaces the map (it is deleted, then opened), and must not drop it.
+  const unsaid = useRef("");
   // What the user did here that the saved map does not have: a choice the browser refused to save, an
   // untick that waits for the next check, a tick made before there was a saved map. Anything else this
   // tab shows may be out of date, so a check takes only these from it.
@@ -150,21 +157,27 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
     if (stored) {
       const shown = mapRef.current;
       const foundMore = !!shown && missingPapers(stored, found).length < missingPapers(shown, before ?? []).length;
-      if (stored.rootPaperId !== rootRef.current || foundMore) chooseRoot(stored.rootPaperId);
+      if (stored.rootPaperId !== rootRef.current || foundMore) chooseRoot(stored.rootPaperId, saying(noteOfVerification()));
     }
     announce({ kind: "papers-changed", ready: found.map((paper) => ({ id: paper.id })) });
   }
 
+  const noteOfVerification = () => (running.current === "verify" ? unsaid.current : "");
+  /** For `chooseRoot`: a map that is not the one the user worked on takes no choices from this page. */
+  const saying = (note: string) => (note ? { note, edits: [] } : null);
+
   /** Follows what was opened or deleted elsewhere on the page, or deleted in another tab. */
   function follow(change: Change) {
     if (change.kind === "open-map" && isFromPaper(change.map)) {
-      chooseRoot(change.map.rootPaperId);
+      chooseRoot(change.map.rootPaperId, saying(running.current === "build" ? STOPPED_BY_OPENING : noteOfVerification()));
       panel.current?.scrollIntoView({ block: "start" });
       panel.current?.focus({ preventScroll: true });
     } else if (change.kind === "map-deleted" && change.rootPaperId !== null && change.rootPaperId === rootRef.current) {
       const inCollection = papersRef.current?.some((paper) => paper.id === change.rootPaperId);
       const replaced = selectSavedMap(change.rootPaperId);
-      chooseRoot(inCollection || replaced ? change.rootPaperId : "");
+      // The check is stopped here, or was refused just before this message arrived.
+      const note = running.current === "build" ? MAP_GONE : unsaid.current;
+      chooseRoot(inCollection || replaced ? change.rootPaperId : "", replaced ? saying(note) : null);
       if (!replaced) setStatus("This map was deleted.");
     } else if (change.kind === "paper-deleted") {
       // The maps are clean already, unless a check in this tab saved links to the paper at the very
@@ -179,7 +192,7 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
         setStatus("This paper was deleted, with the map that started from it.");
       } else if (running.current === "verify") {
         // The saved map no longer holds the paper's links: it is read again.
-        chooseRoot(rootRef.current);
+        chooseRoot(rootRef.current, saying(unsaid.current));
       } else {
         if (running.current === "build") {
           active.current?.abort();
@@ -212,6 +225,7 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
     // verify) is synchronous, so the controls come back at once.
     const seq = ++opSeq.current;
     running.current = null;
+    unsaid.current = "";
     setStatus("");
     setHiddenCount(null);
     setBusy(false);
@@ -248,6 +262,7 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
     showMap(null);
     openId.current = stored.id;
     running.current = "verify";
+    unsaid.current = again?.note ?? "";
     setBusy(true);
     setStatus("Checking the saved quotes against the stored text…");
     void (async () => {
@@ -260,6 +275,7 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
         const verified = await verifySavedMap(stored, textOf);
         if (opSeq.current !== seq) return;
         setStatus(again?.note ?? "");
+        unsaid.current = "";
         let next = verified.map;
         if (verified.hidden > 0 || verified.restored > 0) {
           setHiddenCount(verified.hidden);
@@ -280,6 +296,7 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
         if (opSeq.current === seq) {
           setProblem("The saved papers could not be opened, so this map was not verified. Try again.");
           setStatus(again?.note ?? "");
+          unsaid.current = "";
         }
       } finally {
         if (opSeq.current === seq) {
@@ -332,6 +349,7 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
     const stored = saveMap(updated, edit);
     setProblem(stored.problem ?? "");
     if (edit.kind === "replace") {
+      if (stored.problem === MAP_GONE || stored.problem === MAP_OPENED) unsaid.current = stored.problem;
       unsaved.current = stored.problem ? { saved: edit.base ?? null } : null;
       const leftOut = leftOutOf(stored.map, edit.waiting ?? []);
       pendingEdits.current = withPendingEdit(pendingEdits.current, edit, !stored.problem).filter((other) => !("key" in other) || !leftOut.includes(other));
@@ -391,6 +409,7 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
     const workspace = currentWorkspace();
     const savedAtStart = selectSavedMap(rootId);
     running.current = "build";
+    unsaid.current = "";
     setBusy(true);
     setProblem("");
     setStatus(map ? "Re-checking the collection for evidence…" : "Checking the selected claims against your papers…");
@@ -409,6 +428,7 @@ export default function MapPanel({ model }: { model: LocalJudge | null }) {
       if (stop) {
         setStatus("");
         setProblem(stop);
+        unsaid.current = stop;
         return;
       }
       const textById = new Map(fresh.map((candidate) => [candidate.id, candidate.text]));

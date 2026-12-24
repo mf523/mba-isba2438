@@ -27,8 +27,10 @@ import {
   leftOutOf,
   LINK_CHANGED,
   LINK_GONE,
+  MAP_GONE,
   removalsFor,
   savedUnder,
+  STOPPED_BY_OPENING,
   stopNote,
   withoutWaiting,
   withPendingEdit,
@@ -111,6 +113,9 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
   const verifying = useRef<string | null>(null);
   // The claim whose saved map is being read and verified right now.
   const opening = useRef<string | null>(null);
+  // What the page has to say when that map is shown. More messages can arrive before that, as when a
+  // file replaces the map (it is deleted, then opened), and must not drop it.
+  const unsaid = useRef("");
   // The papers that are ready, once they are known: a map from a file may need others.
   const [ready, setReady] = useState<readonly { id: string }[] | null>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -133,8 +138,20 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
     // dropped when it arrives.
     opSeq.current += 1;
     opening.current = null;
+    unsaid.current = "";
     setBusy(false);
     setStatus("");
+  }
+
+  /**
+   * Cancels as above, because another map is shown now. If a check was running, the page says `note`.
+   * If one was stopped just before and its note is not shown yet, that note is kept.
+   */
+  function cancelForOtherMap(note: string) {
+    const toSay = active.current ? note : unsaid.current;
+    cancelRunning();
+    unsaid.current = toSay;
+    setStatus(toSay);
   }
 
   /**
@@ -150,6 +167,7 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
     const id = claimOf(text).id;
     verifying.current = id;
     opening.current = null;
+    if (again) unsaid.current = again.note;
     setVerifyProblem("");
     const workspace = currentWorkspace();
     const stored = readClaimMaps();
@@ -162,6 +180,7 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
       if (own && own.claimId === id) showMap(own);
       else showMap(null);
       setHiddenCount(null);
+      unsaid.current = "";
       return;
     }
     opening.current = text;
@@ -195,7 +214,10 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
       setVerifyProblem("The saved papers could not be opened, so this map was not verified. Try again.");
       if (again) setStatus(again.note);
     } finally {
-      if (opSeq.current === seq) opening.current = null;
+      if (opSeq.current === seq) {
+        opening.current = null;
+        unsaid.current = "";
+      }
     }
   }, [showMap]);
 
@@ -236,7 +258,7 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
    * writing stays in this browser as the auto-draft until they write again.
    */
   function openMap(saved: ClaimMap) {
-    cancelRunning();
+    cancelForOtherMap(STOPPED_BY_OPENING);
     setClaim(saved.claimText);
     setError("");
     setProblem("");
@@ -266,11 +288,15 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
         pendingEdits.current = [];
       }
       if (change.claimId !== id) return;
-      cancelRunning();
       setHiddenCount(null);
       // A map that was replaced by one from a file is shown as it is now.
-      if (readClaimMaps().maps.some((candidate) => candidate.claimId === id)) void showSavedMap(claim);
-      else setStatus("This map was deleted.");
+      if (readClaimMaps().maps.some((candidate) => candidate.claimId === id)) {
+        cancelForOtherMap(MAP_GONE);
+        void showSavedMap(claim);
+      } else {
+        cancelRunning();
+        setStatus("This map was deleted.");
+      }
     } else if (change.kind === "paper-deleted") {
       setReady((current) => current && current.filter((paper) => paper.id !== change.paperId));
       const reopen = opening.current;
@@ -400,6 +426,7 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
     const workspace = currentWorkspace();
     const savedAtStart = readClaimMaps().maps.find((candidate) => candidate.claimId === claimOf(text).id) ?? null;
     opening.current = null;
+    unsaid.current = "";
     setBusy(true);
     setProblem("");
     setVerifyProblem("");
@@ -482,7 +509,10 @@ export default function ClaimMapPanel({ model }: { model: LocalJudge | null }) {
     } catch {
       if (!controller.signal.aborted && opSeq.current === seq) setProblem("The collection could not be checked. Try again.");
     } finally {
-      if (opSeq.current === seq) setBusy(false);
+      if (opSeq.current === seq) {
+        active.current = null;
+        setBusy(false);
+      }
     }
   }
 
