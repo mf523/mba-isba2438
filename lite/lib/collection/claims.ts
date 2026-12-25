@@ -342,7 +342,7 @@ function findTypesetSection(
   extraEnd: RegExp | null,
 ): { line: number; region: string; bodyTypedHead: boolean } | null {
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i] ?? { text: "", size: 0, font: "", runs: [], spans: [] };
+    const line = lines[i] ?? { text: "", size: 0, font: "", runs: [], spans: [], y: 0 };
     // "Abstract: …" carries its text on the heading line; its words, set like
     // a heading, start the section either way.
     const match = inline ? inline.exec(line.text) : null;
@@ -457,7 +457,7 @@ function typesetRegion(
   let prose: { size: number; font: string } | null = afterLabel ? { ...afterLabel } : null;
   if (!prose) {
     for (let i = headIndex + 1; i < lines.length; i++) {
-      const candidate = lines[i] ?? { text: "", size: 0, font: "", runs: [], spans: [] };
+      const candidate = lines[i] ?? { text: "", size: 0, font: "", runs: [], spans: [], y: 0 };
       if (!candidate.text || isFractionSubheading(candidate.text)) continue;
       if (candidate.runs.every((run) => exactSize(run.size, head.size) && run.font === head.font)) break;
       prose = { size: candidate.size, font: candidate.font };
@@ -484,7 +484,7 @@ function typesetRegion(
   let finished = /[.!?]["')\]]*$/.test(kept.trim());
   const limit = MAX_TYPESET_REGION_CHARACTERS - (inline ? inline.length : 0);
   for (let i = headIndex + 1; i < lines.length; i++) {
-    const line = lines[i] ?? { text: "", size: 0, font: "", runs: [], spans: [] };
+    const line = lines[i] ?? { text: "", size: 0, font: "", runs: [], spans: [], y: 0 };
     if (!line.text) continue;
     if (isFractionSubheading(line.text)) continue;
     if (endsTypesetSection(line, head, prose, extraEnd, relaxed, finished)) break;
@@ -585,7 +585,7 @@ function endsTypesetSection(
 }
 
 /** The document's body typesetting: the font, at its size, that carries the most text. */
-function bodyTyping(lines: readonly TypesetLine[]): { size: number; font: string } | null {
+export function bodyTyping(lines: readonly TypesetLine[]): { size: number; font: string } | null {
   // Weighted by characters carried, so short headings and titles never tip
   // the balance: the body of even a narrow-column paper has more lines than
   // every heading of it together.

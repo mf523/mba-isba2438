@@ -201,10 +201,13 @@ export type TypesetLineSpec = { x?: number; y?: number; pieces: TypesetPiece[] }
  * the first line at 740); a `y` places a line on that baseline itself, so two
  * lines can share it (columns). `stamp`, when given, is written as one
  * rotated run set up the page's left side, as repositories stamp arXiv PDFs.
+ * `metadataTitle` sets the Info dictionary's Title apart from the page's
+ * title line: `"arXiv:1508.07909v5 …"` when a repository's stamp is all the
+ * metadata holds, or `false` for none.
  */
 export function typesetPdf(
   lines: readonly TypesetLineSpec[],
-  opts: { title?: string; stamp?: string } = {},
+  opts: { title?: string; metadataTitle?: string | false; stamp?: string } = {},
 ): Uint8Array<ArrayBuffer> {
   const step = 16;
   let y = 740;
@@ -228,5 +231,13 @@ export function typesetPdf(
     if (line.y === undefined) y -= step;
   }
   if (opts.stamp) ops.push(`BT /F1 20 Tf 0 20 -20 0 20 400 Tm (${escapePdfString(opts.stamp)}) Tj ET`);
-  return document([{ content: ops.join("\n"), resources: TYPESET_FONT_RESOURCES }], opts.title ? { title: opts.title } : undefined);
+  const info =
+    opts.metadataTitle === false
+      ? undefined
+      : opts.metadataTitle === undefined && opts.title
+        ? { title: opts.title }
+        : typeof opts.metadataTitle === "string"
+          ? { title: opts.metadataTitle }
+          : undefined;
+  return document([{ content: ops.join("\n"), resources: TYPESET_FONT_RESOURCES }], info);
 }

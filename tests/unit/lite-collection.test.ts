@@ -12,7 +12,7 @@ import {
 import { classifyOpenError, extractPdf, MAX_PDF_BYTES } from "../../lite/lib/collection/extract";
 import { createWorkerExtractor, type Extract } from "../../lite/lib/collection/extractor";
 import { claimId } from "../../lite/lib/collection/claims";
-import { typesetPdf } from "../../lite/test-support/pdfs";
+import { typesetPdf, type TypesetLineSpec } from "../../lite/test-support/pdfs";
 import { failure, FAILURE_MESSAGES, type ExtractionOutcome } from "../../lite/lib/collection/failures";
 import {
   RETAINED_PAPER_FIELDS,
@@ -446,6 +446,444 @@ describe("failure reasons", () => {
   it("falls back to the first text line, then the file name, for the title", async () => {
     const result = await extract(textPdf("A Study of Claim Maps", { metadataTitle: false }));
     expect(result).toMatchObject({ ok: true, title: "A Study of Claim Maps" });
+  });
+
+  /** Ten 10pt body lines, like the first page's prose; nothing set larger on its own. */
+  const body: TypesetLineSpec[] = Array.from({ length: 10 }, (_, i) => ({
+    pieces: [{ text: `We study claim ${i}: grounding a statement in a verbatim quotation from its source reduces error.` }],
+  }));
+
+  it.each([
+    [
+      "a larger notice above the title",
+      [
+        { pieces: [{ text: "Provided proper attribution is provided, Google hereby grants permission", size: 12 }] },
+        { pieces: [{ text: "to reproduce the tables and figures in this paper", size: 12 }] },
+        { pieces: [{ text: "scholarly works.", size: 12 }] },
+        { pieces: [{ text: "Attention Is All You Need", font: "timesBold", size: 17.2 }] },
+      ],
+      "Attention Is All You Need",
+    ],
+    [
+      "a conference line above a two-line title",
+      [
+        { pieces: [{ text: "Published as a conference paper at ICLR 2021" }] },
+        { pieces: [{ text: "AN IMAGE IS WORTH 16X16 WORDS:", font: "timesBold", size: 13.8 }] },
+        { pieces: [{ text: "TRANSFORMERS FOR IMAGE RECOGNITION AT SCALE", font: "timesBold", size: 13.8 }] },
+      ],
+      "AN IMAGE IS WORTH 16X16 WORDS: TRANSFORMERS FOR IMAGE RECOGNITION AT SCALE",
+    ],
+    [
+      "a two-line title",
+      [
+        { pieces: [{ text: "BERT: Pre-training of Deep Bidirectional", font: "timesBold", size: 14.3 }] },
+        { pieces: [{ text: "Transformers for Language Understanding", font: "timesBold", size: 14.3 }] },
+      ],
+      "BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding",
+    ],
+    [
+      "a title with footnote marks on its own baseline",
+      [
+        { pieces: [{ text: "Language Models are Few-Shot Learners", font: "timesBold", size: 17.2 }] },
+        { pieces: [{ text: "*", size: 7 }] },
+      ],
+      "Language Models are Few-Shot Learners",
+    ],
+    [
+      "a repository header set larger than the title",
+      [
+        { pieces: [{ text: "Published as a conference paper at ICLR 2015", size: 20 }] },
+        { pieces: [{ text: "NEURAL MACHINE TRANSLATION BY JOINTLY", font: "timesBold", size: 13.8 }] },
+        { pieces: [{ text: "LEARNING TO ALIGN AND TRANSLATE", font: "timesBold", size: 13.8 }] },
+      ],
+      "NEURAL MACHINE TRANSLATION BY JOINTLY LEARNING TO ALIGN AND TRANSLATE",
+    ],
+  ])("the title is kept whole above %s", async (_label, titleLines, expected) => {
+    const result = await extract(typesetPdf([...(titleLines as TypesetLineSpec[]), ...body]));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.title).toBe(expected);
+  });
+
+  /** The four review cases for this commit, as generated papers read by `extractPdf`. */
+  it.each([
+    [
+      "an oversized Accepted-as banner above an 18pt title",
+      [
+        { pieces: [{ text: "Accepted as a conference paper at ICML 2026", size: 20 }] },
+        { pieces: [{ text: "Learning to Map the Claims of a Research Paper", font: "timesBold", size: 18 }] },
+      ],
+      "Learning to Map the Claims of a Research Paper",
+    ],
+    [
+      "a Published-as banner above a title set like the body (read from the filtered lines)",
+      [
+        { pieces: [{ text: "Published as a conference paper at ICLR 2026" }] },
+        { pieces: [{ text: "A Study of Evidence Blocks in Claim Maps" }] },
+      ],
+      "A Study of Evidence Blocks in Claim Maps",
+    ],
+    [
+      "a title set over four lines",
+      [
+        { pieces: [{ text: "Mapping the Evidence of Science, the Claims of", font: "timesBold", size: 18 }] },
+        { pieces: [{ text: "Its Papers and the Sources Behind Them, a", font: "timesBold", size: 18 }] },
+        { pieces: [{ text: "Reading Kept Whole Across the Whole Layout", font: "timesBold", size: 18 }] },
+        { pieces: [{ text: "Block and Its Writers and Research Communities", font: "timesBold", size: 18 }] },
+      ],
+      "Mapping the Evidence of Science, the Claims of Its Papers and the Sources Behind Them, a Reading Kept Whole Across the Whole Layout Block and Its Writers and Research Communities",
+    ],
+    [
+      "a same-size byline set in another font",
+      [
+        { pieces: [{ text: "A Study of Research Evidence", font: "timesBold", size: 16 }] },
+        { pieces: [{ text: "Jane Smith and Sam Lee", size: 16 }] },
+      ],
+      "A Study of Research Evidence",
+    ],
+    [
+      "a title that begins with “Copyright”",
+      [
+        { pieces: [{ text: "Copyright and the Cost of Scientific Discovery", font: "timesBold", size: 18 }] },
+        { pieces: [{ text: "Jane Smith and Sam Lee", size: 12 }] },
+      ],
+      "Copyright and the Cost of Scientific Discovery",
+    ],
+  ])("a review case passes: %s", async (_label, titleLines, expected) => {
+    const result = await extract(typesetPdf([...(titleLines as TypesetLineSpec[]), ...body]));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.title).toBe(expected);
+  });
+
+  /** Ten 10pt body lines with explicit baselines, so a title's layout can place them. */
+  const placedBody = (fromY: number): TypesetLineSpec[] =>
+    Array.from({ length: 10 }, (_, i) => ({
+      y: fromY - i * 16,
+      pieces: [{ text: `We study claim ${i}: grounding a statement in a verbatim quotation from its source reduces error.` }],
+    }));
+  const placed = (titleLines: TypesetLineSpec[], fromY: number): TypesetLineSpec[] => [...titleLines, ...placedBody(fromY)];
+
+  /** The second review's cases for this commit, as generated papers read by `extractPdf`. */
+  it.each([
+    [
+      "an ordinary title beginning with “Accepted”",
+      [
+        { pieces: [{ text: "Accepted Wisdom and the Limits of Evidence", font: "bold", size: 18 }] },
+        { pieces: [{ text: "Jane Smith and Sam Lee", size: 12 }] },
+      ],
+      "Accepted Wisdom and the Limits of Evidence",
+    ],
+    [
+      "an ordinary title beginning with “Published” (read from the filtered lines)",
+      [
+        { pieces: [{ text: "Published Research and the Replication Crisis" }] },
+        { pieces: [{ text: "Jane Smith and Sam Lee" }] },
+      ],
+      "Published Research and the Replication Crisis",
+    ],
+    [
+      "an oversized permission notice above the title",
+      [
+        { pieces: [{ text: "Provided proper attribution is provided,", size: 20 }] },
+        { pieces: [{ text: "Google hereby grants permission to reproduce this paper.", size: 20 }] },
+        { pieces: [{ text: "A Study of Research Evidence", font: "bold", size: 18 }] },
+      ],
+      "A Study of Research Evidence",
+    ],
+    [
+      "a subtitle in another weight on the title’s leading",
+      [
+        { y: 740, pieces: [{ text: "Measuring Evidence in Science", font: "bold", size: 18 }] },
+        { y: 720, pieces: [{ text: "A Study of Replication Across Disciplines", size: 18 }] },
+      ],
+      "Measuring Evidence in Science A Study of Replication Across Disciplines",
+    ],
+    [
+      "a body-sized bold title over two lines",
+      [
+        { y: 740, pieces: [{ text: "Measuring Evidence in Science, a Study", font: "bold" }] },
+        { y: 724, pieces: [{ text: "of Replication Across Disciplines", font: "bold" }] },
+      ],
+      "Measuring Evidence in Science, a Study of Replication Across Disciplines",
+    ],
+    [
+      "a same-font byline below a larger gap",
+      [
+        { y: 740, pieces: [{ text: "Measuring Evidence in Science and", font: "bold", size: 16 }] },
+        { y: 720, pieces: [{ text: "Replication Across Disciplines", font: "bold", size: 16 }] },
+        { y: 670, pieces: [{ text: "Jane Smith and Sam Lee", font: "bold", size: 16 }] },
+      ],
+      "Measuring Evidence in Science and Replication Across Disciplines",
+      654,
+    ],
+  ])("a second review case passes: %s", async (_label, titleLines, expected, fromY = 700) => {
+    const result = await extract(typesetPdf(placed(titleLines as TypesetLineSpec[], fromY)));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.title).toBe(expected);
+  });
+
+  /** The nine SDM cases for this commit that reuse the round-three layout, at the SDM's baselines. */
+  it.each([
+    [
+      "a wrapped permission block over an 18pt title",
+      [
+        { y: 750, pieces: [{ text: "Provided proper attribution is provided, Google hereby grants permission", size: 20 }] },
+        { y: 728, pieces: [{ text: "to reproduce this paper for personal or classroom use.", size: 20 }] },
+        { y: 706, pieces: [{ text: "Use is limited to scholarly works.", size: 20 }] },
+        { y: 670, pieces: [{ text: "A Study of Research Evidence", font: "bold", size: 18 }] },
+      ],
+      "A Study of Research Evidence",
+    ],
+    [
+      "a wrapped conference header over an 18pt title",
+      [
+        { y: 750, pieces: [{ text: "Published as a conference paper at", size: 20 }] },
+        { y: 728, pieces: [{ text: "the International Conference on Learning", size: 20 }] },
+        { y: 670, pieces: [{ text: "A Study of Research Evidence", font: "bold", size: 18 }] },
+      ],
+      "A Study of Research Evidence",
+    ],
+    [
+      "an ordinary title beginning with “Published in”",
+      [
+        { y: 740, pieces: [{ text: "Published in Translation: The Editing of Scientific Literature", font: "bold", size: 16 }] },
+        { y: 715, pieces: [{ text: "Jane Smith and Sam Lee", size: 12 }] },
+      ],
+      "Published in Translation: The Editing of Scientific Literature",
+    ],
+    [
+      "an ordinary title beginning with “Published Research in” a year",
+      [
+        { y: 740, pieces: [{ text: "Published Research in 2024: A Study of Citation Bias", font: "bold", size: 16 }] },
+        { y: 715, pieces: [{ text: "Jane Smith and Sam Lee", size: 12 }] },
+      ],
+      "Published Research in 2024: A Study of Citation Bias",
+    ],
+    [
+      "an ordinary title beginning with “Published Research in” a year, naming a journal after the colon",
+      [
+        { y: 740, pieces: [{ text: "Published Research in 2024: A Study of Journal Retractions", font: "bold", size: 16 }] },
+        { y: 715, pieces: [{ text: "Jane Smith and Sam Lee", size: 12 }] },
+      ],
+      "Published Research in 2024: A Study of Journal Retractions",
+    ],
+    [
+      "an ordinary title that begins with “Permission to”",
+      [
+        { y: 740, pieces: [{ text: "Permission to Use Public Data: A Study of Research Ethics", font: "bold", size: 16 }] },
+        { y: 715, pieces: [{ text: "Jane Smith and Sam Lee", size: 12 }] },
+      ],
+      "Permission to Use Public Data: A Study of Research Ethics",
+    ],
+    [
+      "a subtitle set smaller in the title's font, above a byline",
+      [
+        { y: 748, pieces: [{ text: "Measuring Evidence in Science", font: "bold", size: 18 }] },
+        { y: 727, pieces: [{ text: "A Study of Replication Across Fields", font: "bold", size: 14 }] },
+        { y: 696, pieces: [{ text: "Jane Smith and Sam Lee", size: 12 }] },
+      ],
+      "Measuring Evidence in Science A Study of Replication Across Fields",
+    ],
+    [
+      "a centred two-line title set like the body, above a byline",
+      [
+        { x: 210, y: 748, pieces: [{ text: "A Study of Evidence in Claim Maps" }] },
+        { x: 225, y: 734, pieces: [{ text: "Checked Line by Line in Detail" }] },
+        { x: 210, y: 696, pieces: [{ text: "Jane Smith and Sam Lee" }] },
+      ],
+      "A Study of Evidence in Claim Maps Checked Line by Line in Detail",
+    ],
+    [
+      "a two-line title whose byline is set in its own font at its own size",
+      [
+        { y: 748, pieces: [{ text: "Mapping Claim Sources with Care", font: "bold", size: 16 }] },
+        { y: 730, pieces: [{ text: "in a Large Archive of Papers", font: "bold", size: 16 }] },
+        { y: 704, pieces: [{ text: "Jane Smith and Sam Lee", font: "bold", size: 16 }] },
+      ],
+      "Mapping Claim Sources with Care in a Large Archive of Papers",
+    ],
+    [
+      "a wrapped permission block set like the body, above a centred title",
+      [
+        { y: 750, pieces: [{ text: "Provided proper attribution is provided," }] },
+        { y: 738, pieces: [{ text: "Google hereby grants permission to reproduce" }] },
+        { y: 726, pieces: [{ text: "this paper. Use is limited to scholarly works." }] },
+        { x: 210, y: 690, pieces: [{ text: "A Study of Evidence in Claim Maps" }] },
+      ],
+      "A Study of Evidence in Claim Maps",
+    ],
+    [
+      "a wrapped permission block set like the body, above a body-aligned title",
+      [
+        { y: 750, pieces: [{ text: "Provided proper attribution is provided," }] },
+        { y: 738, pieces: [{ text: "Google hereby grants permission to reproduce" }] },
+        { y: 726, pieces: [{ text: "this paper. Use is limited to scholarly works." }] },
+        { y: 690, pieces: [{ text: "A Study of Evidence in Claim Maps" }] },
+      ],
+      "A Study of Evidence in Claim Maps",
+    ],
+    [
+      "a wrapped conference header set like the body, above a centred title",
+      [
+        { y: 750, pieces: [{ text: "Published as a conference paper at" }] },
+        { y: 738, pieces: [{ text: "the International Conference on Learning" }] },
+        { x: 210, y: 700, pieces: [{ text: "A Study of Evidence in Claim Maps" }] },
+      ],
+      "A Study of Evidence in Claim Maps",
+    ],
+    [
+      "an astronomy page: two notice lines above a centred two-line title",
+      [
+        { y: 739, pieces: [{ text: "Draft version October 15, 2018", size: 8 }] },
+        { y: 731, pieces: [{ text: "Preprint typeset using LATEX style emulateapj v. 5/2/11", size: 7 }] },
+        { x: 210, y: 684, pieces: [{ text: "Measuring Evidence in Science, a Full" }] },
+        { x: 225, y: 673, pieces: [{ text: "Reading of Its Claim Maps" }] },
+        { x: 210, y: 657, pieces: [{ text: "Jane Smith and Sam Lee", size: 9 }] },
+      ],
+      "Measuring Evidence in Science, a Full Reading of Its Claim Maps",
+    ],
+    [
+      "a footnote mark on its own baseline between two title lines",
+      [
+        { y: 740, pieces: [{ text: "Mapping the Claims of a Paper and", font: "timesBold", size: 14.3 }] },
+        { y: 727, pieces: [{ text: "*", size: 10 }] },
+        { y: 722, pieces: [{ text: "Its Sources, Checked Line by Line", font: "timesBold", size: 14.3 }] },
+        { y: 692, pieces: [{ text: "Jane Smith and Sam Lee", size: 12 }] },
+      ],
+      "Mapping the Claims of a Paper and Its Sources, Checked Line by Line",
+    ],
+    [
+      "an author line far below a title set in the body's own font",
+      [
+        { y: 740, pieces: [{ text: "A Deep Study of the Claim", size: 24 }] },
+        { y: 712, pieces: [{ text: "Maps of Science, Read Across", size: 24 }] },
+        { y: 684, pieces: [{ text: "Jane Smith and Sam Lee", size: 11 }] },
+      ],
+      "A Deep Study of the Claim Maps of Science, Read Across",
+    ],
+    [
+      "a journal header with a volume number, above a bold title",
+      [
+        { y: 740, pieces: [{ text: "Publications of the nLab, Volume 2, no.1 (2012), pp. 1-13" }] },
+        { y: 690, pieces: [{ text: "Mapping Evidence with Confidence", font: "bold" }] },
+      ],
+      "Mapping Evidence with Confidence",
+    ],
+  ])("an SDM case passes: %s", async (_label, titleLines, expected) => {
+    const result = await extract(typesetPdf(placed(titleLines as TypesetLineSpec[], 640)));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.title).toBe(expected);
+  });
+
+  /** The four SDM titles whose notices only match a first word or a part of one, at ordinary size. */
+  it.each([
+    [
+      "Submitted Manuscripts and the Speed of Review",
+      "an ordinary title beginning with “Submitted”",
+      "Submitted Manuscripts and the Speed of Review",
+    ],
+    [
+      "Under Review: How Referees Read a Paper",
+      "an ordinary title beginning with “Under Review:”",
+      "Under Review: How Referees Read a Paper",
+    ],
+    [
+      "Proceedings Papers and Their Later Citations",
+      "an ordinary title beginning with “Proceedings”",
+      "Proceedings Papers and Their Later Citations",
+    ],
+    [
+      "Preprint Servers and the Speed of Science",
+      "an ordinary title beginning with “Preprint”",
+      "Preprint Servers and the Speed of Science",
+    ],
+  ])("%s keeps %s", async (_title, _label, expected) => {
+    const result = await extract(
+      typesetPdf(
+        placed(
+          [
+            { y: 740, pieces: [{ text: expected, font: "bold", size: 16 }] },
+            { y: 715, pieces: [{ text: "Jane Smith and Sam Lee", size: 12 }] },
+          ],
+          640,
+        ),
+      ),
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.title).toBe(expected);
+  });
+
+  /** Two SDM cases at plain body size, where the centred title is told from the body by place alone. */
+  it.each([
+    [
+      "an ordinary “Published in” title set like the body",
+      [
+        { x: 210, y: 740, pieces: [{ text: "Published in Translation: The Editing of Scientific Literature" }] },
+        { x: 210, y: 715, pieces: [{ text: "Jane Smith and Sam Lee" }] },
+      ],
+      "Published in Translation: The Editing of Scientific Literature",
+    ],
+    [
+      "an ordinary “Permission to” title set like the body",
+      [
+        { x: 210, y: 740, pieces: [{ text: "Permission to Use Public Data: A Study of Research Ethics" }] },
+        { x: 210, y: 715, pieces: [{ text: "Jane Smith and Sam Lee" }] },
+      ],
+      "Permission to Use Public Data: A Study of Research Ethics",
+    ],
+  ])("an SDM body-size case passes: %s", async (_label, titleLines, expected) => {
+    const result = await extract(typesetPdf(placed(titleLines as TypesetLineSpec[], 640)));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.title).toBe(expected);
+  });
+
+  /** Two more SDM layouts, on their own baselines. */
+  it.each([
+    [
+      "a byline set smaller, in the title's own font",
+      [
+        { y: 740, pieces: [{ text: "Measuring Evidence in Science at Scale", size: 16 }] },
+        { y: 720, pieces: [{ text: "Jane Smith and Sam Lee", size: 12 }] },
+      ],
+      "Measuring Evidence in Science at Scale",
+    ],
+    [
+      "a wide centred line with one word set on its second",
+      [
+        { x: 135, y: 748, pieces: [{ text: "Measuring Evidence in Science, a Study of the" }] },
+        { x: 280, y: 734, pieces: [{ text: "Archives" }] },
+        { x: 210, y: 696, pieces: [{ text: "Jane Smith and Sam Lee" }] },
+      ],
+      "Measuring Evidence in Science, a Study of the Archives",
+    ],
+  ])("a last SDM case passes: %s", async (_label, titleLines, expected) => {
+    const result = await extract(typesetPdf(placed(titleLines as TypesetLineSpec[], 640)));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.title).toBe(expected);
+  });
+
+  it("a notice in the PDF's title field does not become the title", async () => {
+    const result = await extract(
+      typesetPdf(
+        placed(
+          [
+            { y: 740, pieces: [{ text: "Mapping the Claims of Research Papers", font: "bold", size: 16 }] },
+            { y: 716, pieces: [{ text: "Jane Smith and Sam Lee", size: 12 }] },
+          ],
+          640,
+        ),
+        { metadataTitle: "arXiv:1508.07909v5 [cs.CL] 10 Jun 2016" },
+      ),
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.title).toBe("Mapping the Claims of Research Papers");
   });
 
   it.each([

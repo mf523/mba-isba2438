@@ -11,7 +11,8 @@
  * runs it was written in.
  *
  * A line keeps the text of its runs, in reading order, with each run's
- * position in the line's text. A line's own typing is the one that carries
+ * position in the line's text, and the baseline the line sits on. A line's
+ * own typing is the one that carries
  * most of its characters, so a large short run (a mixed-size heading, a small
  * character inside a word) does not stand for the line, and the reader later
  * knows what each run of a line carries.
@@ -60,6 +61,10 @@ export type TypesetLine = {
   runs: TypesetRun[];
   /** [start, end) of each run's characters in `text`, in the same order as `runs`. */
   spans: readonly { start: number; end: number }[];
+  /** The baseline the line sits on, so a reader can see the line's vertical spacing. */
+  y: number;
+  /** Where the line starts on its baseline, so a reader can see the line's place on the page. */
+  x?: number;
 };
 
 /** Baselines within this distance belong to the same line. */
@@ -208,7 +213,7 @@ function lineOfRuns(runs: readonly LineItem[]): TypesetLine | null {
   let best: { size: number; font: string; chars: number } | null = null;
   for (const entry of byKey.values()) if (!best || entry.chars > best.chars) best = entry;
   if (!best) return null;
-  return { text, size: best.size, font: best.font, runs: runTexts, spans };
+  return { text, size: best.size, font: best.font, runs: runTexts, spans, y: runs[0].y, x: runs[0].x };
 }
 
 /**
