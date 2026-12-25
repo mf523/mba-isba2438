@@ -66,9 +66,11 @@ function usableTitle(value: unknown): string | null {
  * * publication and review notices: "Published as a conference paper at
  *   ICLR 2015", "Accepted as a conference paper at ICML 2026", "Accepted
  *   for publication", a dated line that also names the publication itself
- *   (a conference, proceedings, journal or the like) — a dated line that
- *   does not name it ("Published Research in 2024: A Study of Citation
- *   Bias") states the paper's own subject and stays, a "Proceedings of
+ *   in its own clause (a conference, proceedings, journal or the like
+ *   before a colon ends the clause) — a dated line that does not name it,
+ *   or names it only in the subject after the colon ("Published Research
+ *   in 2024: A Study of Journal Retractions"), states the paper's own
+ *   subject and stays, a "Proceedings of
  *   … 2015" header, a line starting
  *   "Preprint" or "Under review" on its own or followed by "submitted to",
  *   "typeset using" or "as a" (an ordinary title that merely begins with
@@ -87,9 +89,11 @@ const PUBLICATION_NOTICE = new RegExp(
     "\\b(?:published|accepted|submitted)\\s+(?:as|to|in|for|at|by|under|with)\\s*$",
     // The dated form: a verb, a preposition and a year name the publication
     // only when the line also names what is published into — a conference,
-    // proceedings, journal or the like. "Published Research in 2024: A
-    // Study of Citation Bias" states the paper's subject and is kept.
-    "\\b(?:published|accepted|submitted)\\b[^\\n]{0,60}?\\b(?:to|at|in|for|by|under|with)\\b(?=[^\\n]{0,90}?\\b(?:19|20)\\d{2}\\b)(?=[^\\n]{0,110}?\\b(?:conference|proceedings|journal|workshop|symposium|meeting|paper|volume|issue|press|transactions|magazine)\\b)",
+    // proceedings, journal or the like. That venue wording must belong to
+    // the publication clause itself, before a colon gives way to the
+    // paper's own subject: "Published Research in 2024: A Study of Journal
+    // Retractions" names no publication before its colon, so it stays.
+    "\\b(?:published|accepted|submitted)\\b[^\\n]{0,60}?\\b(?:to|at|in|for|by|under|with)\\b(?=[^\\n]{0,90}?\\b(?:19|20)\\d{2}\\b)(?=[^\\n:]{0,110}?\\b(?:conference|proceedings|journal|workshop|symposium|meeting|paper|volume|issue|press|transactions|magazine)\\b)",
     "\\bproceedings\\s+of\\b[^\\n]{0,120}?\\b(?:19|20)\\d{2}\\b",
     "\\b(?:preprint|under\\s+review)\\b[^\\n]{0,40}?\\b(?:submitted\\s+to|typeset\\s+using|as\\s+a)\\b",
   ].join("|"),

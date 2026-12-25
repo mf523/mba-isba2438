@@ -662,6 +662,14 @@ describe("failure reasons", () => {
       "Published Research in 2024: A Study of Citation Bias",
     ],
     [
+      "an ordinary title beginning with “Published Research in” a year, naming a journal after the colon",
+      [
+        { y: 740, pieces: [{ text: "Published Research in 2024: A Study of Journal Retractions", font: "bold", size: 16 }] },
+        { y: 715, pieces: [{ text: "Jane Smith and Sam Lee", size: 12 }] },
+      ],
+      "Published Research in 2024: A Study of Journal Retractions",
+    ],
+    [
       "an ordinary title that begins with “Permission to”",
       [
         { y: 740, pieces: [{ text: "Permission to Use Public Data: A Study of Research Ethics", font: "bold", size: 16 }] },
