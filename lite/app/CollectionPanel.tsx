@@ -7,11 +7,15 @@ import {
   type CollectionSnapshot,
   type PaperView,
 } from "../lib/collection/collection";
+import { onChange } from "../lib/changes";
 import type { DirectoryHandleLike } from "../lib/collection/discovery";
 import { EXAMPLE_ARXIV_IDS } from "../lib/collection/example-ids";
 import { downloadExamplePapers } from "../lib/collection/example";
 import { createWorkerExtractor } from "../lib/collection/extractor";
 import { IndexedDbPaperStore, MemoryPaperStore, type PaperStore } from "../lib/collection/store";
+import { mapTitle } from "../lib/map/content";
+import { deletePaper, effectOfDeleting, readSavedMaps } from "../lib/map/manage";
+import ConfirmDialog, { type Confirmation } from "./ConfirmDialog";
 
 type DirectoryPickerWindow = Window & {
   showDirectoryPicker?: (options?: { id?: string; mode?: "read" | "readwrite" }) => Promise<DirectoryHandleLike>;
@@ -116,10 +120,12 @@ function PaperRow({
   collection,
   paper,
   onPickFor,
+  onDelete,
 }: {
   collection: PaperCollection;
   paper: PaperView;
   onPickFor: (paperId: string) => void;
+  onDelete: (paper: PaperView) => void;
 }) {
   const [retryProblem, setRetryProblem] = useState<string | null>(null);
   const path = paper.origin.kind === "folder" ? paper.origin.path : paper.fileName;
@@ -186,6 +192,9 @@ function PaperRow({
           {retryProblem}
         </p>
       ) : null}
+      <button type="button" className="small" aria-label={`Delete paper: ${paper.title ?? paper.fileName}`} onClick={() => onDelete(paper)}>
+        Delete paper
+      </button>
     </li>
   );
 }
@@ -205,6 +214,8 @@ export default function CollectionPanel() {
   const filesInput = useRef<HTMLInputElement>(null);
   const retryInput = useRef<HTMLInputElement>(null);
   const retryTarget = useRef<string | null>(null);
+  const [ask, setAsk] = useState<Confirmation | null>(null);
+  const [deleteProblem, setDeleteProblem] = useState<string | null>(null);
 
   useEffect(() => {
     const frame = requestAnimationFrame(() => setFolderSupported(canPickFolder()));
@@ -212,6 +223,15 @@ export default function CollectionPanel() {
   }, []);
 
   useEffect(() => () => exampleRequest.current?.abort(), []);
+
+  // A paper deleted in another tab is gone from this list too.
+  useEffect(
+    () =>
+      onChange((change) => {
+        if (change.kind === "paper-deleted") collection?.forget(change.paperId);
+      }),
+    [collection],
+  );
 
   if (!collection || snapshot.status === "opening" || folderSupported === null) {
     return <p className="muted">Opening your collection…</p>;
@@ -266,6 +286,38 @@ export default function CollectionPanel() {
       exampleRequest.current = null;
       if (!request.signal.aborted) setExample((current) => current === "failed" ? "failed" : "idle");
     }
+  };
+
+  const askDelete = (paper: PaperView) => {
+    const name = paper.title ?? paper.fileName;
+    const { startedFrom, links } = effectOfDeleting(paper.id, readSavedMaps().maps);
+    setAsk({
+      title: "Delete this paper?",
+      body: (
+        <>
+          <p>
+            “{name}” is deleted from your collection in this browser, with its text and claims. The PDF on your computer is not
+            touched. This cannot be undone.
+          </p>
+          {startedFrom.length ? (
+            <p>The map that starts from it is deleted too: {startedFrom.map((map) => `“${mapTitle(map)}”`).join(", ")}.</p>
+          ) : null}
+          {links ? <p>{plural(links, "link")} to it in your other maps {links === 1 ? "is" : "are"} removed.</p> : null}
+          {paper.readsFromFolder ? (
+            <p className="muted small">
+              If the PDF stays in the remembered folder, <strong>Check for new papers</strong> adds it again.
+            </p>
+          ) : null}
+        </>
+      ),
+      action: "Delete paper",
+      onConfirm: async () => {
+        setNotice(null);
+        const problem = await deletePaper(paper.id, () => collection.removePaper(paper.id));
+        setDeleteProblem(problem);
+        if (!problem) setNotice(`“${name}” was deleted from your collection.`);
+      },
+    });
   };
 
   const { progress, papers, folder } = snapshot;
@@ -369,6 +421,11 @@ export default function CollectionPanel() {
           {notice}
         </p>
       ) : null}
+      {deleteProblem ? (
+        <p role="alert" className="problem" data-testid="delete-paper-problem">
+          {deleteProblem}
+        </p>
+      ) : null}
       {snapshot.problem ? (
         <p role="alert" className="problem" data-testid="collection-problem">
           {snapshot.problem}
@@ -416,6 +473,7 @@ export default function CollectionPanel() {
               key={paper.id}
               collection={collection}
               paper={paper}
+              onDelete={askDelete}
               onPickFor={(id) => {
                 retryTarget.current = id;
                 retryInput.current?.click();
@@ -425,6 +483,7 @@ export default function CollectionPanel() {
         </ul>
       ) : null}
 
+      {ask ? <ConfirmDialog ask={ask} onClose={() => setAsk(null)} /> : null}
       {!snapshot.persistent ? (
         <p className="muted small">Papers are not being saved in this browser.</p>
       ) : null}

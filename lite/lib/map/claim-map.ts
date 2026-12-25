@@ -21,12 +21,15 @@ import { normalizeClaim } from "../claim-text";
 import type { Claim } from "../collection/records";
 import type { SearchPaper } from "../model/discovery";
 import {
+  hasValidExtras,
+  isMapLink,
   NEW_MAP_ID,
   recheckClaims,
   verifyMapLinks,
   type Judge,
   type MapFailure,
   type MapLink,
+  type MapSource,
   type Review,
   type TextSource,
 } from "./map";
@@ -36,6 +39,12 @@ export const CLAIM_MAP_SCHEMA_VERSION = 1;
 export type ClaimMap = {
   schemaVersion: number;
   id: string;
+  /** The name the user gave the map; without one, `mapTitle` names it. */
+  title?: string;
+  /** The papers of a map that was opened from a file. */
+  sources?: MapSource[];
+  /** Set when the map was opened from a file, as on a `PaperMap`. */
+  opened?: string;
   /** The id of the user's own claim, which is the root of this map. */
   claimId: string;
   /** The claim as the user wrote it. */
@@ -157,11 +166,12 @@ export function mergeClaimEdits(result: ClaimMap, current: ClaimMap): ClaimMap {
 export async function verifyClaimMap(
   map: ClaimMap,
   textOf: TextSource,
-): Promise<{ map: ClaimMap; hidden: number }> {
+): Promise<{ map: ClaimMap; hidden: number; restored: number }> {
   const result = await verifyMapLinks(map.links, map.failures, textOf);
   return {
     map: { ...map, links: result.links, failures: result.failures },
     hidden: result.hidden,
+    restored: result.restored,
   };
 }
 
@@ -171,6 +181,7 @@ export function isClaimMap(value: unknown): value is ClaimMap {
   const map = value as Record<string, unknown>;
   return (
     typeof map.id === "string" &&
+    hasValidExtras(map) &&
     typeof map.claimId === "string" &&
     typeof map.claimText === "string" &&
     typeof map.builtAt === "string" &&
@@ -193,19 +204,4 @@ export function isClaimMap(value: unknown): value is ClaimMap {
         ["quote-not-found", "source-missing"].includes((failure as MapFailure).reason),
     )
   );
-}
-
-function isMapLink(value: unknown): value is MapLink {
-  if (!value || typeof value !== "object") return false;
-  const link = value as Record<string, unknown>;
-  if (typeof link.key !== "string" || typeof link.claimId !== "string" || typeof link.paperId !== "string"
-    || typeof link.title !== "string") return false;
-  if (link.kind === "judged") {
-    return (
-      ["Supports", "Contradicts", "Extends", "Background"].includes(link.relation as string) &&
-      typeof link.quote === "string" &&
-      typeof link.reason === "string"
-    );
-  }
-  return link.kind === "related" && typeof link.passage === "string";
 }
