@@ -65,7 +65,11 @@ function usableTitle(value: unknown): string | null {
  *
  * * publication and review notices: "Published as a conference paper at
  *   ICLR 2015", "Accepted as a conference paper at ICML 2026", "Accepted
- *   for publication", a "Proceedings of … 2015" header, a line starting
+ *   for publication", a dated line that also names the publication itself
+ *   (a conference, proceedings, journal or the like) — a dated line that
+ *   does not name it ("Published Research in 2024: A Study of Citation
+ *   Bias") states the paper's own subject and stays, a "Proceedings of
+ *   … 2015" header, a line starting
  *   "Preprint" or "Under review" on its own or followed by "submitted to",
  *   "typeset using" or "as a" (an ordinary title that merely begins with
  *   "Published", "Accepted", "Submitted", "Proceedings", "Preprint" or
@@ -81,7 +85,11 @@ const PUBLICATION_NOTICE = new RegExp(
     "\\b(?:published|accepted|submitted)\\s+as\\s+a\\s+(?:\\S+\\s+){0,2}paper\\b",
     "\\b(?:published|accepted|submitted)\\s+for\\s+publication\\b",
     "\\b(?:published|accepted|submitted)\\s+(?:as|to|in|for|at|by|under|with)\\s*$",
-    "\\b(?:published|accepted|submitted)\\b[^\\n]{0,60}?\\b(?:to|at|in|for|by|under|with)\\b[^\\n]{0,40}?\\b(?:19|20)\\d{2}\\b",
+    // The dated form: a verb, a preposition and a year name the publication
+    // only when the line also names what is published into — a conference,
+    // proceedings, journal or the like. "Published Research in 2024: A
+    // Study of Citation Bias" states the paper's subject and is kept.
+    "\\b(?:published|accepted|submitted)\\b[^\\n]{0,60}?\\b(?:to|at|in|for|by|under|with)\\b(?=[^\\n]{0,90}?\\b(?:19|20)\\d{2}\\b)(?=[^\\n]{0,110}?\\b(?:conference|proceedings|journal|workshop|symposium|meeting|paper|volume|issue|press|transactions|magazine)\\b)",
     "\\bproceedings\\s+of\\b[^\\n]{0,120}?\\b(?:19|20)\\d{2}\\b",
     "\\b(?:preprint|under\\s+review)\\b[^\\n]{0,40}?\\b(?:submitted\\s+to|typeset\\s+using|as\\s+a)\\b",
   ].join("|"),
@@ -233,10 +241,14 @@ const GAP_TOLERANCE = 0.5;
  * baseline is stepped over; a byline below the block's larger gap is left
  * out.
  *
- * Returns `null` when the typesetting cannot tell a title from the body —
- * nothing on the first page is set larger than the body, in another font at
- * its size, or set like it right of the body's left edge — and the title is
- * then read from the text.
+ * When nothing on the first page is set larger than the body, in another
+ * font at its size, or set like it right of the body's left edge, no line
+ * stands out from the body and the title is the page's own first line above
+ * the prose: the first usable line left once the notice blocks are out —
+ * the text rules' reading, over the lines the notices have already been
+ * taken out of. Returns `null` only when the typesetting cannot be read at
+ * all (no lines, no body typing) or nothing usable is left, and the title
+ * is then read from the text.
  */
 export function titleFromTypesetLines(lines: readonly TypesetLine[]): string | null {
   if (lines.length === 0) return null;
@@ -265,7 +277,20 @@ export function titleFromTypesetLines(lines: readonly TypesetLine[]): string | n
   // body is told by its place on the page, where the centred lead starts
   // right of the body's left edge.
   if (start < 0) start = readable.findIndex((line) => bodyTyped(line) && rightOfBodyEdge(line));
-  if (start < 0) return null;
+  // Nothing stands out from the body: the title is the first line left
+  // above the prose, read the way the text rules read it — from the lines
+  // the notice blocks have already been taken out of, so a notice set like
+  // the body above it still loses here. The lines are already the page's
+  // top window, cut at the abstract, so the plain text needs no re-read.
+  if (start < 0) {
+    for (const line of readable) {
+      const text = read(line);
+      if (/^abstract\b/i.test(text) || /^\d/.test(text)) continue;
+      const title = usableTitle(text);
+      if (title) return title;
+    }
+    return null;
+  }
   const titleStart = readable[start];
   const titleLines: string[] = [read(titleStart)];
   let last = titleStart;

@@ -516,7 +516,7 @@ describe("failure reasons", () => {
       "Learning to Map the Claims of a Research Paper",
     ],
     [
-      "a Published-as banner above a title set like the body (the plain-text fallback)",
+      "a Published-as banner above a title set like the body (read from the filtered lines)",
       [
         { pieces: [{ text: "Published as a conference paper at ICLR 2026" }] },
         { pieces: [{ text: "A Study of Evidence Blocks in Claim Maps" }] },
@@ -575,7 +575,7 @@ describe("failure reasons", () => {
       "Accepted Wisdom and the Limits of Evidence",
     ],
     [
-      "an ordinary title beginning with “Published” (the plain-text fallback)",
+      "an ordinary title beginning with “Published” (read from the filtered lines)",
       [
         { pieces: [{ text: "Published Research and the Replication Crisis" }] },
         { pieces: [{ text: "Jane Smith and Sam Lee" }] },
@@ -654,6 +654,14 @@ describe("failure reasons", () => {
       "Published in Translation: The Editing of Scientific Literature",
     ],
     [
+      "an ordinary title beginning with “Published Research in” a year",
+      [
+        { y: 740, pieces: [{ text: "Published Research in 2024: A Study of Citation Bias", font: "bold", size: 16 }] },
+        { y: 715, pieces: [{ text: "Jane Smith and Sam Lee", size: 12 }] },
+      ],
+      "Published Research in 2024: A Study of Citation Bias",
+    ],
+    [
       "an ordinary title that begins with “Permission to”",
       [
         { y: 740, pieces: [{ text: "Permission to Use Public Data: A Study of Research Ethics", font: "bold", size: 16 }] },
@@ -695,6 +703,16 @@ describe("failure reasons", () => {
         { y: 738, pieces: [{ text: "Google hereby grants permission to reproduce" }] },
         { y: 726, pieces: [{ text: "this paper. Use is limited to scholarly works." }] },
         { x: 210, y: 690, pieces: [{ text: "A Study of Evidence in Claim Maps" }] },
+      ],
+      "A Study of Evidence in Claim Maps",
+    ],
+    [
+      "a wrapped permission block set like the body, above a body-aligned title",
+      [
+        { y: 750, pieces: [{ text: "Provided proper attribution is provided," }] },
+        { y: 738, pieces: [{ text: "Google hereby grants permission to reproduce" }] },
+        { y: 726, pieces: [{ text: "this paper. Use is limited to scholarly works." }] },
+        { y: 690, pieces: [{ text: "A Study of Evidence in Claim Maps" }] },
       ],
       "A Study of Evidence in Claim Maps",
     ],
